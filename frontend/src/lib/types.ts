@@ -1,0 +1,356 @@
+// Mirrors backend/app/schemas.py and the metrics dicts built by backend/app/engine/assess.py and scan.py.
+
+export type Role = "admin" | "user";
+
+export interface User {
+  id: number;
+  name: string;
+  email: string;
+  role: Role;
+  is_active: boolean;
+  target_role: string | null;
+  created_at: string;
+}
+
+export interface Session {
+  token: string;
+  user: User;
+}
+
+export type TermStatus = "exact" | "implicit" | "missing";
+
+export interface JdTerm {
+  id: string;
+  name: string;
+  category: string;
+  status: TermStatus;
+  found_as?: string | null;
+  via_alias?: boolean;
+  via_term?: string | null;
+  /** Claude scans: false for experience/education gaps, which Auto-Merge can't fix with a keyword. */
+  mergeable?: boolean;
+  merge_term?: string;
+}
+
+export type AiStatus = "met" | "equivalent" | "partial" | "missing";
+
+export interface BulletResult {
+  /** "R1", "R2"...; versions scanned before the evidence map have no id. */
+  id?: string;
+  text: string;
+  score: number;
+  terms: { name: string; status: TermStatus }[];
+  /** 0-based index into the resume's lines; null when there is no evidence or the engine keeps no quotes. */
+  evidence_line?: number | null;
+  // Requirement-based engines (Claude, local semantic) only:
+  importance?: "must" | "nice";
+  kind?: string;
+  keywords?: string[];
+  mergeable?: boolean;
+  ai_status?: AiStatus;
+  evidence?: string[];
+  resume_equivalent?: string;
+  reason?: string;
+  literal?: string | null;
+  /** How an equivalent was found; only "parity" and "onet_category" get a Parity Bridge. Local semantic engine only. */
+  equivalence_source?: "parity" | "onet_category" | "meaning" | "sibling" | null;
+  /** Scorecard category; missing on versions saved before the Category Scorecard. */
+  category?: string;
+}
+
+/** The two lenses: what a keyword ATS sees and what a recruiter would credit. */
+export interface Views {
+  ats: number;
+  recruiter: number;
+  must_met: number;
+  must_total: number;
+}
+
+export interface DomainFit {
+  role_title: string;
+  jd_domain: string;
+  jd_seniority: string;
+  resume_domain: string;
+  fit: "same" | "adjacent" | "different";
+  reason: string;
+  cap: number;
+  /** One sentence on why the score is capped; missing on older versions. */
+  explanation?: string;
+}
+
+export interface Competency {
+  category: string;
+  score: number;
+  terms: number;
+}
+
+export interface SenioritySignal {
+  label: string;
+  count: number;
+  target: number;
+}
+
+export interface Recommendation {
+  kind: "terminology" | "modernize" | "missing" | "seniority" | "domain" | "impact";
+  title: string;
+  detail: string;
+}
+
+export type CredibilityKind = "no_role_evidence" | "unsupported_claim" | "repetition" | "jd_copy" | "legacy_block";
+
+/** A Truth Guard flag; each one points at a resume line (0-based, like evidence_line), a requirement, or both. */
+export interface CredibilityFlag {
+  kind: CredibilityKind;
+  requirement_id: string | null;
+  term: string | null;
+  line: number | null;
+  message: string;
+  fix: string;
+}
+
+export interface Credibility {
+  flags: CredibilityFlag[];
+  unsupported_count: number;
+}
+
+/** Parity Bridge: the evidence line reworded to name the job's term next to the equivalent the resume uses. */
+export interface Bridge {
+  requirement_id: string;
+  /** 0-based, like evidence_line. */
+  line: number;
+  old: string;
+  new: string;
+  why: string;
+  source: "parity" | "onet_category";
+}
+
+/** A line edit sent to POST /api/audits/{id}/edits; `old` must still be the line's text or the API returns 409.
+ * Every edit in one call uses the line numbers of the version it was made against. */
+export interface ResumeEdit {
+  type: "replace_line" | "insert_after_line";
+  line: number;
+  old: string;
+  text: string;
+  /** The requirement a Skill Check-in bullet answers; the API needs a saved Yes or Some answer for it. */
+  requirement_id?: string;
+}
+
+/** "truthguard" removes a skill listed but not shown in a role from its flagged line ("" text deletes the line). */
+export type EditSource = "bridge" | "checkin" | "truthguard";
+
+/** An edit that made a version, with what caused it. */
+export type VersionChange = ResumeEdit & { source: EditSource };
+
+/** Skill Check-in: the overall gain if a not-met requirement became met with the JD's word (an estimate). */
+export interface GapEstimate {
+  id: string;
+  label: string;
+  category: string;
+  importance: "must" | "nice";
+  gain_overall: number;
+  category_before: number;
+  category_after: number;
+}
+
+/** Skill Check-in: "Have you done this?" for one requirement. "no" marks a genuine gap, never asked again. */
+export interface SkillAnswer {
+  requirement_id: string;
+  label: string;
+  answer: "yes" | "some" | "no";
+}
+
+/** Dated jobs and projects in the resume, each from its dated line to the last line of its block. */
+export interface ResumeMap {
+  roles: { line: number; title: string; end_line: number }[];
+  skills_lines: number[];
+}
+
+export interface Metrics {
+  /** "ai" = Claude scan, "rules" = deterministic dictionary engine. Older versions have no engine field. */
+  engine?: "ai" | "semantic" | "rules";
+  engine_version: string;
+  model?: string;
+  must_coverage?: number;
+  domain?: DomainFit;
+  evidence_rejected?: number;
+  ai_error?: string;
+  low_confidence?: boolean;
+  overall: number;
+  stack_parity: number;
+  keyword_exactness: number;
+  seniority: number;
+  jd_term_count: number;
+  matched: JdTerm[];
+  implicit: JdTerm[];
+  missing: JdTerm[];
+  bullets: BulletResult[];
+  /** Missing on versions scanned before the evidence map; use viewsOf(). */
+  views?: Views;
+  /** Ids of requirements the resume meets but whose keywords a plain ATS can't find. */
+  wording_risk?: string[];
+  /** Local semantic engine only (Truth Guard); missing on other engines and older versions. */
+  credibility?: Credibility;
+  resume_map?: ResumeMap;
+  /** Local semantic engine only; missing on other engines and older versions. */
+  bridges?: Bridge[];
+  /** Set when a resume with no roles had its overall score capped. */
+  evidence_cap?: number | null;
+  competencies: Competency[];
+  /** Category Scorecard, sorted by weight; missing on versions saved before it. */
+  categories?: CategoryScore[];
+  /** Skill Check-in's gain estimates, largest first; missing on versions saved before them. */
+  gaps?: GapEstimate[];
+  /** Resume health advice (never part of a score); missing on versions saved before it. */
+  health?: ResumeHealth;
+  /** Layout checks of the uploaded file, kept on later versions; missing when the resume was pasted. */
+  file_check?: FileCheck;
+  seniority_signals: SenioritySignal[];
+  recommendations: Recommendation[];
+  resume_word_count: number;
+  duration_ms: number;
+}
+
+export interface AuditVersion {
+  id: number;
+  label: string;
+  note: string;
+  jd_text: string;
+  resume_text: string;
+  metrics: Metrics;
+  /** The edits that made this version; null for scans and Auto-Merge, missing on older API responses. */
+  changes?: VersionChange[] | null;
+  created_at: string;
+}
+
+export interface VersionSummary {
+  label: string;
+  overall: number;
+  stack_parity: number;
+  keyword_exactness: number;
+  seniority: number;
+  ats_view: number;
+  recruiter_view: number;
+  missing_count: number;
+  created_at: string;
+}
+
+export interface AuditSummary {
+  id: number;
+  title: string;
+  owner_id: number;
+  owner_name: string;
+  created_at: string;
+  updated_at: string;
+  version_count: number;
+  first: VersionSummary;
+  latest: VersionSummary;
+}
+
+export interface Audit {
+  id: number;
+  title: string;
+  owner_id: number;
+  owner_name: string;
+  created_at: string;
+  updated_at: string;
+  versions: AuditVersion[];
+  answers: SkillAnswer[];
+}
+
+export interface AuditInput {
+  title: string;
+  jd_text: string;
+  resume_text: string;
+  /** The resume upload's layout checks, sent back so Resume health can show them. */
+  file_check?: FileCheck | null;
+}
+
+export interface KbTerm {
+  id: string;
+  name: string;
+  category: string;
+  aliases: string[];
+  parity: string[];
+  modern: string;
+  description: string;
+}
+
+export interface KbResult {
+  categories: string[];
+  total: number;
+  terms: KbTerm[];
+}
+
+export interface FileText {
+  filename: string;
+  text: string;
+  chars: number;
+  /** Null when the file's layout couldn't be inspected. */
+  file_check?: FileCheck | null;
+}
+
+export type TriageVerdict = "Apply now" | "Tailor first" | "Stretch" | "Skip";
+
+/** One job description triaged against a resume: pasted text, or a saved audit version (the latest without a label). */
+export type TriageInput = { jd_text: string; title?: string } & (
+  | { resume_text: string }
+  | { audit_id: number; version_label?: string }
+);
+
+/** POST /api/triage/scan. Nothing is saved on the server. */
+export interface TriageResult {
+  title: string | null;
+  verdict: TriageVerdict;
+  /** One line naming the rule that decided the verdict. */
+  why: string;
+  recruiter: number;
+  ats: number;
+  must_met: number;
+  must_total: number;
+  domain_fit: DomainFit["fit"];
+  missing_must: string[];
+  wording_risk_count: number;
+  duration_ms: number;
+}
+
+// Category Scorecard and Before -> Now (metrics.categories).
+
+/** One scorecard row: requirement labels by status, with the share of the job it carries. */
+export interface CategoryScore {
+  name: string;
+  /** All categories sum to 100. */
+  weight_pct: number;
+  score: number;
+  present: string[];
+  partial: string[];
+  missing: string[];
+  must_missing: string[];
+  biggest_gap: boolean;
+}
+
+// Resume health (metrics.health): rule-based advice, never part of a score.
+
+export interface HealthCheck {
+  id: string;
+  /** parse: what an ATS may lose; title: the job's title vs the resume's; bullets: how strong the bullets read. */
+  group: "parse" | "title" | "bullets";
+  label: string;
+  status: "pass" | "warn" | "fail";
+  detail: string;
+  fix: string;
+}
+
+/** Layout checks of an uploaded PDF or DOCX, made at upload (POST /api/files/text). */
+export interface FileCheck {
+  kind: "pdf" | "docx" | "txt";
+  pages: number | null;
+  checks: HealthCheck[];
+}
+
+export interface ResumeHealth {
+  checks: HealthCheck[];
+  title_match: { jd_title: string; resume_title: string; status: HealthCheck["status"] };
+  bullets: { total: number; with_numbers: number; examples: { line: number; text: string; issue: string }[] };
+  /** False when the resume was pasted or is a text file: no layout checks (tables, columns, images) ran. */
+  file_checked: boolean;
+}

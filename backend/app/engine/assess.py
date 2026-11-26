@@ -1,0 +1,225 @@
+"""Shared by every requirement-based engine (Claude and the local semantic engine).
+
+An engine produces one row per JD requirement:
+    {id, text, label, kind, importance, keywords, status, evidence, resume_equivalent, reason, literal, evidence_line}
+and these functions turn the rows into scores and the report payload. Keeping the maths here means
+both engines score identically and the eval compares them fairly.
+"""
+
+import re
+import time
+import unicodedata
+from bisect import bisect_right
+from collections import defaultdict
+from statistics import mean
+
+from app.engine.categories import category_scores, row_category
+from app.engine.scan import seniority as seniority_signals
+
+CREDIT = {"met": 1.0, "equivalent": 0.8, "partial": 0.5, "missing": 0.0}
+WEIGHT = {"must": 2.0, "nice": 1.0}
+DOMAIN_CAP = {"same": 100, "adjacent": 75, "different": 35}
+OVERALL_WEIGHTS = {"requirement_match": 0.75, "exact_wording": 0.25}
+MIN_QUOTE_CHARS = 4
+
+KIND_LABEL = {
+    "skill": "Skills",
+    "tool": "Tools & platforms",
+    "domain_knowledge": "Domain knowledge",
+    "experience": "Experience",
+    "education": "Education",
+    "certification": "Certifications",
+    "soft_skill": "Soft skills",
+}
+MERGEABLE_KINDS = {"skill", "tool", "domain_knowledge", "certification"}
+EXPERIENCE_KINDS = {"experience", "education", "certification"}
+DOMAIN_EXPLANATION = {
+    "same": "No cap: the resume is in the same field as the job.",
+    "adjacent": "Scores are capped at 75 for an adjacent field because recruiters weigh in-field experience.",
+    "different": "Scores are capped at 35 for a different field because most requirements will not transfer.",
+}
+# Statuses where the candidate has the requirement in some form (everything but missing).
+HAS_IT = {"met", "equivalent", "partial"}
+# The report's three-state chips: met -> exact, equivalent/partial -> implicit, missing -> missing.
+CHIP_STATUS = {"met": "exact", "equivalent": "implicit", "partial": "implicit", "missing": "missing"}
+
+_TRANSLATE = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "-", "‐": "-", "•": " ", " ": " "})
+
+
+def normalize(text: str) -> str:
+    text = unicodedata.normalize("NFKC", text).translate(_TRANSLATE).lower()
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def quote_in_resume(quote: str, normalized_resume: str) -> bool:
+    q = normalize(quote).strip(" .,;:-\"'")
+    return len(q) >= MIN_QUOTE_CHARS and q in normalized_resume
+
+
+def quote_line(quote: str, resume_text: str) -> int | None:
+    """Index in resume_text.splitlines() of the line where a verified quote starts (quotes may span lines)."""
+    q = normalize(quote).strip(" .,;:-\"'")
+    starts, lines, offset = [], [], 0
+    for index, line in enumerate(resume_text.splitlines()):
+        text = normalize(line)
+        if text:
+            starts.append((offset, index))
+            lines.append(text)
+            offset += len(text) + 1
+    found = " ".join(lines).find(q) if len(q) >= MIN_QUOTE_CHARS else -1
+    if found < 0:
+        return None
+    return starts[bisect_right([start for start, _ in starts], found) - 1][1]
+
+
+def keyword_pattern(keyword: str) -> re.Pattern[str]:
+    flags = 0 if len(keyword) <= 3 else re.IGNORECASE
+    return re.compile(rf"(?<![A-Za-z0-9+#]){re.escape(keyword)}(?![A-Za-z0-9+#])", flags)
+
+
+def literal_hit(keywords: list[str], resume_text: str) -> str | None:
+    """The first keyword that appears verbatim in the resume: what a plain keyword-matching ATS would see."""
+    for keyword in keywords:
+        keyword = keyword.strip()
+        if len(keyword) >= 2 and keyword_pattern(keyword).search(resume_text):
+            return keyword
+    return None
+
+
+def score_rows(rows: list[dict], domain_fit: str, evidence_cap: int | None = None) -> dict:
+    """Scores from the rows. Overall is capped by domain fit and, for a resume with no roles, by `evidence_cap`."""
+    total_weight = sum(WEIGHT[r["importance"]] for r in rows) or 1
+    requirement_match = round(100 * sum(WEIGHT[r["importance"]] * CREDIT[r["status"]] for r in rows) / total_weight)
+    musts = [r for r in rows if r["importance"] == "must"]
+    must_coverage = round(100 * sum(r["status"] in ("met", "equivalent") for r in musts) / len(musts)) if musts else 100
+    keyworded = [r for r in rows if r["keywords"]]
+    exact_wording = round(100 * sum(bool(r["literal"]) for r in keyworded) / len(keyworded)) if keyworded else 0
+    experience_rows = [r for r in rows if r["kind"] in EXPERIENCE_KINDS]
+    experience_fit = (
+        round(100 * mean(CREDIT[r["status"]] for r in experience_rows)) if experience_rows else requirement_match
+    )
+    blended = (
+        OVERALL_WEIGHTS["requirement_match"] * requirement_match + OVERALL_WEIGHTS["exact_wording"] * exact_wording
+    )
+    cap = DOMAIN_CAP[domain_fit]
+    return {
+        "overall": min(cap, evidence_cap or 100, round(blended)),
+        "requirement_match": requirement_match,
+        "must_coverage": must_coverage,
+        "must_met": sum(r["status"] in ("met", "equivalent") for r in musts),
+        "must_total": len(musts),
+        "exact_wording": exact_wording,
+        "experience_fit": experience_fit,
+        "domain_cap": cap,
+        "evidence_cap": evidence_cap,
+        "recruiter": min(cap, evidence_cap or 100, requirement_match),
+    }
+
+
+def wording_risk(rows: list[dict]) -> list[str]:
+    """Requirements the candidate has but a keyword ATS can't see: none of the job's keywords is in the resume."""
+    return [r["id"] for r in rows if r["status"] in HAS_IT and r["keywords"] and not r["literal"]]
+
+
+def _term(row: dict) -> dict:
+    return {
+        "id": row["id"],
+        "name": row["label"],
+        "category": KIND_LABEL[row["kind"]],
+        "status": CHIP_STATUS[row["status"]],
+        "found_as": row["evidence"][0] if row["evidence"] else None,
+        "via_alias": False,
+        "via_term": row["resume_equivalent"] or ("partial evidence" if row["status"] == "partial" else None),
+        "mergeable": row.get("mergeable", row["kind"] in MERGEABLE_KINDS),
+        "merge_term": row["keywords"][0] if row["keywords"] else row["label"],
+    }
+
+
+def _competencies(rows: list[dict]) -> list[dict]:
+    by_kind: dict[str, list[float]] = defaultdict(list)
+    for row in rows:
+        by_kind[row["kind"]].append(CREDIT[row["status"]])
+    return [
+        {"category": KIND_LABEL[kind], "score": round(100 * mean(by_kind[kind])), "terms": len(by_kind[kind])}
+        for kind in KIND_LABEL
+        if kind in by_kind
+    ]
+
+
+def build_metrics(
+    rows: list[dict],
+    *,
+    engine: str,
+    engine_version: str,
+    model: str,
+    domain: dict,
+    recommendations: list[dict],
+    resume_text: str,
+    started: float,
+    evidence_cap: int | None = None,
+    extra: dict | None = None,
+) -> dict:
+    """The report payload. Uses the rule engine's keys too, so the dashboard works for every engine."""
+    from app.engine.gain import gains  # gain.py builds on score_rows, so it is imported here, not at the top
+
+    # Engines that only know the row (Claude) get their category here: a Tech KB term, else the kind's label.
+    rows = [{**row, "category": row.get("category") or row_category(row, KIND_LABEL[row["kind"]])} for row in rows]
+    scores = score_rows(rows, domain["fit"], evidence_cap)
+    senior_score, signals = seniority_signals(resume_text)
+    terms = [_term(row) for row in rows]
+    return {
+        "engine": engine,
+        "engine_version": engine_version,
+        "model": model,
+        "overall": scores["overall"],
+        "stack_parity": scores["requirement_match"],
+        "keyword_exactness": scores["exact_wording"],
+        "seniority": scores["experience_fit"],
+        "must_coverage": scores["must_coverage"],
+        "jd_term_count": len(rows),
+        "matched": [t for t in terms if t["status"] == "exact"],
+        "implicit": [t for t in terms if t["status"] == "implicit"],
+        "missing": [t for t in terms if t["status"] == "missing"],
+        "bullets": [
+            {
+                "id": row["id"],
+                "text": row["text"],
+                "score": round(100 * CREDIT[row["status"]]),
+                "terms": [{"name": row["label"], "status": CHIP_STATUS[row["status"]]}],
+                "importance": row["importance"],
+                "kind": row["kind"],
+                "category": row["category"],
+                "keywords": row["keywords"],
+                "mergeable": row.get("mergeable", row["kind"] in MERGEABLE_KINDS),
+                "ai_status": row["status"],
+                "evidence": row["evidence"],
+                "evidence_line": row.get("evidence_line"),
+                "resume_equivalent": row["resume_equivalent"],
+                "reason": row["reason"],
+                "literal": row["literal"],
+                "equivalence_source": row.get("equivalence_source"),
+            }
+            for row in rows
+        ],
+        "views": {
+            "ats": scores["exact_wording"],
+            "recruiter": scores["recruiter"],
+            "must_met": scores["must_met"],
+            "must_total": scores["must_total"],
+        },
+        "wording_risk": wording_risk(rows),
+        "competencies": _competencies(rows),
+        "categories": category_scores(rows, CREDIT, WEIGHT),
+        "seniority_signals": signals,
+        "seniority_signal_score": senior_score,
+        "recommendations": recommendations,
+        "domain": {**domain, "cap": scores["domain_cap"], "explanation": DOMAIN_EXPLANATION[domain["fit"]]},
+        "evidence_cap": scores["evidence_cap"],
+        "evidence_rejected": sum(row.get("rejected", False) for row in rows),
+        "resume_word_count": len(resume_text.split()),
+        "duration_ms": round((time.perf_counter() - started) * 1000, 2),
+        # Parity Bridge suggestions; only the local semantic engine knows how an equivalence was found.
+        "bridges": [],
+        "gaps": gains(rows, domain["fit"], evidence_cap),
+        **(extra or {}),
+    }

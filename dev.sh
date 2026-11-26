@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Start the API (http://127.0.0.1:8000) and the web app (http://localhost:5173) together. Ctrl+C stops both.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+if [ ! -d backend/.venv ]; then
+  python3 -m venv backend/.venv
+  backend/.venv/bin/pip install -q -r backend/requirements-dev.txt
+fi
+if [ ! -d frontend/node_modules ]; then
+  (cd frontend && npm install --no-audit --no-fund)
+fi
+
+# Any ENV other than dev, development, local or test (unset included) runs the production startup checks.
+export ENV="${ENV:-dev}"
+export SECRET_KEY="${SECRET_KEY:-dev-only-secret-change-me-in-production-0123456789}"
+# Local dev only: seed the demo accounts (password123) and show the one-click Demo Admin sign-in.
+export SEED_DEMO_DATA="${SEED_DEMO_DATA:-true}"
+
+(cd backend && .venv/bin/uvicorn app.main:app --reload --port 8000) &
+API_PID=$!
+trap 'kill $API_PID 2>/dev/null' EXIT
+
+cd frontend && npm run dev

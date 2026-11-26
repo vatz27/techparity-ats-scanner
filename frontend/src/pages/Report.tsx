@@ -1,0 +1,746 @@
+import {
+  ArrowLeft,
+  CircleCheck,
+  CircleDashed,
+  CircleX,
+  ClipboardCheck,
+  Download,
+  FileDown,
+  FileText,
+  GitMerge,
+  Lightbulb,
+  Info,
+  Printer,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+  TriangleAlert,
+  X,
+} from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { toast } from "sonner";
+
+import { CompetencyBars, CompetencyRadar, VersionTrend } from "@/components/charts";
+import { CategoryScorecard } from "@/components/CategoryScorecard";
+import { CheckIn } from "@/components/CheckIn";
+import { CredibilityPanel, ListedAfterNo } from "@/components/CredibilityPanel";
+import { EvidenceMap, type EvidenceFocus } from "@/components/EvidenceMap";
+import { EmptyState, PageHeader } from "@/components/Layout";
+import { OverallHeader } from "@/components/OverallHeader";
+import { ProgressCard } from "@/components/Progress";
+import { ResumeHealth } from "@/components/ResumeHealth";
+import { TwoLens } from "@/components/TwoLens";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
+import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle, Progress, Skeleton } from "@/components/ui/primitives";
+import { Tabs } from "@/components/ui/tabs";
+import { ApiError, errorMessage } from "@/lib/api";
+import { bulletCount, checkinCards, checkinDelta } from "@/lib/checkin";
+import { bridgeEdit, resumeLines, viewsOf } from "@/lib/evidence";
+import { exportDoc, exportPdf, exportResumeDoc, exportResumeTxt, exportTxt } from "@/lib/export";
+import type {
+  Audit,
+  AuditVersion,
+  Bridge,
+  EditSource,
+  JdTerm,
+  Metrics,
+  Recommendation,
+  ResumeEdit,
+  SkillAnswer,
+  TermStatus,
+} from "@/lib/types";
+import { cn, formatDate, scoreTone, statusLabel, toneHex, toneText } from "@/lib/utils";
+import { useAudits } from "@/store/audits";
+import { useAuth } from "@/store/auth";
+
+const STATUS_STYLE: Record<TermStatus, { icon: typeof CircleCheck; tone: "good" | "fair" | "poor"; text: string }> = {
+  exact: { icon: CircleCheck, tone: "good", text: "text-emerald-400" },
+  implicit: { icon: CircleDashed, tone: "fair", text: "text-amber-400" },
+  missing: { icon: CircleX, tone: "poor", text: "text-rose-400" },
+};
+
+const REC_STYLE: Record<Recommendation["kind"], string> = {
+  terminology: "border-amber-800/70 bg-amber-950/30",
+  modernize: "border-cyan-800/70 bg-cyan-950/30",
+  missing: "border-rose-800/70 bg-rose-950/30",
+  seniority: "border-indigo-800/70 bg-indigo-950/30",
+  domain: "border-rose-800/70 bg-rose-950/30",
+  impact: "border-indigo-800/70 bg-indigo-950/30",
+};
+
+const FIT_TONE = { same: "good", adjacent: "fair", different: "poor" } as const;
+
+// What made a version, shown in its history row.
+const CAUSE: Record<EditSource, string> = { checkin: "Check-in", bridge: "Bridge", truthguard: "Truth Guard" };
+
+// Requirement-based engines (Claude or the local semantic engine) share one report layout.
+const isAi = (m: Metrics) => m.engine === "ai" || m.engine === "semantic";
+
+function EngineNotice({ m, isLatest, onRescan, busy }: { m: Metrics; isLatest: boolean; onRescan: () => void; busy: boolean }) {
+  const rescan = isLatest && (
+    <Button variant="secondary" size="sm" onClick={onRescan} loading={busy}>
+      {!busy && <RefreshCw aria-hidden />}
+      Re-scan
+    </Button>
+  );
+  if (isAi(m) && m.domain) {
+    const d = m.domain;
+    return (
+      <Card className="flex flex-col gap-4 p-5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="space-y-2">
+          <p className="flex flex-wrap items-center gap-2 text-sm text-slate-300">
+            <Sparkles className="size-4 text-indigo-300" aria-hidden />
+            {m.engine === "semantic" ? (
+              <>
+                Analysed locally (open-source engine, no AI cost) · {m.jd_term_count} requirements · every match shows the
+                resume line it came from
+              </>
+            ) : (
+              <>
+                Analysed by Claude <span className="font-mono text-xs text-slate-400">({m.model})</span> · {m.jd_term_count}{" "}
+                requirements · every match checked against a quote from the resume
+              </>
+            )}
+            {!!m.evidence_rejected && <Badge tone="fair">{m.evidence_rejected} unverified claims discarded</Badge>}
+          </p>
+          {m.ai_error && (
+            <p className="flex items-start gap-2 text-sm text-amber-200">
+              <TriangleAlert className="mt-0.5 size-4 shrink-0 text-amber-300" aria-hidden />
+              Claude was unavailable ({m.ai_error}), so the local engine was used.
+            </p>
+          )}
+          <p className="text-sm text-slate-200">
+            <span className="text-slate-400">Job field:</span> {d.jd_domain} <span className="text-slate-500">·</span>{" "}
+            <span className="text-slate-400">Candidate field:</span> {d.resume_domain}{" "}
+            <Badge tone={FIT_TONE[d.fit]}>Domain fit: {d.fit}</Badge>
+          </p>
+          <p className="text-sm text-slate-400">
+            {d.reason}{" "}
+            {d.explanation ?? (d.fit !== "same" && `Overall score is capped at ${d.cap}% for a ${d.fit}-field match.`)}
+          </p>
+        </div>
+        {rescan}
+      </Card>
+    );
+  }
+  const warning = m.ai_error
+    ? `The preferred scan engine failed (${m.ai_error}), so the rule engine was used. Re-scan to try again.`
+    : m.low_confidence
+      ? `Only ${m.jd_term_count} ${m.jd_term_count === 1 ? "technology" : "technologies"} in this job description ${m.jd_term_count === 1 ? "is" : "are"} in the tech dictionary, so this score is not reliable. Re-scan to use the requirement-based engine.`
+      : null;
+  return (
+    <Card className={cn("flex flex-wrap items-center justify-between gap-3 p-4", warning && "border-amber-800/70 bg-amber-950/20")}>
+      <p className="flex items-start gap-2 text-sm text-slate-300">
+        {warning ? <TriangleAlert className="mt-0.5 size-4 shrink-0 text-amber-300" aria-hidden /> : <Info className="mt-0.5 size-4 shrink-0 text-slate-400" aria-hidden />}
+        {warning ?? "Scored by the rule engine (technology dictionary, no AI)."}
+      </p>
+      {rescan}
+    </Card>
+  );
+}
+
+function TermChip({ status, children }: { status: TermStatus; children: ReactNode }) {
+  const style = STATUS_STYLE[status];
+  return (
+    <Badge tone={style.tone}>
+      <style.icon className="size-3.5" aria-hidden />
+      <span className="sr-only">{statusLabel[status]}: </span>
+      {children}
+    </Badge>
+  );
+}
+
+function TermList({ title, terms, render }: { title: string; terms: JdTerm[]; render: (t: JdTerm) => ReactNode }) {
+  return (
+    <div className="space-y-2">
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+        {title} <span className="text-slate-500">({terms.length})</span>
+      </h3>
+      {terms.length ? (
+        <ul className="flex flex-wrap gap-2">
+          {terms.map((t) => (
+            <li key={t.id}>{render(t)}</li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-sm text-slate-500">None</p>
+      )}
+    </div>
+  );
+}
+
+function KeywordGaps({ m }: { m: Metrics }) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{isAi(m) ? "Requirement gap analysis" : "Keyword gap analysis"}</CardTitle>
+        <CardDescription>
+          {m.jd_term_count} {isAi(m) ? "requirements extracted from" : "technologies found in"} the job description
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-5">
+        <TermList
+          title="Matched"
+          terms={m.matched}
+          render={(t) => (
+            <TermChip status="exact">
+              {t.name}
+              {t.via_alias && <span className="font-normal opacity-80">as “{t.found_as}”</span>}
+            </TermChip>
+          )}
+        />
+        <TermList
+          title={isAi(m) ? "Equivalent or partial" : "Implicit: name these explicitly"}
+          terms={m.implicit}
+          render={(t) => (
+            <TermChip status="implicit">
+              {t.name} {t.via_term && <span className="font-normal opacity-80">via {t.via_term}</span>}
+            </TermChip>
+          )}
+        />
+        <TermList title="Missing" terms={m.missing} render={(t) => <TermChip status="missing">{t.name}</TermChip>} />
+      </CardContent>
+    </Card>
+  );
+}
+
+function Recommendations({ m }: { m: Metrics }) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <Lightbulb className="size-4 text-amber-300" aria-hidden />
+          Recommendations
+        </CardTitle>
+      </CardHeader>
+      <CardContent>
+        {m.recommendations.length === 0 ? (
+          <p className="text-sm text-slate-400">Nothing to fix. This resume covers the job description.</p>
+        ) : (
+          <ul className="space-y-3">
+            {m.recommendations.map((rec, index) => (
+              <li key={index} className={cn("rounded-md border p-3", REC_STYLE[rec.kind])}>
+                <p className="text-sm font-semibold text-white">{rec.title}</p>
+                <p className="mt-1 text-sm text-slate-300">{rec.detail}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function Seniority({ m }: { m: Metrics }) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Leadership and scope signals</CardTitle>
+        <CardDescription>Leadership verbs, scale, team size and ownership counted in the resume, against a target for each.</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <ul className="space-y-3">
+          {m.seniority_signals.map((signal) => {
+            const pct = Math.round((Math.min(signal.count, signal.target) / signal.target) * 100);
+            return (
+              <li key={signal.label} className="space-y-1.5">
+                <div className="flex justify-between gap-2 text-sm">
+                  <span className="text-slate-200">{signal.label}</span>
+                  <span className="text-slate-400">
+                    {signal.count} / {signal.target}
+                  </span>
+                </div>
+                <Progress value={pct} color={toneHex[scoreTone(pct)]} label={`${signal.label} ${signal.count} of ${signal.target}`} />
+              </li>
+            );
+          })}
+        </ul>
+      </CardContent>
+    </Card>
+  );
+}
+
+function History({ audit, current, onSelect }: { audit: Audit; current: AuditVersion; onSelect: (label: string) => void }) {
+  const trend = audit.versions.map((v) => ({ label: v.label, overall: v.metrics.overall, ...viewsOf(v.metrics) }));
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Version history</CardTitle>
+        <CardDescription>Every version is kept as it was scanned. Earlier versions never change.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {audit.versions.length > 1 && <VersionTrend data={trend} />}
+        <ol className="space-y-2">
+          {[...audit.versions].reverse().map((v, i, list) => {
+            const previous = list[i + 1];
+            const delta = previous ? v.metrics.overall - previous.metrics.overall : 0;
+            const selected = v.id === current.id;
+            return (
+              <li key={v.id}>
+                <button
+                  type="button"
+                  onClick={() => onSelect(v.label)}
+                  aria-current={selected || undefined}
+                  className={cn(
+                    "flex w-full flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-left text-sm transition-colors " +
+                      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    selected ? "border-indigo-600 bg-indigo-950/40" : "border-slate-800 hover:bg-slate-800/50",
+                  )}
+                >
+                  <span className="flex min-w-0 items-center gap-3">
+                    <span className="font-mono font-semibold text-white">{v.label}</span>
+                    {v.changes?.[0] && <Badge tone="indigo">{CAUSE[v.changes[0].source]}</Badge>}
+                    <span className="truncate text-slate-400">{v.note}</span>
+                  </span>
+                  <span className="flex items-center gap-3">
+                    {delta !== 0 && (
+                      <span className={delta > 0 ? "text-emerald-400" : "text-rose-400"}>
+                        {delta > 0 ? "+" : ""}
+                        {delta}
+                      </span>
+                    )}
+                    <span className={cn("font-semibold", toneText[scoreTone(v.metrics.overall)])}>{v.metrics.overall}%</span>
+                    <span className="hidden text-xs text-slate-500 sm:inline">{formatDate(v.created_at, true)}</span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+      </CardContent>
+    </Card>
+  );
+}
+
+function MergeDialog({
+  open,
+  onClose,
+  onConfirm,
+  missing,
+  busy,
+  nextLabel,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onConfirm: () => void;
+  missing: JdTerm[];
+  busy: boolean;
+  nextLabel: string;
+}) {
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title={`Auto-Merge into ${nextLabel}`}
+      description="Appends the missing technologies to your resume, rescans it, and saves the result as a new version."
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button onClick={onConfirm} loading={busy}>
+            <GitMerge aria-hidden />
+            Merge and rescan
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <ul className="flex flex-wrap gap-2" aria-label="Keywords to add">
+          {missing.map((t) => (
+            <li key={t.id}>
+              <TermChip status="missing">{t.merge_term ?? t.name}</TermChip>
+            </li>
+          ))}
+        </ul>
+        <p className="flex gap-2 rounded-md border border-amber-800/70 bg-amber-950/30 p-3 text-sm text-amber-100">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-amber-300" aria-hidden />
+          Recruiters and interviewers will ask about every skill listed. Before you send the resume, remove anything you
+          haven't actually used.
+        </p>
+      </div>
+    </Dialog>
+  );
+}
+
+export default function Report() {
+  const { id } = useParams();
+  const auditId = Number(id);
+  const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const user = useAuth((s) => s.user);
+  const { byId, loadAudit, autoMerge, rescan, applyEdits, saveAnswers, deleteAudit } = useAudits();
+  const audit = byId[auditId];
+  const [notFound, setNotFound] = useState(false);
+  const [mergeOpen, setMergeOpen] = useState(false);
+  // Open with the requirement to ask about first ("" for the usual order), or null when closed.
+  const [checkinFirst, setCheckinFirst] = useState<string | null>(null);
+  // The latest Check-in's score change, shown on the version it made.
+  const [checkinResult, setCheckinResult] = useState<{ label: string; text: string } | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [riskOnly, setRiskOnly] = useState(false);
+  const [focus, setFocus] = useState<EvidenceFocus | null>(null);
+
+  useEffect(() => {
+    if (!Number.isInteger(auditId)) {
+      setNotFound(true);
+      return;
+    }
+    loadAudit(auditId).catch((error) => {
+      if (error instanceof ApiError && error.status === 404) setNotFound(true);
+      else toast.error(errorMessage(error));
+    });
+  }, [auditId, loadAudit]);
+
+  if (notFound) {
+    return (
+      <EmptyState
+        icon={<FileText />}
+        title="Audit not found"
+        body="It may have been deleted, or it belongs to another account."
+        action={
+          <Link to="/dashboard" className={buttonVariants()}>
+            Back to dashboard
+          </Link>
+        }
+      />
+    );
+  }
+
+  if (!audit) {
+    return (
+      <div className="space-y-4" aria-busy="true" aria-label="Loading report">
+        <Skeleton className="h-12 w-2/3" />
+        <div className="grid gap-4 md:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-40" />
+          ))}
+        </div>
+        <Skeleton className="h-80" />
+      </div>
+    );
+  }
+
+  const latest = audit.versions[audit.versions.length - 1]!;
+  const version = audit.versions.find((v) => v.label === params.get("v")) ?? latest;
+  const previous = audit.versions[audit.versions.indexOf(version) - 1];
+  const m = version.metrics;
+  const isLatest = version.id === latest.id;
+  const mergeable = m.missing.filter((t) => t.mergeable !== false);
+  const roles = m.resume_map?.roles ?? [];
+  const cards = isLatest && roles.length ? checkinCards(m, audit.answers, checkinFirst || undefined) : [];
+  const versionLines = resumeLines(version.resume_text);
+  const genuineGaps = new Set(audit.answers.filter((a) => a.answer === "no").map((a) => a.requirement_id));
+  // The API serves an audit to its owner only, admins included, so only the owner can delete it.
+  const canDelete = user?.id === audit.owner_id;
+  const nextLabel = `v1.${audit.versions.length}`;
+  const selectVersion = (label: string) => setParams(label === latest.label ? {} : { v: label }, { replace: true });
+
+  const runMerge = async () => {
+    setBusy(true);
+    try {
+      const { audit: updated, added } = await autoMerge(audit.id);
+      const newest = updated.versions[updated.versions.length - 1]!;
+      toast.success(`${newest.label} saved: added ${added.length} keywords, ${m.overall}% → ${newest.metrics.overall}%`);
+      setMergeOpen(false);
+      setParams({}, { replace: true });
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runRescan = async () => {
+    setBusy(true);
+    try {
+      const updated = await rescan(audit.id);
+      const newest = updated.versions[updated.versions.length - 1]!;
+      toast.success(`${newest.label} saved: ${m.overall}% → ${newest.metrics.overall}%`);
+      setParams({}, { replace: true });
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runBridges = async (bridges: Bridge[]) => {
+    setBusy(true);
+    try {
+      const updated = await applyEdits(audit.id, bridges.map(bridgeEdit), "bridge");
+      const newest = updated.versions[updated.versions.length - 1]!;
+      const lines = bridges.length === 1 ? "1 line" : `${bridges.length} lines`;
+      toast.success(`${newest.label} saved: reworded ${lines}, ATS ${viewsOf(m).ats} → ${viewsOf(newest.metrics).ats}`);
+      setParams({}, { replace: true });
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runRemove = async (edit: ResumeEdit) => {
+    setBusy(true);
+    try {
+      const updated = await applyEdits(audit.id, [edit], "truthguard");
+      const newest = updated.versions[updated.versions.length - 1]!;
+      toast.success(`${newest.label} saved: ${edit.text ? `removed the skill from line ${edit.line + 1}` : `deleted line ${edit.line + 1}`}`);
+      setParams({}, { replace: true });
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runCheckin = async (answers: SkillAnswer[], edits: ResumeEdit[]) => {
+    setBusy(true);
+    try {
+      await saveAnswers(audit.id, answers);
+      if (edits.length) {
+        const updated = await applyEdits(audit.id, edits, "checkin");
+        const newest = updated.versions[updated.versions.length - 1]!;
+        const text = checkinDelta(m, newest.metrics, edits.map((e) => e.requirement_id!));
+        setCheckinResult({ label: newest.label, text });
+        const added = bulletCount(edits);
+        toast.success(`${newest.label} saved: added ${added === 1 ? "1 bullet" : `${added} bullets`}`);
+        setParams({}, { replace: true });
+      } else {
+        toast.success(answers.length === 1 ? "Answer saved" : `${answers.length} answers saved`);
+      }
+      setCheckinFirst(null);
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runDelete = async () => {
+    setBusy(true);
+    try {
+      await deleteAudit(audit.id);
+      toast.success("Audit deleted");
+      navigate("/dashboard");
+    } catch (error) {
+      toast.error(errorMessage(error));
+      setBusy(false);
+    }
+  };
+
+  const showInMap = (target: EvidenceFocus) => {
+    setFocus(target);
+    document.getElementById("evidence-map")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const pdf = () => {
+    if (!exportPdf(audit, version)) toast.error("Allow pop-ups for this site to open the print view");
+  };
+
+  return (
+    <div className="space-y-6">
+      <Link to="/dashboard" className="no-print inline-flex items-center gap-1 text-sm text-slate-400 hover:text-white">
+        <ArrowLeft className="size-4" aria-hidden />
+        Dashboard
+      </Link>
+      <PageHeader
+        title={`Audit report: ${audit.title}`}
+        description={`${audit.owner_name} · ${version.label}, ${version.note} · ${formatDate(version.created_at, true)} · scanned in ${m.duration_ms} ms`}
+        actions={
+          <>
+            <Button variant="secondary" size="sm" onClick={() => exportResumeTxt(audit, version)} title={`Download the ${version.label} resume as text`}>
+              <Download aria-hidden />
+              Resume .txt
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => exportResumeDoc(audit, version)} title={`Download the ${version.label} resume for Word`}>
+              <Download aria-hidden />
+              Resume .doc
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => exportTxt(audit, version)}>
+              <FileDown aria-hidden />
+              TXT
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => exportDoc(audit, version)}>
+              <FileText aria-hidden />
+              Word
+            </Button>
+            <Button variant="secondary" size="sm" onClick={pdf}>
+              <Printer aria-hidden />
+              PDF
+            </Button>
+            {canDelete && (
+              <Button variant="ghost" size="sm" aria-label="Delete audit" onClick={() => setDeleteOpen(true)}>
+                <Trash2 aria-hidden />
+              </Button>
+            )}
+          </>
+        }
+      />
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Tabs
+          label="Version"
+          value={version.label}
+          onChange={selectVersion}
+          items={audit.versions.map((v) => ({ value: v.label, label: v.label }))}
+        />
+        {isLatest ? (
+          <div className="flex flex-wrap gap-2">
+            <Button
+              onClick={() => setCheckinFirst("")}
+              disabled={cards.length === 0}
+              title={roles.length ? undefined : "Check-in adds each bullet under a dated role, and this scan found none"}
+            >
+              <ClipboardCheck aria-hidden />
+              {cards.length ? `Check in on ${cards.length} ${cards.length === 1 ? "gap" : "gaps"}` : "No gaps to check in on"}
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => setMergeOpen(true)}
+              disabled={mergeable.length === 0}
+              title={mergeable.length ? undefined : "Nothing a keyword can fix"}
+            >
+              <GitMerge aria-hidden />
+              {mergeable.length ? `Auto-Merge ${mergeable.length} missing keywords` : "No missing keywords"}
+            </Button>
+          </div>
+        ) : (
+          <p className="rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-300">
+            Viewing {version.label}.{" "}
+            <button type="button" className="font-semibold text-indigo-300 hover:underline" onClick={() => selectVersion(latest.label)}>
+              Go to latest ({latest.label})
+            </button>
+          </p>
+        )}
+      </div>
+
+      {checkinResult?.label === version.label && (
+        <Card className="flex items-center justify-between gap-3 border-emerald-800/70 bg-emerald-950/20 p-4" role="status">
+          <p className="flex items-center gap-2 text-sm text-emerald-100">
+            <ClipboardCheck className="size-4 shrink-0 text-emerald-300" aria-hidden />
+            Check-in saved {checkinResult.label}: {checkinResult.text}
+          </p>
+          <Button variant="ghost" size="icon" aria-label="Dismiss" onClick={() => setCheckinResult(null)}>
+            <X aria-hidden />
+          </Button>
+        </Card>
+      )}
+
+      <OverallHeader version={version} first={audit.versions[0]} />
+
+      <EngineNotice m={m} isLatest={isLatest} onRescan={runRescan} busy={busy} />
+
+      {isLatest && m.credibility && (
+        <ListedAfterNo credibility={m.credibility} saidNo={genuineGaps} lines={versionLines} onRemove={runRemove} busy={busy} />
+      )}
+
+      <section aria-label="Scores" className={cn("grid gap-6", m.credibility && "lg:grid-cols-[3fr_2fr]")}>
+        <TwoLens
+          m={m}
+          riskOnly={riskOnly}
+          onRiskOnlyChange={(on) => {
+            setRiskOnly(on);
+            if (on) document.getElementById("evidence-map")?.scrollIntoView({ behavior: "smooth", block: "start" });
+          }}
+        />
+        {m.credibility && (
+          <CredibilityPanel
+            credibility={m.credibility}
+            onShow={showInMap}
+            onBackUp={cards.length ? setCheckinFirst : undefined}
+            onRemove={isLatest ? runRemove : undefined}
+            lines={versionLines}
+            busy={busy}
+          />
+        )}
+      </section>
+
+      {previous && <ProgressCard key={version.id} version={version} earlier={audit.versions.slice(0, audit.versions.indexOf(version))} />}
+
+      {/* The scorecard replaces the competency profile; versions saved before it keep the old card. */}
+      <CategoryScorecard m={m} />
+
+      <div className={cn("grid gap-6", !m.categories?.length && "lg:grid-cols-2")}>
+        {!m.categories?.length && (
+          <Card>
+            <CardHeader>
+              <CardTitle>Competency profile</CardTitle>
+              <CardDescription>Score per technology area the job description asks for</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {m.competencies.length === 0 ? (
+                <p className="text-sm text-slate-400">The job description doesn't name any technology the engine knows.</p>
+              ) : (
+                <>
+                  <CompetencyRadar data={m.competencies} />
+                  <CompetencyBars data={m.competencies} />
+                </>
+              )}
+            </CardContent>
+          </Card>
+        )}
+        <KeywordGaps m={m} />
+      </div>
+
+      <EvidenceMap
+        version={version}
+        previous={previous}
+        riskOnly={riskOnly}
+        onRiskOnlyChange={setRiskOnly}
+        focus={focus}
+        onBridge={isLatest ? runBridges : undefined}
+        bridgeBusy={busy}
+        genuineGaps={genuineGaps}
+      />
+
+      <ResumeHealth m={m} />
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Recommendations m={m} />
+        <Seniority m={m} />
+      </div>
+
+      <History audit={audit} current={version} onSelect={selectVersion} />
+
+      {checkinFirst !== null && cards.length > 0 && (
+        <CheckIn
+          cards={cards}
+          roles={roles}
+          lines={resumeLines(latest.resume_text)}
+          skillsLines={latest.metrics.resume_map?.skills_lines}
+          onApply={runCheckin}
+          onClose={() => setCheckinFirst(null)}
+          busy={busy}
+        />
+      )}
+      <MergeDialog
+        open={mergeOpen}
+        onClose={() => setMergeOpen(false)}
+        onConfirm={runMerge}
+        missing={mergeable}
+        busy={busy}
+        nextLabel={nextLabel}
+      />
+      <Dialog
+        open={deleteOpen}
+        onClose={() => setDeleteOpen(false)}
+        title="Delete this audit?"
+        description={`All ${audit.versions.length} versions of "${audit.title}" will be removed. This can't be undone.`}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setDeleteOpen(false)}>
+              Cancel
+            </Button>
+            <Button variant="destructive" onClick={runDelete} loading={busy}>
+              Delete audit
+            </Button>
+          </>
+        }
+      />
+    </div>
+  );
+}

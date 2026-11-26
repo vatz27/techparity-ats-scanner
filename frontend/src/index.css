@@ -1,0 +1,36 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 222 47% 7%;
+    --foreground: 210 40% 96%;
+    --card: 222 40% 10%;
+    --card-foreground: 210 40% 96%;
+    --muted: 217 33% 17%;
+    --muted-foreground: 215 20% 68%;
+    --border: 217 30% 20%;
+    --input: 217 30% 24%;
+    --ring: 239 84% 67%;
+    --primary: 239 84% 58%;
+    --primary-foreground: 0 0% 100%;
+    --destructive: 350 75% 52%;
+    --destructive-foreground: 0 0% 100%;
+    color-scheme: dark;
+  }
+
+  body {
+    @apply min-h-screen bg-background font-sans text-foreground antialiased;
+  }
+
+  ::selection {
+    @apply bg-indigo-500/40 text-white;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+}
