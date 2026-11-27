@@ -7,3 +7,4 @@ __pycache__/
 evals/results/
 .cache/
 data/onet/*.csv
+data/onet/words.txt

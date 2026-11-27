@@ -93,7 +93,7 @@ class TestEvidenceMap:
     def test_views_and_domain_explanation(self):
         metrics = semantic_scan(CLINICAL_JD, HR_RESUME)
         views = metrics["views"]
-        assert views["ats"] == metrics["keyword_exactness"]
+        assert views["ats"] == metrics["ats"]["score"]
         assert views["recruiter"] == min(metrics["domain"]["cap"], metrics["stack_parity"])
         assert views["must_total"] == sum(b["importance"] == "must" for b in metrics["bullets"])
         assert 0 <= views["must_met"] <= views["must_total"]

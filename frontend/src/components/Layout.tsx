@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 import { Outlet } from "react-router-dom";
 
+import { AccessBanner } from "./AccessBanner";
+import { HelpChat } from "./HelpChat";
 import { Navbar } from "./Navbar";
 
 export function Layout() {
@@ -13,9 +15,11 @@ export function Layout() {
         Skip to content
       </a>
       <Navbar />
+      <AccessBanner />
       <main id="main" className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 lg:px-8">
         <Outlet />
       </main>
+      <HelpChat />
       <footer className="no-print border-t border-slate-800 py-6 text-center text-xs text-slate-500">
         TechParity AI Audit Suite v2.0 · Deterministic scan engine, no data sent to third parties
       </footer>

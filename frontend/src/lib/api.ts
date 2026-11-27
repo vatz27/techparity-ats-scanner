@@ -1,10 +1,18 @@
 import type {
+  AdminUser,
+  AdminUserCreate,
+  AdminUserInput,
+  AppSettings,
   Audit,
   AuditInput,
   AuditSummary,
   EditSource,
   FileText,
+  HelpReply,
   KbResult,
+  Plans,
+  ProfileInput,
+  RegisterInput,
   ResumeEdit,
   Session,
   SkillAnswer,
@@ -78,9 +86,11 @@ const json = (method: string, data?: unknown): RequestInit => ({
 
 export const api = {
   login: (email: string, password: string) => request<Session>("/api/auth/login", json("POST", { email, password })),
-  register: (data: { name: string; email: string; password: string; target_role?: string }) =>
-    request<Session>("/api/auth/register", json("POST", data)),
+  register: (data: RegisterInput) => request<Session>("/api/auth/register", json("POST", data)),
   me: () => request<User>("/api/auth/me"),
+  updateMe: (data: ProfileInput) => request<User>("/api/auth/me", json("PUT", data)),
+  plans: () => request<Plans>("/api/auth/plans"),
+  askHelp: (question: string) => request<HelpReply>("/api/help/ask", json("POST", { question })),
 
   listAudits: () => request<AuditSummary[]>("/api/audits"),
   getAudit: (id: number) => request<Audit>(`/api/audits/${id}`),
@@ -95,9 +105,14 @@ export const api = {
   health: () =>
     request<{ status: string; scan_engine: string; ai_model: string | null; demo_mode: boolean }>("/api/health"),
 
-  listUsers: () => request<User[]>("/api/admin/users"),
-  setUserActive: (id: number, isActive: boolean) =>
-    request<User>(`/api/admin/users/${id}`, json("PATCH", { is_active: isActive })),
+  listUsers: () => request<AdminUser[]>("/api/admin/users"),
+  getUser: (id: number) => request<AdminUser>(`/api/admin/users/${id}`),
+  createUser: (data: AdminUserCreate) => request<AdminUser>("/api/admin/users", json("POST", data)),
+  updateUser: (id: number, data: AdminUserInput) => request<AdminUser>(`/api/admin/users/${id}`, json("PATCH", data)),
+  deleteUser: (id: number) => request<void>(`/api/admin/users/${id}`, json("DELETE")),
+  userAudits: (id: number) => request<AuditSummary[]>(`/api/admin/users/${id}/audits`),
+  getSettings: () => request<AppSettings>("/api/admin/settings"),
+  saveSettings: (data: AppSettings) => request<AppSettings>("/api/admin/settings", json("PUT", data)),
 
   searchKb: (q: string, category?: string) => {
     const params = new URLSearchParams({ q });

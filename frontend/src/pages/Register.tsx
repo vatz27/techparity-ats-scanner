@@ -4,17 +4,26 @@ import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { z } from "zod";
 
+import { CountryCodeSelect } from "@/components/PhoneFields";
 import { Button } from "@/components/ui/button";
 import { Card, FieldError, Input, Label } from "@/components/ui/primitives";
 import { errorMessage } from "@/lib/api";
 import { useAuth } from "@/store/auth";
 
-const schema = z.object({
-  name: z.string().trim().min(2, "Enter your full name").max(120),
-  target_role: z.string().trim().max(160).optional(),
-  email: z.string().trim().email("Enter a valid email address"),
-  password: z.string().min(8, "Use at least 8 characters").max(128),
-});
+const schema = z
+  .object({
+    name: z.string().trim().min(2, "Enter your full name").max(120),
+    target_role: z.string().trim().max(160).optional(),
+    email: z.string().trim().email("Enter a valid email address"),
+    password: z.string().min(8, "Use at least 8 characters").max(128),
+    phone_country_code: z.string().optional(),
+    phone: z
+      .string()
+      .trim()
+      .regex(/^([0-9][0-9 ()-]{3,19})?$/, "Use 4 to 20 digits (spaces and dashes are fine)")
+      .optional(),
+  })
+  .refine((v) => !v.phone || v.phone_country_code, { path: ["phone"], message: "Choose a country code for the number" });
 type FormValues = z.infer<typeof schema>;
 
 export default function Register() {
@@ -29,8 +38,13 @@ export default function Register() {
 
   const onSubmit = async (values: FormValues) => {
     try {
-      // FR-AUTH-03: the API always creates an active Standard User.
-      const user = await registerUser({ ...values, target_role: values.target_role || undefined });
+      // The API creates an active standard user, not a member, with a free trial.
+      const user = await registerUser({
+        ...values,
+        target_role: values.target_role || undefined,
+        phone: values.phone || undefined,
+        phone_country_code: values.phone ? values.phone_country_code : undefined,
+      });
       toast.success(`Account created. Welcome, ${user.name}`);
       navigate("/audits/new");
     } catch (error) {
@@ -70,6 +84,24 @@ export default function Register() {
               {...register("email")}
             />
             <FieldError message={errors.email?.message} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="phone">
+              Contact number <span className="font-normal normal-case text-slate-500">(optional)</span>
+            </Label>
+            <div className="flex gap-2">
+              <CountryCodeSelect aria-label="Country code" className="w-40 shrink-0" defaultValue="+91" {...register("phone_country_code")} />
+              <Input
+                id="phone"
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel-national"
+                placeholder="98765 43210"
+                aria-invalid={!!errors.phone}
+                {...register("phone")}
+              />
+            </div>
+            <FieldError message={errors.phone?.message} />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="password">Password</Label>

@@ -50,19 +50,23 @@ class TestCreateAndRead:
         [seeded] = client.get("/api/audits", headers=admin_headers).json()
         assert client.get(f"/api/audits/{seeded['id']}", headers=user_headers).status_code == 404
 
-    def test_admin_cannot_read_or_change_other_users_audits(self, client, admin_headers, user_headers):
-        """Resumes are private: admins manage accounts, not other people's audits."""
+    def test_admin_has_full_access_to_other_users_audits(self, client, admin_headers, user_headers):
         audit_id = new_audit(client, user_headers)["id"]
-        assert client.get(f"/api/audits/{audit_id}", headers=admin_headers).status_code == 404
-        for action in ("rescan", "auto-merge"):
-            assert client.post(f"/api/audits/{audit_id}/{action}", headers=admin_headers).status_code == 404
-        assert client.delete(f"/api/audits/{audit_id}", headers=admin_headers).status_code == 404
-        assert client.get(f"/api/audits/{audit_id}", headers=user_headers).status_code == 200
+        assert client.get(f"/api/audits/{audit_id}", headers=admin_headers).status_code == 200
+        assert client.post(f"/api/audits/{audit_id}/rescan", headers=admin_headers).status_code == 200
+        assert client.get(f"/api/audits/{audit_id}", headers=user_headers).json()["versions"][-1]["label"] == "v1.1"
+        assert client.delete(f"/api/audits/{audit_id}", headers=admin_headers).status_code == 204
+        assert client.get(f"/api/audits/{audit_id}", headers=user_headers).status_code == 404
 
-    def test_admin_listing_is_own_audits_only(self, client, admin_headers, user_headers):
-        new_audit(client, user_headers)
-        for path in ("/api/audits", "/api/audits?scope=all"):
-            assert {a["owner_name"] for a in client.get(path, headers=admin_headers).json()} == {"Alex Mercer"}
+    def test_admin_dashboard_is_own_audits_and_user_audits_are_under_admin(self, client, admin_headers, user_headers):
+        new_audit(client, user_headers, title="Sarah's audit")
+        assert {a["owner_name"] for a in client.get("/api/audits", headers=admin_headers).json()} == {"Alex Mercer"}
+        sarah = next(
+            u for u in client.get("/api/admin/users", headers=admin_headers).json() if u["name"] == "Sarah Chen"
+        )
+        listed = client.get(f"/api/admin/users/{sarah['id']}/audits", headers=admin_headers).json()
+        assert [a["title"] for a in listed] == ["Sarah's audit"]
+        assert client.get(f"/api/admin/users/{sarah['id']}/audits", headers=user_headers).status_code == 403
 
     def test_delete(self, client, user_headers):
         audit = new_audit(client, user_headers)
@@ -222,10 +226,10 @@ class TestEdits:
             assert client.post(url, json=body, headers=user_headers).status_code == 422
 
     def test_other_users_audit_is_hidden(self, client, user_headers, admin_headers):
-        audit = new_audit(client, user_headers)
+        audit = new_audit(client, admin_headers)
         edit = {"type": "replace_line", "line": 0, "old": "x", "text": "y"}
         response = client.post(
-            f"/api/audits/{audit['id']}/edits", json={"edits": [edit], "source": "bridge"}, headers=admin_headers
+            f"/api/audits/{audit['id']}/edits", json={"edits": [edit], "source": "bridge"}, headers=user_headers
         )
         assert response.status_code == 404
 
@@ -395,9 +399,9 @@ class TestSkillCheckIn:
         assert "R99" in response.json()["detail"]
 
     def test_other_users_audit_is_hidden(self, client, user_headers, admin_headers):
-        audit_id = new_audit(client, user_headers)["id"]
-        assert self.answer(client, admin_headers, audit_id, "no").status_code == 404
-        assert client.get(f"/api/audits/{audit_id}", headers=user_headers).json()["answers"] == []
+        audit_id = new_audit(client, admin_headers)["id"]
+        assert self.answer(client, user_headers, audit_id, "no").status_code == 404
+        assert client.get(f"/api/audits/{audit_id}", headers=admin_headers).json()["answers"] == []
 
     def test_answers_go_with_the_audit(self, client, user_headers, monkeypatch):
         audit = self.audit(client, user_headers, monkeypatch)

@@ -27,12 +27,52 @@ class User(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     target_role: Mapped[str | None] = mapped_column(String(160), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Added after launch, so nullable: add_new_columns can only add nullable columns to an existing table.
+    phone_country_code: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    is_member: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    # End of the free trial (registration + the configured trial days). None: no end date (accounts made before
+    # trials existed get one at startup, see backfill_accounts).
+    expiry_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     audits: Mapped[list["Audit"]] = relationship(back_populates="owner", cascade="all, delete-orphan")
 
     @property
     def is_admin(self) -> bool:
         return self.role == Role.ADMIN
+
+    @property
+    def expires_at(self) -> datetime | None:
+        # SQLite drops the timezone on read; stored times are UTC.
+        if self.expiry_date is None:
+            return None
+        return self.expiry_date if self.expiry_date.tzinfo else self.expiry_date.replace(tzinfo=UTC)
+
+    @property
+    def access(self) -> str:
+        """admin, member, trial or expired. Only "expired" blocks new scans; reading old reports always works."""
+        if self.is_admin:
+            return "admin"
+        if self.is_member:
+            return "member"
+        if self.expires_at is None or self.expires_at >= utcnow():
+            return "trial"
+        return "expired"
+
+    @property
+    def can_scan(self) -> bool:
+        return self.access != "expired"
+
+
+class AppSetting(Base):
+    """Admin-editable configuration (Settings screen), one row per key with a JSON value. Defaults live in
+    app/app_settings.py, so a missing row means the default."""
+
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[dict | list | str | int | float | bool | None] = mapped_column(JSON, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
 class Audit(Base):

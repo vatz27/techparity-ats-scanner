@@ -1,5 +1,6 @@
 import {
   ArrowLeft,
+  ChevronDown,
   CircleCheck,
   CircleDashed,
   CircleX,
@@ -12,25 +13,27 @@ import {
   Info,
   Printer,
   RefreshCw,
+  ShieldCheck,
   Sparkles,
   Trash2,
   TriangleAlert,
   X,
 } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
+import { AtsBreakdown } from "@/components/AtsBreakdown";
 import { CompetencyBars, CompetencyRadar, VersionTrend } from "@/components/charts";
 import { CategoryScorecard } from "@/components/CategoryScorecard";
 import { CheckIn } from "@/components/CheckIn";
 import { CredibilityPanel, ListedAfterNo } from "@/components/CredibilityPanel";
 import { EvidenceMap, type EvidenceFocus } from "@/components/EvidenceMap";
 import { EmptyState, PageHeader } from "@/components/Layout";
-import { OverallHeader } from "@/components/OverallHeader";
 import { ProgressCard } from "@/components/Progress";
 import { ResumeHealth } from "@/components/ResumeHealth";
-import { TwoLens } from "@/components/TwoLens";
+import { ScoreSummary } from "@/components/ScoreSummary";
+import { SkillsMatchChart } from "@/components/SkillsMatchChart";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle, Progress, Skeleton } from "@/components/ui/primitives";
@@ -314,6 +317,76 @@ function History({ audit, current, onSelect }: { audit: Audit; current: AuditVer
   );
 }
 
+/** The report and resume downloads behind one button, so the header stays readable. */
+function ExportMenu({ items }: { items: { label: string; icon: typeof Download; run: () => void }[] }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", close);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", close);
+    };
+  }, [open]);
+  return (
+    <div ref={ref} className="relative">
+      <Button variant="secondary" size="sm" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Download aria-hidden />
+        Export
+        <ChevronDown aria-hidden />
+      </Button>
+      {open && (
+        <div role="menu" className="absolute right-0 z-30 mt-1 w-56 overflow-hidden rounded-md border border-slate-700 bg-slate-900 py-1 shadow-xl">
+          {items.map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              role="menuitem"
+              className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-slate-200 hover:bg-slate-800 focus-visible:bg-slate-800 focus-visible:outline-none"
+              onClick={() => {
+                setOpen(false);
+                item.run();
+              }}
+            >
+              <item.icon className="size-4 text-slate-400" aria-hidden />
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Jump links to the report's sections; stays just under the site's sticky navbar (h-16) while scrolling. */
+function SectionNav({ sections }: { sections: { id: string; label: string }[] }) {
+  return (
+    <nav
+      aria-label="Report sections"
+      className="no-print sticky top-[4.5rem] z-20 -mx-1 flex gap-1 overflow-x-auto rounded-lg border border-slate-800 bg-slate-950/90 p-1 backdrop-blur"
+    >
+      {sections.map((s) => (
+        <a
+          key={s.id}
+          href={`#${s.id}`}
+          onClick={(e) => {
+            e.preventDefault();
+            document.getElementById(s.id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+          }}
+          className="shrink-0 rounded-md px-3 py-1.5 text-sm font-medium text-slate-300 hover:bg-slate-800 hover:text-white"
+        >
+          {s.label}
+        </a>
+      ))}
+    </nav>
+  );
+}
+
 function MergeDialog({
   open,
   onClose,
@@ -434,8 +507,9 @@ export default function Report() {
   const cards = isLatest && roles.length ? checkinCards(m, audit.answers, checkinFirst || undefined) : [];
   const versionLines = resumeLines(version.resume_text);
   const genuineGaps = new Set(audit.answers.filter((a) => a.answer === "no").map((a) => a.requirement_id));
-  // The API serves an audit to its owner only, admins included, so only the owner can delete it.
-  const canDelete = user?.id === audit.owner_id;
+  // The owner, or an admin (admins have full access to every user's audits).
+  const isOwner = user?.id === audit.owner_id;
+  const canDelete = isOwner || user?.role === "admin";
   const nextLabel = `v1.${audit.versions.length}`;
   const selectVersion = (label: string) => setParams(label === latest.label ? {} : { v: label }, { replace: true });
 
@@ -525,7 +599,7 @@ export default function Report() {
     try {
       await deleteAudit(audit.id);
       toast.success("Audit deleted");
-      navigate("/dashboard");
+      navigate(isOwner ? "/dashboard" : `/admin/users/${audit.owner_id}`);
     } catch (error) {
       toast.error(errorMessage(error));
       setBusy(false);
@@ -543,35 +617,33 @@ export default function Report() {
 
   return (
     <div className="space-y-6">
-      <Link to="/dashboard" className="no-print inline-flex items-center gap-1 text-sm text-slate-400 hover:text-white">
+      <Link
+        to={isOwner ? "/dashboard" : `/admin/users/${audit.owner_id}`}
+        className="no-print inline-flex items-center gap-1 text-sm text-slate-400 hover:text-white"
+      >
         <ArrowLeft className="size-4" aria-hidden />
-        Dashboard
+        {isOwner ? "Dashboard" : `${audit.owner_name}'s dashboard`}
       </Link>
+      {!isOwner && (
+        <p role="note" className="no-print flex items-center gap-2 rounded-md border border-indigo-800 bg-indigo-950/40 px-3 py-2 text-sm text-indigo-100">
+          <ShieldCheck className="size-4 shrink-0 text-indigo-300" aria-hidden />
+          You are viewing {audit.owner_name}'s audit as an administrator. Changes you make here are saved to their account.
+        </p>
+      )}
       <PageHeader
         title={`Audit report: ${audit.title}`}
         description={`${audit.owner_name} · ${version.label}, ${version.note} · ${formatDate(version.created_at, true)} · scanned in ${m.duration_ms} ms`}
         actions={
           <>
-            <Button variant="secondary" size="sm" onClick={() => exportResumeTxt(audit, version)} title={`Download the ${version.label} resume as text`}>
-              <Download aria-hidden />
-              Resume .txt
-            </Button>
-            <Button variant="secondary" size="sm" onClick={() => exportResumeDoc(audit, version)} title={`Download the ${version.label} resume for Word`}>
-              <Download aria-hidden />
-              Resume .doc
-            </Button>
-            <Button variant="secondary" size="sm" onClick={() => exportTxt(audit, version)}>
-              <FileDown aria-hidden />
-              TXT
-            </Button>
-            <Button variant="secondary" size="sm" onClick={() => exportDoc(audit, version)}>
-              <FileText aria-hidden />
-              Word
-            </Button>
-            <Button variant="secondary" size="sm" onClick={pdf}>
-              <Printer aria-hidden />
-              PDF
-            </Button>
+            <ExportMenu
+              items={[
+                { label: "Report as PDF", icon: Printer, run: pdf },
+                { label: "Report as Word", icon: FileText, run: () => exportDoc(audit, version) },
+                { label: "Report as text", icon: FileDown, run: () => exportTxt(audit, version) },
+                { label: `Resume ${version.label} as Word`, icon: Download, run: () => exportResumeDoc(audit, version) },
+                { label: `Resume ${version.label} as text`, icon: Download, run: () => exportResumeTxt(audit, version) },
+              ]}
+            />
             {canDelete && (
               <Button variant="ghost" size="sm" aria-label="Delete audit" onClick={() => setDeleteOpen(true)}>
                 <Trash2 aria-hidden />
@@ -618,6 +690,17 @@ export default function Report() {
         )}
       </div>
 
+      <SectionNav
+        sections={[
+          { id: "summary", label: "Summary" },
+          { id: "categories", label: "Categories" },
+          { id: "evidence-map", label: "Evidence map" },
+          { id: "insights", label: m.credibility ? "Recommendations & credibility" : "Recommendations" },
+          { id: "health", label: "Resume health" },
+          { id: "history", label: "History" },
+        ]}
+      />
+
       {checkinResult?.label === version.label && (
         <Card className="flex items-center justify-between gap-3 border-emerald-800/70 bg-emerald-950/20 p-4" role="status">
           <p className="flex items-center gap-2 text-sm text-emerald-100">
@@ -630,61 +713,54 @@ export default function Report() {
         </Card>
       )}
 
-      <OverallHeader version={version} first={audit.versions[0]} />
-
-      <EngineNotice m={m} isLatest={isLatest} onRescan={runRescan} busy={busy} />
-
-      {isLatest && m.credibility && (
-        <ListedAfterNo credibility={m.credibility} saidNo={genuineGaps} lines={versionLines} onRemove={runRemove} busy={busy} />
-      )}
-
-      <section aria-label="Scores" className={cn("grid gap-6", m.credibility && "lg:grid-cols-[3fr_2fr]")}>
-        <TwoLens
-          m={m}
+      <section id="summary" aria-label="Summary" className="space-y-4">
+        <ScoreSummary
+          version={version}
+          first={audit.versions[0]}
           riskOnly={riskOnly}
           onRiskOnlyChange={(on) => {
             setRiskOnly(on);
             if (on) document.getElementById("evidence-map")?.scrollIntoView({ behavior: "smooth", block: "start" });
           }}
         />
-        {m.credibility && (
-          <CredibilityPanel
-            credibility={m.credibility}
-            onShow={showInMap}
-            onBackUp={cards.length ? setCheckinFirst : undefined}
-            onRemove={isLatest ? runRemove : undefined}
-            lines={versionLines}
-            busy={busy}
-          />
-        )}
+        <AtsBreakdown ats={m.ats} />
+        <EngineNotice m={m} isLatest={isLatest} onRescan={runRescan} busy={busy} />
       </section>
+
+      {isLatest && m.credibility && (
+        <ListedAfterNo credibility={m.credibility} saidNo={genuineGaps} lines={versionLines} onRemove={runRemove} busy={busy} />
+      )}
 
       {previous && <ProgressCard key={version.id} version={version} earlier={audit.versions.slice(0, audit.versions.indexOf(version))} />}
 
-      {/* The scorecard replaces the competency profile; versions saved before it keep the old card. */}
-      <CategoryScorecard m={m} />
-
-      <div className={cn("grid gap-6", !m.categories?.length && "lg:grid-cols-2")}>
-        {!m.categories?.length && (
-          <Card>
-            <CardHeader>
-              <CardTitle>Competency profile</CardTitle>
-              <CardDescription>Score per technology area the job description asks for</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              {m.competencies.length === 0 ? (
-                <p className="text-sm text-slate-400">The job description doesn't name any technology the engine knows.</p>
-              ) : (
-                <>
-                  <CompetencyRadar data={m.competencies} />
-                  <CompetencyBars data={m.competencies} />
-                </>
-              )}
-            </CardContent>
-          </Card>
+      <section id="categories" aria-label="Categories" className="space-y-6">
+        <SkillsMatchChart m={m} />
+        {/* The scorecard already lists matched and missing terms per category, so the separate gap card is
+            shown only for versions saved before it, next to the old competency profile. */}
+        {m.categories?.length ? (
+          <CategoryScorecard m={m} />
+        ) : (
+          <div className="grid gap-6 lg:grid-cols-2">
+            <Card>
+              <CardHeader>
+                <CardTitle>Competency profile</CardTitle>
+                <CardDescription>Score per technology area the job description asks for</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                {m.competencies.length === 0 ? (
+                  <p className="text-sm text-slate-400">The job description doesn't name any technology the engine knows.</p>
+                ) : (
+                  <>
+                    <CompetencyRadar data={m.competencies} />
+                    <CompetencyBars data={m.competencies} />
+                  </>
+                )}
+              </CardContent>
+            </Card>
+            <KeywordGaps m={m} />
+          </div>
         )}
-        <KeywordGaps m={m} />
-      </div>
+      </section>
 
       <EvidenceMap
         version={version}
@@ -697,14 +773,30 @@ export default function Report() {
         genuineGaps={genuineGaps}
       />
 
-      <ResumeHealth m={m} />
-
-      <div className="grid gap-6 lg:grid-cols-2">
+      <section id="insights" aria-label="Recommendations" className="grid gap-6 lg:grid-cols-2">
         <Recommendations m={m} />
-        <Seniority m={m} />
-      </div>
+        {m.credibility ? (
+          <CredibilityPanel
+            credibility={m.credibility}
+            onShow={showInMap}
+            onBackUp={cards.length ? setCheckinFirst : undefined}
+            onRemove={isLatest ? runRemove : undefined}
+            lines={versionLines}
+            busy={busy}
+          />
+        ) : (
+          <Seniority m={m} />
+        )}
+      </section>
 
-      <History audit={audit} current={version} onSelect={selectVersion} />
+      <section id="health" aria-label="Resume health">
+        <ResumeHealth m={m} />
+      </section>
+
+      <section id="history" aria-label="History" className={cn("grid gap-6", m.credibility && "lg:grid-cols-[2fr_3fr]")}>
+        {m.credibility && <Seniority m={m} />}
+        <History audit={audit} current={version} onSelect={selectVersion} />
+      </section>
 
       {checkinFirst !== null && cards.length > 0 && (
         <CheckIn

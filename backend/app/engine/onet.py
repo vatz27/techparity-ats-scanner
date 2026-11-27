@@ -52,6 +52,11 @@ SUFFIXES = {"software", "systems", "system", "inc", "inc.", "corporation", "corp
 MIN_TOOLS_FOR_BRAND = 3
 MAX_BRAND_CATEGORIES = 2
 DICTIONARY = Path("/usr/share/dict/words")
+# Where there is no system word list (Windows, slim Linux images), the same list macOS ships, Webster's Second
+# International (public domain), is downloaded instead. Without one, generic O*NET entries such as "Life",
+# "Client" or "Agency" are read as software names and show up as categories ("Medical", "Document management").
+WORDS_URL = "https://raw.githubusercontent.com/freebsd/freebsd-src/main/share/dict/web2"
+WORDS_FALLBACK = DATA_DIR / "words.txt"
 # Well-known products whose names are also English words. Other one-word names that are dictionary words
 # ("Scheduling", "Automated") are generic descriptions in O*NET, not products, and are skipped.
 BRAND_WORDS = {
@@ -109,6 +114,13 @@ class Onet:
     patterns: list[tuple[str, re.Pattern[str], Tool, str]]
 
 
+def _download(url: str, target: Path) -> None:
+    tmp = target.with_suffix(".part")
+    with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT) as response:
+        tmp.write_bytes(response.read())
+    tmp.replace(target)
+
+
 def ensure_files() -> None:
     with _download_lock:
         DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -117,10 +129,13 @@ def ensure_files() -> None:
             if target.exists() and target.stat().st_size > 0:
                 continue
             log.info("Downloading O*NET %s", name)
-            tmp = target.with_suffix(".part")
-            with urllib.request.urlopen(BASE_URL + name, timeout=DOWNLOAD_TIMEOUT) as response:
-                tmp.write_bytes(response.read())
-            tmp.replace(target)
+            _download(BASE_URL + name, target)
+        if not DICTIONARY.exists() and not WORDS_FALLBACK.exists():
+            log.info("No system word list at %s; downloading %s", DICTIONARY, WORDS_URL)
+            try:
+                _download(WORDS_URL, WORDS_FALLBACK)
+            except OSError as error:  # scans still work, only with noisier O*NET matches
+                log.warning("Word list download failed (%s); generic O*NET entries will not be filtered", error)
 
 
 def _rows(name: str) -> list[dict]:
@@ -129,9 +144,10 @@ def _rows(name: str) -> list[dict]:
 
 
 def _english_words() -> set[str]:
-    if not DICTIONARY.exists():
+    source = DICTIONARY if DICTIONARY.exists() else WORDS_FALLBACK
+    if not source.exists():
         return set()
-    return {w.strip().lower() for w in DICTIONARY.read_text(encoding="utf-8", errors="ignore").splitlines()}
+    return {w.strip().lower() for w in source.read_text(encoding="utf-8", errors="ignore").splitlines()}
 
 
 def _short_name(name: str) -> str | None:

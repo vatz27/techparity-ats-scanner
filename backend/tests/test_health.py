@@ -119,7 +119,9 @@ class TestApi:
     def layout(self, check_id: str = "tables") -> dict:
         return {"id": check_id, "group": "parse", "label": "Tables", "status": "warn", "detail": "1 table", "fix": ""}
 
-    def test_file_check_is_kept_on_later_versions_and_never_scores(self, client, user_headers, monkeypatch):
+    def test_file_check_is_kept_on_later_versions_and_counts_only_in_the_ats_format_part(
+        self, client, user_headers, monkeypatch
+    ):
         response = self.create(
             client, user_headers, monkeypatch, {"kind": "docx", "pages": 1, "checks": [self.layout()]}
         )
@@ -131,8 +133,13 @@ class TestApi:
         rescanned = client.post(f"/api/audits/{audit['id']}/rescan", headers=user_headers).json()["versions"][-1]
         assert by_id(rescanned["metrics"]["health"])["tables"]["status"] == "warn"
         without = self.create(client, user_headers, monkeypatch, None).json()["versions"][0]["metrics"]
-        assert without["overall"] == first["overall"]
         assert without["health"]["file_checked"] is False
+        # A table an ATS may misread lowers the ATS view's format part, and nothing a recruiter credits.
+        part = {p["id"]: p for p in first["ats"]["parts"]}["format"]
+        assert part["score"] < {p["id"]: p for p in without["ats"]["parts"]}["format"]["score"]
+        assert "Tables" in part["detail"]
+        assert without["views"]["recruiter"] == first["views"]["recruiter"]
+        assert without["views"]["ats"] >= first["views"]["ats"]
 
     def test_only_known_layout_checks_are_accepted(self, client, user_headers, monkeypatch):
         for checks in ([self.layout("contact")], [self.layout(), self.layout()]):

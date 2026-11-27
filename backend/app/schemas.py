@@ -44,11 +44,31 @@ class LoginIn(BaseModel):
     password: str = Field(min_length=1, max_length=128)
 
 
+TargetRole = Annotated[str, StringConstraints(strip_whitespace=True, max_length=160)]
+# "+91", "+1", "+65": a plus and 1-4 digits.
+CountryCode = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^\+\d{1,4}$")]
+# The number without its country code: digits, spaces, dashes and brackets, 4-20 characters.
+Phone = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[0-9][0-9 ()-]{3,19}$")]
+
+
+def _phone_needs_code(phone: str | None, code: str | None) -> None:
+    if phone and not code:
+        raise PydanticCustomError("country_code_missing", "Choose a country code for the contact number")
+
+
 class RegisterIn(BaseModel):
     name: Name
     email: EmailStr
     password: Password
-    target_role: Annotated[str, StringConstraints(strip_whitespace=True, max_length=160)] | None = None
+    target_role: TargetRole | None = None
+    # Optional contact number, stored as country code + number.
+    phone_country_code: CountryCode | None = None
+    phone: Phone | None = None
+
+    @model_validator(mode="after")
+    def _check_phone(self) -> "RegisterIn":
+        _phone_needs_code(self.phone, self.phone_country_code)
+        return self
 
 
 class UserOut(BaseModel):
@@ -58,9 +78,22 @@ class UserOut(BaseModel):
     name: str
     email: str
     role: str
+    is_admin: bool
     is_active: bool
     target_role: str | None
     created_at: UtcDatetime
+    phone_country_code: str | None = None
+    phone: str | None = None
+    is_member: bool | None = False
+    expiry_date: UtcDatetime | None = None
+    # admin, member, trial or expired (see User.access); only expired blocks new scans.
+    access: str
+    can_scan: bool
+
+
+class AdminUserOut(UserOut):
+    audit_count: int = 0
+    last_audit_at: UtcDatetime | None = None
 
 
 class SessionOut(BaseModel):
@@ -68,8 +101,76 @@ class SessionOut(BaseModel):
     user: UserOut
 
 
-class UserStatusIn(BaseModel):
-    is_active: bool
+class ProfileIn(BaseModel):
+    """What any user may change on their own profile. Access fields (active, admin, member, expiry) are admin-only."""
+
+    name: Name
+    target_role: TargetRole | None = None
+    phone_country_code: CountryCode | None = None
+    phone: Phone | None = None
+
+    @model_validator(mode="after")
+    def _check_phone(self) -> "ProfileIn":
+        _phone_needs_code(self.phone, self.phone_country_code)
+        return self
+
+
+class AdminUserIn(BaseModel):
+    """An admin's edit of any account. Every field is optional: only the ones sent change."""
+
+    name: Name | None = None
+    email: EmailStr | None = None
+    target_role: TargetRole | None = None
+    phone_country_code: CountryCode | None = None
+    phone: Phone | None = None
+    is_active: bool | None = None
+    is_admin: bool | None = None
+    is_member: bool | None = None
+    expiry_date: datetime | None = None
+
+
+class AdminUserCreate(RegisterIn):
+    """A new account made by an admin. Defaults match self-registration; the admin may set any access field."""
+
+    is_active: bool = True
+    is_admin: bool = False
+    is_member: bool = False
+    # None: registration date + the configured trial length.
+    expiry_date: datetime | None = None
+
+
+class SettingsIn(BaseModel):
+    trial_days: int = Field(ge=1, le=365)
+    membership_monthly_price: float = Field(ge=0, le=100_000)
+    membership_yearly_price: float = Field(ge=0, le=1_000_000)
+    membership_currency: Annotated[
+        str, StringConstraints(strip_whitespace=True, to_upper=True, pattern=r"^[A-Za-z]{3}$")
+    ]
+
+
+class PlansOut(BaseModel):
+    trial_days: int
+    currency: str
+    monthly_price: float
+    yearly_price: float
+    payments_enabled: bool = False
+
+
+class HelpIn(BaseModel):
+    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=500)]
+
+
+class HelpAnswer(BaseModel):
+    title: str
+    answer: str
+    link: str | None = None
+    link_label: str | None = None
+
+
+class HelpOut(BaseModel):
+    answer: HelpAnswer | None
+    related: list[HelpAnswer]
+    confident: bool
 
 
 class HealthCheckIn(BaseModel):

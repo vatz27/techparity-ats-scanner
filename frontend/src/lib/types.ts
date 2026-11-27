@@ -2,14 +2,101 @@
 
 export type Role = "admin" | "user";
 
+/** admin and member have no time limit; trial ends at expiry_date; expired can read reports but not scan. */
+export type Access = "admin" | "member" | "trial" | "expired";
+
 export interface User {
   id: number;
   name: string;
   email: string;
   role: Role;
+  is_admin: boolean;
   is_active: boolean;
   target_role: string | null;
   created_at: string;
+  phone_country_code: string | null;
+  phone: string | null;
+  is_member: boolean | null;
+  expiry_date: string | null;
+  access: Access;
+  can_scan: boolean;
+}
+
+export interface AtsPart {
+  id: "keywords" | "must_keywords" | "qualifications" | "title" | "placement" | "format" | "soft_skills";
+  label: string;
+  /** Share of the ATS score when every part applies; parts that don't apply are left out and the rest rescaled. */
+  weight: number;
+  score: number;
+  detail: string;
+}
+
+export interface AtsBreakdown {
+  score: number;
+  parts: AtsPart[];
+}
+
+/** A row of the admin's User management grid. */
+export interface AdminUser extends User {
+  audit_count: number;
+  last_audit_at: string | null;
+}
+
+export interface ProfileInput {
+  name: string;
+  target_role?: string | null;
+  phone_country_code?: string | null;
+  phone?: string | null;
+}
+
+export interface AdminUserInput extends Partial<ProfileInput> {
+  email?: string;
+  is_active?: boolean;
+  is_admin?: boolean;
+  is_member?: boolean;
+  expiry_date?: string;
+}
+
+export interface RegisterInput extends ProfileInput {
+  email: string;
+  password: string;
+}
+
+/** An account an admin adds; leaving expiry_date out gives the standard free trial. */
+export interface AdminUserCreate extends RegisterInput {
+  is_active: boolean;
+  is_admin: boolean;
+  is_member: boolean;
+  expiry_date?: string;
+}
+
+/** Admin-editable settings (GET/PUT /api/admin/settings). */
+export interface AppSettings {
+  trial_days: number;
+  membership_monthly_price: number;
+  membership_yearly_price: number;
+  membership_currency: string;
+}
+
+export interface Plans {
+  trial_days: number;
+  currency: string;
+  monthly_price: number;
+  yearly_price: number;
+  payments_enabled: boolean;
+}
+
+export interface HelpAnswer {
+  title: string;
+  answer: string;
+  link: string | null;
+  link_label: string | null;
+}
+
+export interface HelpReply {
+  answer: HelpAnswer | null;
+  related: HelpAnswer[];
+  confident: boolean;
 }
 
 export interface Session {
@@ -198,6 +285,8 @@ export interface Metrics {
   competencies: Competency[];
   /** Category Scorecard, sorted by weight; missing on versions saved before it. */
   categories?: CategoryScore[];
+  /** The Keyword ATS view's parts; missing on versions saved before it and on rule-engine scans. */
+  ats?: AtsBreakdown;
   /** Skill Check-in's gain estimates, largest first; missing on versions saved before them. */
   gaps?: GapEstimate[];
   /** Resume health advice (never part of a score); missing on versions saved before it. */

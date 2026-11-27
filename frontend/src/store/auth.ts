@@ -3,19 +3,22 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
 import { api, registerAuthHooks } from "@/lib/api";
-import type { User } from "@/lib/types";
+import type { AdminUser, AdminUserCreate, AdminUserInput, ProfileInput, RegisterInput, User } from "@/lib/types";
 import { useAudits } from "@/store/audits";
 
 interface AuthState {
   token: string | null;
   user: User | null;
-  users: User[];
+  users: AdminUser[];
   login: (email: string, password: string) => Promise<User>;
-  register: (data: { name: string; email: string; password: string; target_role?: string }) => Promise<User>;
+  register: (data: RegisterInput) => Promise<User>;
   logout: () => void;
   refreshMe: () => Promise<void>;
+  updateMe: (data: ProfileInput) => Promise<User>;
   loadUsers: () => Promise<void>;
-  setUserActive: (id: number, isActive: boolean) => Promise<User>;
+  createUser: (data: AdminUserCreate) => Promise<AdminUser>;
+  updateUser: (id: number, data: AdminUserInput) => Promise<AdminUser>;
+  deleteUser: (id: number) => Promise<void>;
 }
 
 // Only the session is persisted (localStorage key "techparity-auth"); accounts and audits live in the API.
@@ -50,12 +53,31 @@ export const useAuth = create<AuthState>()(
         set({ user: await api.me() });
       },
 
+      updateMe: async (data) => {
+        const user = await api.updateMe(data);
+        set({ user });
+        return user;
+      },
+
       loadUsers: async () => set({ users: await api.listUsers() }),
 
-      setUserActive: async (id, isActive) => {
-        const updated = await api.setUserActive(id, isActive);
+      createUser: async (data) => {
+        const created = await api.createUser(data);
+        set({ users: [...get().users, created] });
+        return created;
+      },
+
+      updateUser: async (id, data) => {
+        const updated = await api.updateUser(id, data);
         set({ users: get().users.map((u) => (u.id === id ? updated : u)) });
+        // An admin editing their own row sees the change in the navbar and profile at once.
+        if (get().user?.id === id) set({ user: await api.me() });
         return updated;
+      },
+
+      deleteUser: async (id) => {
+        await api.deleteUser(id);
+        set({ users: get().users.filter((u) => u.id !== id) });
       },
     }),
     {

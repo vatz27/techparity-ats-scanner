@@ -19,7 +19,8 @@ def _category_score(rows: list[dict], category: str) -> int:
 
 def _as_met(row: dict) -> dict:
     keyword = row["literal"] or (row["keywords"][0] if row["keywords"] else row["label"])
-    return {**row, "status": "met", "literal": keyword}
+    # Check-in adds the bullet under a role, so the keyword lands in the work history.
+    return {**row, "status": "met", "literal": keyword, "literal_in_role": True}
 
 
 def gains(rows: list[dict], domain_fit: str, evidence_cap: int | None = None) -> list[dict]:

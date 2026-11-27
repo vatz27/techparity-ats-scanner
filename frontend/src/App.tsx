@@ -18,10 +18,14 @@ const Report = lazy(() => import("@/pages/Report"));
 const TechSearch = lazy(() => import("@/pages/TechSearch"));
 const Triage = lazy(() => import("@/pages/Triage"));
 const AdminUsers = lazy(() => import("@/pages/AdminUsers"));
+const AdminUserDetail = lazy(() => import("@/pages/AdminUserDetail"));
+const AdminSettings = lazy(() => import("@/pages/AdminSettings"));
+const Profile = lazy(() => import("@/pages/Profile"));
 const Srs = lazy(() => import("@/pages/Srs"));
 
 const page = (node: ReactNode) => <Suspense fallback={<Skeleton className="h-96 w-full" />}>{node}</Suspense>;
 const authed = (node: ReactNode) => <RequireAuth>{page(node)}</RequireAuth>;
+const admin = (node: ReactNode) => <RequireAdmin>{page(node)}</RequireAdmin>;
 
 const router = createBrowserRouter([
   {
@@ -30,13 +34,16 @@ const router = createBrowserRouter([
       { path: "/", element: <Home /> },
       { path: "/login", element: <GuestOnly><Login /></GuestOnly> },
       { path: "/register", element: <GuestOnly><Register /></GuestOnly> },
-      { path: "/srs", element: page(<Srs />) },
+      { path: "/srs", element: admin(<Srs />) },
+      { path: "/profile", element: authed(<Profile />) },
       { path: "/dashboard", element: authed(<Dashboard />) },
       { path: "/audits/new", element: authed(<NewAudit />) },
       { path: "/audits/:id", element: authed(<Report />) },
       { path: "/triage", element: authed(<Triage />) },
       { path: "/tech-search", element: authed(<TechSearch />) },
-      { path: "/admin/users", element: <RequireAdmin>{page(<AdminUsers />)}</RequireAdmin> },
+      { path: "/admin/users", element: admin(<AdminUsers />) },
+      { path: "/admin/users/:id", element: admin(<AdminUserDetail />) },
+      { path: "/admin/settings", element: admin(<AdminSettings />) },
       { path: "*", element: <NotFound /> },
     ],
   },

@@ -158,7 +158,7 @@ class TestEvidenceMap:
         metrics = ai.ai_scan(db, CLINICAL_JD, HR_RESUME)
         assert {"views", "wording_risk"} <= metrics.keys()
         assert metrics["views"] == {
-            "ats": metrics["keyword_exactness"],
+            "ats": metrics["ats"]["score"],
             "recruiter": min(ai.DOMAIN_CAP["different"], metrics["stack_parity"]),
             "must_met": 0,
             "must_total": 3,

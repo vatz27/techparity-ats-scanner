@@ -1,4 +1,4 @@
-import { FileText, Layers, LogOut, Menu, X } from "lucide-react";
+import { CircleUserRound, FileText, Layers, LogOut, Menu, X } from "lucide-react";
 import { useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 
@@ -17,7 +17,8 @@ const APP_LINKS: NavItem[] = [
   { to: "/audits/new", label: "New Audit" },
   { to: "/triage", label: "Triage" },
   { to: "/tech-search", label: "Tech Search" },
-  { to: "/admin/users", label: "Users", admin: true },
+  { to: "/admin/users", label: "User management", admin: true },
+  { to: "/admin/settings", label: "Settings", admin: true },
 ];
 
 const linkClass = ({ isActive }: { isActive: boolean }) =>
@@ -58,12 +59,14 @@ export function Navbar() {
           {link.label}
         </NavLink>
       ))}
-      <NavLink to="/srs" className={linkClass} onClick={() => setOpen(false)}>
-        <span className="inline-flex items-center gap-1.5">
-          <FileText className="size-4" aria-hidden />
-          SRS
-        </span>
-      </NavLink>
+      {user?.role === "admin" && (
+        <NavLink to="/srs" className={linkClass} onClick={() => setOpen(false)}>
+          <span className="inline-flex items-center gap-1.5">
+            <FileText className="size-4" aria-hidden />
+            SRS
+          </span>
+        </NavLink>
+      )}
     </>
   );
 
@@ -77,9 +80,19 @@ export function Navbar() {
         <div className="hidden items-center gap-3 md:flex">
           {user ? (
             <>
-              <span className="max-w-[180px] truncate text-sm text-slate-400" title={user.email}>
-                {user.name}
-              </span>
+              <NavLink
+                to="/profile"
+                title={`${user.email} · profile and subscription`}
+                className={({ isActive }) =>
+                  cn(
+                    "inline-flex max-w-[200px] items-center gap-1.5 rounded-md px-2 py-1.5 text-sm transition-colors",
+                    isActive ? "bg-slate-800 text-white" : "text-slate-300 hover:bg-slate-800/70 hover:text-white",
+                  )
+                }
+              >
+                <CircleUserRound className="size-4 shrink-0" aria-hidden />
+                <span className="truncate">{user.name}</span>
+              </NavLink>
               <Button variant="ghost" size="sm" onClick={signOut}>
                 <LogOut aria-hidden />
                 Sign out
@@ -110,6 +123,11 @@ export function Navbar() {
       {open && (
         <nav aria-label="Mobile" className="flex flex-col gap-1 border-t border-slate-800 px-4 py-3 md:hidden">
           {navLinks}
+          {user && (
+            <NavLink to="/profile" className={linkClass} onClick={() => setOpen(false)}>
+              My profile
+            </NavLink>
+          )}
           {user ? (
             <Button variant="ghost" className="justify-start" onClick={signOut}>
               <LogOut aria-hidden />

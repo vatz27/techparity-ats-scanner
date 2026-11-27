@@ -72,14 +72,26 @@ class DailyQuota:
 
 login_attempts = RateLimiter(window=60)
 registrations = RateLimiter(window=3600)
+help_questions = RateLimiter(window=60)
 scans = DailyQuota()
 uploads = DailyQuota()
 triage_scans = DailyQuota()
 
 
 def reset_all() -> None:
-    for limiter in (login_attempts, registrations, scans, uploads, triage_scans):
+    for limiter in (login_attempts, registrations, help_questions, scans, uploads, triage_scans):
         limiter.reset()
+
+
+def require_access(user: User) -> None:
+    """New scans, uploads and triage need a live trial or a membership. Reading saved reports never does."""
+    if not user.can_scan:
+        ended = user.expires_at.strftime("%d %b %Y") if user.expires_at else "already"
+        raise HTTPException(
+            status.HTTP_402_PAYMENT_REQUIRED,
+            detail=f"Your free trial ended on {ended}. Choose a membership to run new scans; your saved reports "
+            "are still available",
+        )
 
 
 def _too_many(detail: str, retry_after: int) -> HTTPException:
@@ -100,6 +112,11 @@ def limit_register(request: Request) -> None:
         raise _too_many("Too many accounts created from this network. Try again in an hour", 3600)
 
 
+def limit_help(request: Request) -> None:
+    if not help_questions.hit(_client_ip(request), settings.help_questions_per_minute):
+        raise _too_many("Too many questions at once. Wait a minute and ask again", 60)
+
+
 def _seconds_to_midnight_utc() -> int:
     now = datetime.now(UTC)
     return 86400 - (now.hour * 3600 + now.minute * 60 + now.second)
@@ -107,6 +124,7 @@ def _seconds_to_midnight_utc() -> int:
 
 def scan_quota(user: CurrentUser) -> User:
     """Counts one scan (new audit, rescan, Auto-Merge) for every engine, Claude included."""
+    require_access(user)
     if not scans.take(user.id, settings.daily_scan_quota):
         raise _too_many(
             f"You've used today's {settings.daily_scan_quota} scans. The limit resets at midnight UTC",
@@ -116,6 +134,7 @@ def scan_quota(user: CurrentUser) -> User:
 
 
 def upload_quota(user: CurrentUser) -> User:
+    require_access(user)
     if not uploads.take(user.id, settings.daily_upload_quota):
         raise _too_many(
             f"You've used today's {settings.daily_upload_quota} file uploads. The limit resets at midnight UTC",
@@ -126,6 +145,7 @@ def upload_quota(user: CurrentUser) -> User:
 
 def triage_quota(user: CurrentUser) -> User:
     """Counts one triaged job description. Separate from the scan quota, since triage saves nothing."""
+    require_access(user)
     if not triage_scans.take(user.id, settings.daily_triage_quota):
         raise _too_many(
             f"You've triaged today's {settings.daily_triage_quota} jobs. The limit resets at midnight UTC",

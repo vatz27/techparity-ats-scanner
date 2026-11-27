@@ -25,7 +25,7 @@ router = APIRouter(prefix="/api/audits", tags=["audits"])
 
 @router.get("", response_model=list[AuditSummary])
 def index(user: CurrentUser, db: DbSession) -> list[AuditSummary]:
-    # Owners only, admins included: resumes are private, so there is no "all users" listing.
+    # Your own audits. Admins see another user's through /api/admin/users/{id}/audits.
     return [audit_summary(audit) for audit in list_audits(db, user.id)]
 
 

@@ -50,6 +50,12 @@ class Settings:
     # Apply-or-Skip Triage counts one per job description. There are no paid plans yet, so one limit for everyone.
     daily_triage_quota: int = int(os.getenv("DAILY_TRIAGE_QUOTA", "60"))
     max_versions_per_audit: int = int(os.getenv("MAX_VERSIONS_PER_AUDIT", "50"))
+    # Accounts made administrators at startup (comma-separated emails). Set it in backend/.env.
+    admin_emails: list[str] = field(
+        default_factory=lambda: [e.lower() for e in _split(os.getenv("ADMIN_EMAILS", ""))]
+    )
+    # The help chatbot answers anyone, signed in or not, so it has its own per-IP limit.
+    help_questions_per_minute: int = int(os.getenv("HELP_QUESTIONS_PER_MINUTE", "20"))
 
     @property
     def is_production(self) -> bool:

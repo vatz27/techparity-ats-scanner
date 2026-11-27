@@ -13,13 +13,13 @@ from bisect import bisect_right
 from collections import defaultdict
 from statistics import mean
 
+from app.engine import ats
 from app.engine.categories import category_scores, row_category
 from app.engine.scan import seniority as seniority_signals
 
 CREDIT = {"met": 1.0, "equivalent": 0.8, "partial": 0.5, "missing": 0.0}
 WEIGHT = {"must": 2.0, "nice": 1.0}
 DOMAIN_CAP = {"same": 100, "adjacent": 75, "different": 35}
-OVERALL_WEIGHTS = {"requirement_match": 0.75, "exact_wording": 0.25}
 MIN_QUOTE_CHARS = 4
 
 KIND_LABEL = {
@@ -98,12 +98,12 @@ def score_rows(rows: list[dict], domain_fit: str, evidence_cap: int | None = Non
     experience_fit = (
         round(100 * mean(CREDIT[r["status"]] for r in experience_rows)) if experience_rows else requirement_match
     )
-    blended = (
-        OVERALL_WEIGHTS["requirement_match"] * requirement_match + OVERALL_WEIGHTS["exact_wording"] * exact_wording
-    )
+    # The ATS view from the requirements alone; services adds the title and format parts once Resume health ran.
+    ats_score = ats.breakdown(rows)["score"]
     cap = DOMAIN_CAP[domain_fit]
     return {
-        "overall": min(cap, evidence_cap or 100, round(blended)),
+        "overall": ats.overall(requirement_match, ats_score, cap, evidence_cap),
+        "ats": ats_score,
         "requirement_match": requirement_match,
         "must_coverage": must_coverage,
         "must_met": sum(r["status"] in ("met", "equivalent") for r in musts),
@@ -161,9 +161,18 @@ def build_metrics(
 ) -> dict:
     """The report payload. Uses the rule engine's keys too, so the dashboard works for every engine."""
     from app.engine.gain import gains  # gain.py builds on score_rows, so it is imported here, not at the top
+    from app.engine.semantic.parse import parse_resume
 
     # Engines that only know the row (Claude) get their category here: a Tech KB term, else the kind's label.
     rows = [{**row, "category": row.get("category") or row_category(row, KIND_LABEL[row["kind"]])} for row in rows]
+    # Whether each found keyword sits in a dated role (the ATS's "keywords in work history").
+    lines = resume_text.splitlines()
+    roles = (extra or {}).get("resume_map", {}).get("roles")
+    if roles is None:
+        ranges = [(r.line, r.end_line) for r in parse_resume(resume_text).roles]
+    else:
+        ranges = ats.role_ranges(roles)
+    rows = [{**row, "literal_in_role": ats.literal_in_role(row, lines, ranges)} for row in rows]
     scores = score_rows(rows, domain["fit"], evidence_cap)
     senior_score, signals = seniority_signals(resume_text)
     terms = [_term(row) for row in rows]
@@ -197,12 +206,14 @@ def build_metrics(
                 "resume_equivalent": row["resume_equivalent"],
                 "reason": row["reason"],
                 "literal": row["literal"],
+                "literal_in_role": row["literal_in_role"],
                 "equivalence_source": row.get("equivalence_source"),
             }
             for row in rows
         ],
+        "ats": ats.breakdown(rows),
         "views": {
-            "ats": scores["exact_wording"],
+            "ats": scores["ats"],
             "recruiter": scores["recruiter"],
             "must_met": scores["must_met"],
             "must_total": scores["must_total"],

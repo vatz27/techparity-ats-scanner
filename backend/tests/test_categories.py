@@ -1,7 +1,7 @@
 """Requirement categories and the per-category scorecard (metrics.categories)."""
 
 from app.engine.assess import CREDIT, WEIGHT, build_metrics
-from app.engine.categories import category_scores, row_category
+from app.engine.categories import ROLE_SCOPE, category_scores, row_category
 from app.engine.scan import scan
 from app.engine.semantic.engine import semantic_scan
 from app.engine.techkb import FRONTEND, QUALITY
@@ -46,13 +46,31 @@ class TestRowCategory:
 
     def test_years_line_stays_experience_even_when_it_names_a_technology(self):
         years = {"kind": "experience", "keywords": [], "label": "5+ years of React", "text": "5+ years of React"}
-        assert row_category(years, "Experience") == "Experience"
+        assert row_category(years, "Experience") == ROLE_SCOPE
 
     def test_claude_rows_fall_back_to_kb_keyword_then_kind(self):
         tool = {"kind": "tool", "keywords": ["Playwright"], "label": "E2E tests", "text": "E2E tests with Playwright"}
-        soft = {"kind": "soft_skill", "keywords": [], "label": "Communication", "text": "Clear written communication"}
+        cert = {"kind": "certification", "keywords": [], "label": "CISSP", "text": "CISSP or equivalent"}
         assert row_category(tool, "Tools & platforms") == QUALITY
-        assert row_category(soft, "Soft skills") == "Soft skills"
+        assert row_category(cert, "Certifications") == "Certifications"
+
+    def test_years_leadership_and_soft_skills_share_one_role_scope_category(self):
+        soft = {"kind": "soft_skill", "keywords": [], "label": "Communication", "text": "Clear written communication"}
+        lead = {
+            "kind": "soft_skill",
+            "keywords": ["Stakeholder management"],
+            "label": "Stakeholders",
+            "text": "Stakeholder management",
+        }
+        assert row_category(soft, "Soft skills") == ROLE_SCOPE
+        assert row_category(lead, "Soft skills") == ROLE_SCOPE
+        jd = (
+            "Lead Engineer\nRequirements\n- 8+ years of software engineering experience\n"
+            "- Stakeholder management\n- Mentoring"
+        )
+        metrics = semantic_scan(jd, "Jane Doe\nLead Engineer, Acme (2015 - 2024)\n- Mentored 4 engineers")
+        assert ROLE_SCOPE in {c["name"] for c in metrics["categories"]}
+        assert {b["category"] for b in metrics["bullets"]} == {ROLE_SCOPE}
 
     def test_build_metrics_fills_a_missing_category(self):
         rows = [
@@ -96,8 +114,8 @@ Requirements
 - Patient education and discharge planning"""
         metrics = semantic_scan(jd, "Nurse\n- Cared for 20 patients a shift on a surgical ward")
         names = {c["name"] for c in metrics["categories"]}
-        assert names <= {"Education", "Experience", "Soft skills", "Domain knowledge", "Certifications"}
-        assert {"Education", "Experience"} <= names
+        assert names <= {"Education", ROLE_SCOPE, "Domain knowledge", "Certifications"}
+        assert {"Education", ROLE_SCOPE} <= names
 
 
 class TestCategoryScores:

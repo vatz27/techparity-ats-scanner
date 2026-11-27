@@ -118,6 +118,37 @@ export function scorecardNotes(c: CategoryScore, bullets: BulletResult[]): NoteS
 
 export const notesText = (segments: NoteSegment[]) => segments.map((s) => s.text).join("; ");
 
+export interface Alignment {
+  label: string;
+  /** The resume's equivalent when the match came through one ("PostgreSQL" via "SQL Server"). */
+  via?: string;
+}
+
+export interface GapTerm {
+  label: string;
+  kind: "missing" | "partial";
+  must: boolean;
+}
+
+/** The scorecard's two columns: what the resume covers, and what it lacks (must-haves, other missing, then partial). */
+export function scorecardColumns(c: CategoryScore, bullets: BulletResult[]): { aligned: Alignment[]; gaps: GapTerm[] } {
+  const equivalent = new Map(
+    bullets
+      .filter((b) => b.category === c.name && b.ai_status === "equivalent" && b.resume_equivalent)
+      .map((b) => [bulletLabel(b), b.resume_equivalent!]),
+  );
+  const must = new Set(c.must_missing);
+  const missing = c.missing.map((label) => ({ label, kind: "missing" as const, must: must.has(label) }));
+  return {
+    aligned: c.present.map((label) => ({ label, via: equivalent.get(label) })),
+    gaps: [
+      ...missing.filter((g) => g.must),
+      ...missing.filter((g) => !g.must),
+      ...c.partial.map((label) => ({ label, kind: "partial" as const, must: false })),
+    ],
+  };
+}
+
 /** The version a report compares against by default: the first one, or none when this is the first. */
 export function baselineOf(audit: Audit, version: AuditVersion): AuditVersion | undefined {
   const first = audit.versions[0];

@@ -4,6 +4,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.engine import ats
 from app.engine.assess import keyword_pattern
 from app.engine.edits import StaleEdit, apply_edits
 from app.engine.health import resume_health
@@ -79,7 +80,14 @@ def _with_health(metrics: dict, audit: Audit, jd_text: str, resume_text: str, fi
     if file_check is None and audit.versions:
         file_check = audit.versions[-1].metrics.get("file_check")
     health = resume_health(resume_text, jd_text, audit.title, file_check)
-    return {**metrics, "health": health, **({"file_check": file_check} if file_check else {})}
+    metrics = {**metrics, "health": health, **({"file_check": file_check} if file_check else {})}
+    if "ats" in metrics:  # requirement-based engines: the ATS view also weighs job title and readable format
+        full = ats.breakdown(metrics["bullets"], health)
+        overall = ats.overall(
+            metrics["stack_parity"], full["score"], metrics["domain"]["cap"], metrics.get("evidence_cap")
+        )
+        metrics = {**metrics, "ats": full, "overall": overall, "views": {**metrics["views"], "ats": full["score"]}}
+    return metrics
 
 
 def _append_version(
@@ -280,7 +288,8 @@ def rescan(db: Session, audit: Audit) -> AuditVersion:
 
 def get_visible_audit(db: Session, user: User, audit_id: int) -> Audit:
     audit = db.get(Audit, audit_id)
-    # Owners only, admins included: a resume is private. 404 rather than 403, so ids can't be probed.
-    if audit is None or audit.owner_id != user.id:
+    # The owner, or any admin (admins have full access to every user's audits, by the owner's decision).
+    # 404 rather than 403 for everyone else, so ids can't be probed.
+    if audit is None or (audit.owner_id != user.id and not user.is_admin):
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Audit not found")
     return audit

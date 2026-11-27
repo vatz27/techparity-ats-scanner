@@ -2,8 +2,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { CategoryScorecard } from "./CategoryScorecard";
-import { OverallHeader } from "./OverallHeader";
 import { ProgressCard } from "./Progress";
+import { ScoreSummary } from "./ScoreSummary";
 import type { AuditVersion, Metrics } from "@/lib/types";
 
 const metrics = (overall: number, extra: Partial<Metrics> = {}): Metrics => ({
@@ -57,24 +57,39 @@ const v2 = version(
   }),
 );
 
-describe("OverallHeader", () => {
-  it("shows the overall, both lenses and the change since v1.0", () => {
-    const html = renderToStaticMarkup(<OverallHeader version={v2} first={v1} />);
+describe("ScoreSummary", () => {
+  it("shows the overall, its verdict, both lenses, must-haves and the change since v1.0", () => {
+    const html = renderToStaticMarkup(<ScoreSummary version={v2} first={v1} />);
     expect(html).toContain("84%");
+    expect(html).toContain("Strong alignment");
     expect(html).toContain("ATS view 82% · Recruiter view 88%");
+    expect(html).toContain("2 / 2");
     expect(html).toContain("+16 since v1.0");
-    expect(renderToStaticMarkup(<OverallHeader version={v1} first={v1} />)).not.toContain("since");
+    expect(renderToStaticMarkup(<ScoreSummary version={v1} first={v1} />)).not.toContain("since");
   });
 });
 
 describe("CategoryScorecard", () => {
-  it("renders a row per category, missing in bold and the biggest gap labelled", () => {
+  it("renders a row per category with alignments, gaps and the biggest gap labelled", () => {
     const html = renderToStaticMarkup(<CategoryScorecard m={v2.metrics} />);
     expect(html).toContain("Frontend");
-    expect(html).toContain("92%");
-    expect(html).toContain("<strong");
-    expect(html).toContain("Angular missing");
+    expect(html).toContain("92% of the job");
+    expect(html).toContain("Key alignments");
+    expect(html).toContain('aria-label="Frontend: key alignments"');
+    expect(html).toContain('aria-label="Frontend: gaps"');
+    expect(html).toContain("Angular");
     expect(html).toContain("Biggest hidden gap");
+  });
+
+  it("puts must-have gaps first and marks them", () => {
+    const m: Metrics = metrics(50, {
+      categories: [{ ...card("Backend", 100, 20, ["Node.js", "Kafka"]), must_missing: ["Kafka"], partial: ["gRPC"] }],
+    });
+    const html = renderToStaticMarkup(<CategoryScorecard m={m} />);
+    expect(html.indexOf("Kafka")).toBeLessThan(html.indexOf("Node.js"));
+    expect(html.indexOf("Node.js")).toBeLessThan(html.indexOf("gRPC"));
+    expect(html).toContain(">Must<");
+    expect(html).toContain("1 must-have gap<");
   });
 
   it("renders nothing for versions saved before it", () => {

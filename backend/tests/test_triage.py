@@ -76,8 +76,8 @@ class TestTriageScan:
         assert triage(client, user_headers, audit_id=audit["id"], version_label="v1.9").status_code == 404
 
     def test_other_users_audit_is_404(self, client, admin_headers, user_headers):
-        audit = new_audit(client, user_headers)
-        assert triage(client, admin_headers, audit_id=audit["id"]).status_code == 404
+        audit = new_audit(client, admin_headers)
+        assert triage(client, user_headers, audit_id=audit["id"]).status_code == 404
 
     def test_input_validation(self, client, user_headers):
         assert (

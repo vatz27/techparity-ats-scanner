@@ -3,14 +3,13 @@ import { useEffect, useMemo } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
+import { AuditTable } from "@/components/AuditTable";
 import { EmptyState, PageHeader } from "@/components/Layout";
-import { ScoreBadge } from "@/components/ScoreBadge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, Skeleton } from "@/components/ui/primitives";
-import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { errorMessage } from "@/lib/api";
 import type { AuditSummary } from "@/lib/types";
-import { formatDate, scoreTone, toneText } from "@/lib/utils";
+import { scoreTone, toneText } from "@/lib/utils";
 import { useAudits } from "@/store/audits";
 
 function stats(audits: AuditSummary[]) {
@@ -93,55 +92,7 @@ export default function Dashboard() {
             />
           </div>
         ) : (
-          <Table>
-            <caption className="sr-only">Audit reports</caption>
-            <THead>
-              <tr>
-                <TH>Updated</TH>
-                <TH>Target role</TH>
-                <TH>Overall</TH>
-                <TH>Recruiter view</TH>
-                <TH>Keyword ATS view</TH>
-                <TH>Change</TH>
-                <TH>Versions</TH>
-                <TH className="text-right">Action</TH>
-              </tr>
-            </THead>
-            <TBody>
-              {summaries.map((audit) => {
-                const delta = audit.latest.overall - audit.first.overall;
-                return (
-                  <TR key={audit.id}>
-                    <TD className="whitespace-nowrap">{formatDate(audit.updated_at)}</TD>
-                    <TD className="font-medium text-white">{audit.title}</TD>
-                    <TD>
-                      <ScoreBadge value={audit.latest.overall} />
-                    </TD>
-                    <TD>
-                      <ScoreBadge value={audit.latest.recruiter_view} />
-                    </TD>
-                    <TD>
-                      <ScoreBadge value={audit.latest.ats_view} />
-                    </TD>
-                    <TD className={delta > 0 ? "text-emerald-400" : "text-slate-500"}>
-                      {delta > 0 ? `+${delta} pts` : "-"}
-                    </TD>
-                    <TD>
-                      {audit.version_count} <span className="text-slate-500">({audit.latest.label})</span>
-                    </TD>
-                    <TD className="text-right">
-                      <Link
-                        to={`/audits/${audit.id}`}
-                        className="text-xs font-semibold text-indigo-300 hover:text-indigo-200 hover:underline"
-                      >
-                        Open report<span className="sr-only">: {audit.title}</span>
-                      </Link>
-                    </TD>
-                  </TR>
-                );
-              })}
-            </TBody>
-          </Table>
+          <AuditTable audits={summaries} />
         )}
       </Card>
     </div>

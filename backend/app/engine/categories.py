@@ -4,15 +4,24 @@ A requirement's category is its Tech KB term's category, a short O*NET category 
 descriptive line, the category of the first Tech KB term it names. Anything else keeps its kind's label
 (Experience, Education, Certifications, Soft skills, Domain knowledge). Years and degree lines always keep the
 kind's label: they are not about one technology. The same input always gives the same category.
+
+Years of experience, leadership and soft skills are one category, Experience & Role Scope: apart they are
+three small rows that each look minor, while together they are how a recruiter judges seniority and scope.
 """
 
 from app.engine import onet
 from app.engine.scan import find_terms
 from app.engine.semantic.parse import JdRequirement
-from app.engine.techkb import TERMS_BY_ID
+from app.engine.techkb import LEADERSHIP, TERMS_BY_ID
 
 # Kinds that stay in their own category even when the line names a technology ("5+ years of .NET").
 KIND_ONLY = {"experience", "education"}
+ROLE_SCOPE = "Experience & Role Scope"
+_ROLE_SCOPE_PARTS = {"Experience", "Soft skills", LEADERSHIP}
+
+
+def _merged(category: str) -> str:
+    return ROLE_SCOPE if category in _ROLE_SCOPE_PARTS else category
 # A category whose score is this or higher is not called the biggest gap.
 BIGGEST_GAP_BELOW = 60
 _ONET_SUFFIX = " software"
@@ -37,14 +46,14 @@ def kb_category(*texts: str) -> str | None:
 def row_category(row: dict, kind_label: str) -> str:
     """Fallback for engines that only know the row (Claude): a Tech KB term in its keywords or text, else the kind."""
     if row["kind"] in KIND_ONLY:
-        return kind_label
-    return kb_category(" ".join(row["keywords"]), row["label"], row["text"]) or kind_label
+        return _merged(kind_label)
+    return _merged(kb_category(" ".join(row["keywords"]), row["label"], row["text"]) or kind_label)
 
 
 def requirement_category(req: JdRequirement, kind_label: str) -> str:
     """The local semantic engine's category, using the dictionary term or O*NET tool the parser already found."""
     if req.source == "kb" and req.term_id in TERMS_BY_ID:
-        return TERMS_BY_ID[req.term_id].category
+        return _merged(TERMS_BY_ID[req.term_id].category)
     if req.source == "tool" and req.tool:
         return onet_category(req.tool)
     return row_category({"kind": req.kind, "keywords": req.keywords, "label": req.label, "text": req.text}, kind_label)

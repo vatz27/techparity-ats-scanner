@@ -40,9 +40,9 @@ class TestGains:
     def test_each_gain_matches_a_real_recompute(self):
         before = score_rows(self.ROWS, "same")["overall"]
         for gap in gains(self.ROWS, "same"):
-            after = [
-                {**r, "status": "met", "literal": r["keywords"][0]} if r["id"] == gap["id"] else r for r in self.ROWS
-            ]
+            # Met as Check-in makes it: the job's word, in a bullet under a role.
+            met = {"status": "met", "literal_in_role": True}
+            after = [{**r, **met, "literal": r["keywords"][0]} if r["id"] == gap["id"] else r for r in self.ROWS]
             assert gap["gain_overall"] == score_rows(after, "same")["overall"] - before
 
     def test_only_not_met_largest_gain_first_with_category_before_and_after(self):

@@ -5,9 +5,10 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.app_settings import bootstrap_accounts
 from app.config import settings
 from app.db import Base, SessionLocal, add_new_columns, engine
-from app.routers import admin, audits, auth, tools, triage
+from app.routers import admin, audits, auth, help, tools, triage
 from app.scanner import effective_engine
 from app.seed import seed_if_empty
 
@@ -40,9 +41,10 @@ async def lifespan(_: FastAPI):
     # migrations before one isn't.
     Base.metadata.create_all(engine)
     add_new_columns(engine)
-    if settings.seed_demo_data:
-        with SessionLocal() as db:
+    with SessionLocal() as db:
+        if settings.seed_demo_data:
             seed_if_empty(db)
+        bootstrap_accounts(db)
     if effective_engine() != "rules":
         threading.Thread(target=_warm_up_local_engine, name="engine-warm-up", daemon=True).start()
     yield
@@ -65,7 +67,7 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["Authorization", "Content-Type"],
     )
-    for module in (auth, audits, admin, tools, triage):
+    for module in (auth, audits, admin, help, tools, triage):
         app.include_router(module.router)
 
     @app.middleware("http")

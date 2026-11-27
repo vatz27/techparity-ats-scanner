@@ -20,6 +20,11 @@
     color-scheme: dark;
   }
 
+  /* Keep section headings clear of the sticky navbar and the report's section bar when jumping to them. */
+  html {
+    scroll-padding-top: 8.5rem;
+  }
+
   body {
     @apply min-h-screen bg-background font-sans text-foreground antialiased;
   }
