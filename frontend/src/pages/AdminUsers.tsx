@@ -1,18 +1,14 @@
-import { LayoutDashboard, Pencil, Search, Trash2, UserPlus } from "lucide-react";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/Layout";
 import { CountryCodeSelect } from "@/components/PhoneFields";
-import { Button, buttonVariants } from "@/components/ui/button";
-import { Dialog } from "@/components/ui/dialog";
-import { Badge, Card, Input, Label, Skeleton } from "@/components/ui/primitives";
-import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
-import { ACCESS_LABEL, ACCESS_TONE, dateInputValue, endOfDayIso, phoneText } from "@/lib/account";
+import { Modal, fmtD } from "@/components/pv";
+import { ACCESS_LABEL, dateInputValue, endOfDayIso, phoneText } from "@/lib/account";
 import { errorMessage } from "@/lib/api";
-import type { AdminUser } from "@/lib/types";
-import { formatDate } from "@/lib/utils";
+import { SIDES_REQUIRED_MESSAGE, sidesError, userSides } from "@/lib/sides";
+import type { AdminUser, AdminUserCreate, AdminUserInput } from "@/lib/types";
 import { useAuth } from "@/store/auth";
 
 interface UserForm {
@@ -25,10 +21,12 @@ interface UserForm {
   is_active: boolean;
   is_admin: boolean;
   is_member: boolean;
+  is_recruiter: boolean;
+  is_job_seeker: boolean;
   expiry: string;
 }
 
-/** A new account starts like a self-registration: active, not admin, not member, standard trial (blank expiry). */
+/** A new account starts like a self-registration: active, job seeker, standard trial (blank expiry). */
 const NEW_USER: UserForm = {
   name: "",
   email: "",
@@ -39,6 +37,8 @@ const NEW_USER: UserForm = {
   is_active: true,
   is_admin: false,
   is_member: false,
+  is_recruiter: false,
+  is_job_seeker: true,
   expiry: "",
 };
 
@@ -52,335 +52,322 @@ const toForm = (u: AdminUser): UserForm => ({
   is_active: u.is_active,
   is_admin: u.is_admin,
   is_member: !!u.is_member,
+  is_recruiter: !!u.is_recruiter,
+  is_job_seeker: u.is_job_seeker !== false,
   expiry: dateInputValue(u.expiry_date),
 });
 
-function Toggle({ id, label, hint, checked, disabled, onChange }: {
-  id: string;
-  label: string;
-  hint: string;
-  checked: boolean;
-  disabled?: boolean;
-  onChange: (on: boolean) => void;
-}) {
+/** Preview sideBadges(). */
+function SideBadges({ u }: { u: Parameters<typeof userSides>[0] }) {
   return (
-    <label htmlFor={id} className="flex cursor-pointer items-start gap-3 rounded-md border border-slate-800 p-3 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60">
-      <input id={id} type="checkbox" className="mt-0.5 size-4 accent-indigo-500" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
-      <span>
-        <span className="block text-sm font-semibold text-white">{label}</span>
-        <span className="block text-xs text-slate-400">{hint}</span>
-      </span>
-    </label>
+    <>
+      {userSides(u).map((s) => (
+        <span key={s} className={`badge ${s === "seeker" ? "b-indigo" : "b-cyan"}`} style={{ margin: "0 4px 4px 0" }}>
+          {s === "seeker" ? "Job seeker" : "Employer"}
+        </span>
+      ))}
+    </>
   );
 }
 
-function YesNo({ on, yesTone = "good" }: { on: boolean; yesTone?: "good" | "indigo" }) {
-  return <Badge tone={on ? yesTone : "neutral"}>{on ? "Yes" : "No"}</Badge>;
-}
+const YesNo = ({ on }: { on: boolean }) => <span className={`badge ${on ? "b-good" : ""}`}>{on ? "Yes" : "No"}</span>;
 
-/** Add a user (`user` is "new") or edit one. Access fields are the admin-only part. */
-function UserDialog({ user, isMe, onClose }: { user: AdminUser | "new" | null; isMe: boolean; onClose: () => void }) {
+/** Port of the preview's userModal(): add or edit a user, including "Uses TechParity as". */
+function UserModal({ user, isMe, onClose }: { user: AdminUser | "new"; isMe: boolean; onClose: () => void }) {
   const { createUser, updateUser } = useAuth();
-  const [form, setForm] = useState<UserForm | null>(null);
+  const isNew = user === "new";
+  const [f, setF] = useState<UserForm>(() => (isNew ? NEW_USER : toForm(user)));
+  const [err, setErr] = useState("");
   const [saving, setSaving] = useState(false);
-  const creating = user === "new";
+  const set = (patch: Partial<UserForm>) => setF((x) => ({ ...x, ...patch }));
 
-  useEffect(() => setForm(user === null ? null : user === "new" ? NEW_USER : toForm(user)), [user]);
-  if (!user || !form) return <Dialog open={false} onClose={onClose} title="" />;
-  const set = (patch: Partial<UserForm>) => setForm({ ...form, ...patch });
-
-  const save = async (event?: FormEvent) => {
-    event?.preventDefault();
-    if (form.phone && !form.phone_country_code) {
-      toast.error("Choose a country code for the contact number");
-      return;
-    }
-    if (creating && form.password.length < 8) {
-      toast.error("Set a password of at least 8 characters");
-      return;
-    }
-    const profile = {
-      name: form.name,
-      email: form.email,
-      target_role: form.target_role || null,
-      phone_country_code: form.phone ? form.phone_country_code : null,
-      phone: form.phone || null,
-      is_active: form.is_active,
-      is_admin: form.is_admin,
-      is_member: form.is_member,
-      ...(form.expiry ? { expiry_date: endOfDayIso(form.expiry) } : {}),
+  const save = async () => {
+    if (!f.name.trim()) return setErr("Enter a name");
+    if (sidesError(f)) return setErr(SIDES_REQUIRED_MESSAGE);
+    if (isNew && f.password.length < 8) return setErr("Set a password of at least 8 characters");
+    if (f.phone && !f.phone_country_code) return setErr("Choose a country code for the contact number");
+    setErr("");
+    const data = {
+      name: f.name.trim(),
+      email: f.email.trim(),
+      target_role: f.target_role || null,
+      phone_country_code: f.phone ? f.phone_country_code : null,
+      phone: f.phone || null,
+      is_active: f.is_active,
+      is_admin: f.is_admin,
+      is_member: f.is_member,
+      // Admins always have both sides.
+      is_recruiter: f.is_admin || f.is_recruiter,
+      is_job_seeker: f.is_admin || f.is_job_seeker,
+      ...(f.expiry ? { expiry_date: endOfDayIso(f.expiry) } : {}),
     };
     setSaving(true);
     try {
-      const saved = creating
-        ? await createUser({ ...profile, password: form.password })
-        : await updateUser(user.id, profile);
-      toast.success(creating ? `${saved.name} added. Share their email and password with them.` : `${saved.name} saved`);
+      const saved = isNew ? await createUser({ ...data, password: f.password } as AdminUserCreate) : await updateUser(user.id, data as AdminUserInput);
+      toast(isNew ? `${saved.name} added. Share their email and password with them.` : `${saved.name} saved`);
       onClose();
-    } catch (error) {
-      toast.error(errorMessage(error));
+    } catch (e) {
+      setErr(errorMessage(e));
     } finally {
       setSaving(false);
     }
   };
 
+  const access: [keyof UserForm, string, string, boolean][] = [
+    ["is_active", "Is active", "Inactive accounts can't sign in.", isMe],
+    ["is_admin", "Is admin", "Full access to every account and both sides.", isMe],
+    ["is_member", "Is member", "Paid membership: no trial limit.", false],
+  ];
+
   return (
-    <Dialog
-      open
-      onClose={onClose}
-      title={creating ? "Add user" : `Edit ${user.name}`}
-      description={
-        creating
-          ? "Creates the account now. Leave the expiry blank for the standard free trial."
-          : `Joined ${formatDate(user.created_at)} · ${user.audit_count} ${user.audit_count === 1 ? "audit" : "audits"}`
-      }
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button loading={saving} onClick={() => save()}>
-            {creating ? "Add user" : "Save changes"}
-          </Button>
-        </>
-      }
-    >
-      <form className="grid gap-4 sm:grid-cols-2" onSubmit={save}>
-        <div className="space-y-1.5">
-          <Label htmlFor="u-name">Name</Label>
-          <Input id="u-name" required value={form.name} minLength={2} maxLength={120} onChange={(e) => set({ name: e.target.value })} />
+    <Modal open onClose={onClose}>
+      <h3>{isNew ? "Add user" : `Edit ${user.name}`}</h3>
+      <p className="cd">
+        {isNew ? "Creates the account now. Leave the expiry blank for the standard free trial." : "Changes apply immediately, including to sessions that are already open."}
+      </p>
+      <div className="g2" style={{ marginTop: 14 }}>
+        <div className="fld">
+          <label className="lbl" htmlFor="u-n">
+            Name
+          </label>
+          <input className="inp" id="u-n" value={f.name} onChange={(e) => set({ name: e.target.value })} />
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="u-email">Email</Label>
-          <Input id="u-email" type="email" required value={form.email} onChange={(e) => set({ email: e.target.value })} />
+        <div className="fld">
+          <label className="lbl" htmlFor="u-e">
+            Email
+          </label>
+          <input className="inp" id="u-e" type="email" value={f.email} onChange={(e) => set({ email: e.target.value })} />
         </div>
-        {creating && (
-          <div className="space-y-1.5 sm:col-span-2">
-            <Label htmlFor="u-password">Password</Label>
-            <Input
-              id="u-password"
-              type="password"
-              autoComplete="new-password"
-              required
-              minLength={8}
-              maxLength={128}
-              value={form.password}
-              onChange={(e) => set({ password: e.target.value })}
-            />
-            <p className="text-xs text-slate-400">At least 8 characters. Give it to the user so they can sign in.</p>
+        {isNew && (
+          <div className="fld">
+            <label className="lbl" htmlFor="u-p">
+              Password
+            </label>
+            <input className="inp" id="u-p" type="password" autoComplete="new-password" placeholder="At least 8 characters" value={f.password} onChange={(e) => set({ password: e.target.value })} />
           </div>
         )}
-        <div className="space-y-1.5 sm:col-span-2">
-          <Label htmlFor="u-role">Target role</Label>
-          <Input id="u-role" value={form.target_role} maxLength={160} onChange={(e) => set({ target_role: e.target.value })} />
+        <div className="fld">
+          <label className="lbl" htmlFor="u-r">
+            Target role
+          </label>
+          <input className="inp" id="u-r" value={f.target_role} onChange={(e) => set({ target_role: e.target.value })} />
         </div>
-        <div className="space-y-1.5 sm:col-span-2">
-          <Label htmlFor="u-phone">Contact number</Label>
-          <div className="flex gap-2">
+        <div className="fld">
+          <label className="lbl" htmlFor="u-ph">
+            Contact number
+          </label>
+          <div className="row" style={{ gap: 6, flexWrap: "nowrap" }}>
             <CountryCodeSelect
               aria-label="Country code"
-              className="w-44"
-              current={creating ? null : user.phone_country_code}
-              value={form.phone_country_code}
+              className="sel"
+              style={{ width: 120 }}
+              current={isNew ? null : user.phone_country_code}
+              value={f.phone_country_code}
               onChange={(e) => set({ phone_country_code: e.target.value })}
             />
-            <Input id="u-phone" inputMode="tel" maxLength={20} value={form.phone} onChange={(e) => set({ phone: e.target.value })} />
+            <input className="inp" id="u-ph" inputMode="tel" value={f.phone} onChange={(e) => set({ phone: e.target.value })} />
           </div>
         </div>
-        <p className="text-xs font-semibold uppercase tracking-wide text-slate-400 sm:col-span-2">Access (admin only)</p>
-        <Toggle id="u-active" label="Is active" hint="Inactive accounts can't sign in." checked={form.is_active} disabled={isMe} onChange={(v) => set({ is_active: v })} />
-        <Toggle id="u-admin" label="Is admin" hint="Full access to every account and audit." checked={form.is_admin} disabled={isMe} onChange={(v) => set({ is_admin: v })} />
-        <Toggle id="u-member" label="Is member" hint="Paid membership: no trial limit." checked={form.is_member} onChange={(v) => set({ is_member: v })} />
-        <div className="space-y-1.5 rounded-md border border-slate-800 p-3">
-          <Label htmlFor="u-expiry">Expiry date</Label>
-          <Input id="u-expiry" type="date" value={form.expiry} onChange={(e) => set({ expiry: e.target.value })} />
-          <p className="text-xs text-slate-400">
-            {creating ? "Blank: today + the default trial length (Settings)." : "End of the free trial (ignored for members and admins)."}
-          </p>
+        <div className="fld">
+          <label className="lbl" htmlFor="u-x">
+            Expiry date
+          </label>
+          <input className="inp" id="u-x" type="date" value={f.expiry} onChange={(e) => set({ expiry: e.target.value })} />
         </div>
-        <button type="submit" hidden />
-      </form>
-    </Dialog>
+      </div>
+      <p className="lbl" style={{ marginTop: 16 }}>
+        Access (admin only)
+      </p>
+      <div className="g3">
+        {access.map(([k, l, h, dis]) => (
+          <label key={k} className="entry sw" style={{ alignItems: "flex-start", ...(dis ? { opacity: 0.6 } : {}) }}>
+            <input type="checkbox" checked={!!f[k]} disabled={dis} onChange={(e) => set({ [k]: e.target.checked })} />
+            <span>
+              <b style={{ color: "#fff" }}>{l}</b>
+              <span className="xs muted" style={{ display: "block" }}>
+                {h}
+              </span>
+            </span>
+          </label>
+        ))}
+      </div>
+      <div className="entry" style={{ marginTop: 14 }}>
+        <b style={{ color: "#fff" }}>Uses TechParity as</b>
+        <p className="xs muted" style={{ margin: "2px 0 10px" }}>
+          Choose one or both. The user sees only the side(s) you tick.
+        </p>
+        <div className="row" style={{ gap: 22 }}>
+          <label className="sw">
+            <input type="checkbox" checked={f.is_admin || f.is_job_seeker} disabled={f.is_admin} onChange={(e) => set({ is_job_seeker: e.target.checked })} />
+            For job seekers
+          </label>
+          <label className="sw">
+            <input type="checkbox" checked={f.is_admin || f.is_recruiter} disabled={f.is_admin} onChange={(e) => set({ is_recruiter: e.target.checked })} />
+            For employers
+          </label>
+        </div>
+        <p className="xs muted" style={{ margin: "8px 0 0" }}>
+          {f.is_admin ? "Admins always have both." : ""}
+        </p>
+      </div>
+      {err && (
+        <div className="rosebox" style={{ marginTop: 12 }} role="alert">
+          {err}
+        </div>
+      )}
+      <div className="row end" style={{ marginTop: 16 }}>
+        <button type="button" className="btn out" onClick={onClose}>
+          Cancel
+        </button>
+        <button type="button" className="btn" disabled={saving} onClick={() => void save()}>
+          {isNew ? "Add user" : "Save changes"}
+        </button>
+      </div>
+    </Modal>
   );
 }
 
-/** User management: every account, with add, edit, delete (not admins) and each user's dashboard. Admin only. */
+/** Port of the preview's V.users: every account, with add, edit, delete (not admins) and each user's dashboard. */
 export default function AdminUsers() {
   const { user: me, users, loadUsers, deleteUser } = useAuth();
-  const [loaded, setLoaded] = useState(false);
+  const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<AdminUser | "new" | null>(null);
   const [deleting, setDeleting] = useState<AdminUser | null>(null);
-  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    loadUsers()
-      .then(() => setLoaded(true))
-      .catch((error) => toast.error(errorMessage(error)));
+    loadUsers().catch((e) => toast.error(errorMessage(e)));
   }, [loadUsers]);
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return q ? users.filter((u) => `${u.name} ${u.email} ${u.target_role ?? ""}`.toLowerCase().includes(q)) : users;
+    return q ? users.filter((u) => `${u.name} ${u.email}`.toLowerCase().includes(q)) : users;
   }, [users, query]);
 
-  const counts = useMemo(() => {
-    const by = { admin: 0, member: 0, trial: 0, expired: 0 };
-    for (const u of users) by[u.access] += 1;
-    return by;
-  }, [users]);
-
+  const nonAdmin = users.filter((u) => !u.is_admin);
   const remove = async () => {
     if (!deleting) return;
-    setBusy(true);
     try {
       await deleteUser(deleting.id);
-      toast.success(`${deleting.name} and their audits were deleted`);
+      toast(`${deleting.name} deleted`);
       setDeleting(null);
-    } catch (error) {
-      toast.error(errorMessage(error));
-    } finally {
-      setBusy(false);
+    } catch (e) {
+      toast.error(errorMessage(e));
     }
   };
 
   return (
-    <div>
+    <>
       <PageHeader
         title="User management"
-        description={
-          loaded
-            ? `${users.length} accounts · ${counts.admin} admin · ${counts.member} members · ${counts.trial} on trial · ${counts.expired} trial ended`
-            : "Loading accounts…"
-        }
+        description={`${users.length} accounts · ${users.filter((u) => u.is_admin).length} admin · ${nonAdmin.filter((u) => userSides(u).includes("seeker")).length} job seekers · ${nonAdmin.filter((u) => userSides(u).includes("employer")).length} employers`}
         actions={
-          <div className="flex flex-wrap gap-2">
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-500" aria-hidden />
-              <Input aria-label="Search users" placeholder="Search name or email" className="w-64 pl-9" value={query} onChange={(e) => setQuery(e.target.value)} />
-            </div>
-            <Button onClick={() => setEditing("new")}>
-              <UserPlus aria-hidden />
-              Add user
-            </Button>
-          </div>
-        }
-      />
-      <Card className="overflow-hidden">
-        {!loaded ? (
-          <div className="space-y-3 p-5">
-            {[0, 1, 2].map((i) => (
-              <Skeleton key={i} className="h-10" />
-            ))}
-          </div>
-        ) : (
-          <Table>
-            <caption className="sr-only">All accounts</caption>
-            <THead>
-              <tr>
-                <TH>User</TH>
-                <TH>Contact</TH>
-                <TH>Is active</TH>
-                <TH>Is admin</TH>
-                <TH>Is member</TH>
-                <TH>Status</TH>
-                <TH>Expiry</TH>
-                <TH>Audits</TH>
-                <TH>Joined</TH>
-                <TH className="text-right">Actions</TH>
-              </tr>
-            </THead>
-            <TBody>
-              {shown.map((user) => {
-                const isMe = user.id === me?.id;
-                return (
-                  <TR key={user.id}>
-                    <TD>
-                      <p className="font-medium text-white">
-                        {user.name}
-                        {isMe && <span className="ml-2 text-xs text-slate-500">(you)</span>}
-                      </p>
-                      <p className="font-mono text-xs text-slate-400">{user.email}</p>
-                      {user.target_role && <p className="text-xs text-slate-500">{user.target_role}</p>}
-                    </TD>
-                    <TD className="whitespace-nowrap text-xs">{phoneText(user) ?? <span className="text-slate-600">—</span>}</TD>
-                    <TD>
-                      <Badge tone={user.is_active ? "good" : "poor"}>{user.is_active ? "Yes" : "No"}</Badge>
-                    </TD>
-                    <TD>
-                      <YesNo on={user.is_admin} yesTone="indigo" />
-                    </TD>
-                    <TD>
-                      <YesNo on={!!user.is_member} />
-                    </TD>
-                    <TD>
-                      <Badge tone={ACCESS_TONE[user.access]}>{ACCESS_LABEL[user.access]}</Badge>
-                    </TD>
-                    <TD className="whitespace-nowrap">
-                      {user.access === "admin" || user.access === "member" ? (
-                        <span className="text-slate-500">No limit</span>
-                      ) : user.expiry_date ? (
-                        formatDate(user.expiry_date)
-                      ) : (
-                        "—"
-                      )}
-                    </TD>
-                    <TD>{user.audit_count}</TD>
-                    <TD className="whitespace-nowrap">{formatDate(user.created_at)}</TD>
-                    <TD>
-                      <div className="flex justify-end gap-1">
-                        <Link to={`/admin/users/${user.id}`} className={buttonVariants({ variant: "ghost", size: "sm" })} title="View dashboard">
-                          <LayoutDashboard aria-hidden />
-                          <span className="sr-only">View dashboard of {user.name}</span>
-                        </Link>
-                        <Button variant="ghost" size="sm" title="Edit" onClick={() => setEditing(user)}>
-                          <Pencil aria-hidden />
-                          <span className="sr-only">Edit {user.name}</span>
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={user.is_admin}
-                          title={user.is_admin ? "Admin accounts can't be deleted" : "Delete"}
-                          onClick={() => setDeleting(user)}
-                        >
-                          <Trash2 aria-hidden className={user.is_admin ? "" : "text-rose-400"} />
-                          <span className="sr-only">Delete {user.name}</span>
-                        </Button>
-                      </div>
-                    </TD>
-                  </TR>
-                );
-              })}
-              {shown.length === 0 && (
-                <tr>
-                  <td colSpan={10} className="px-4 py-8 text-center text-sm text-slate-500">
-                    No account matches “{query}”.
-                  </td>
-                </tr>
-              )}
-            </TBody>
-          </Table>
-        )}
-      </Card>
-
-      <UserDialog user={editing} isMe={editing !== "new" && editing?.id === me?.id} onClose={() => setEditing(null)} />
-      <Dialog
-        open={!!deleting}
-        onClose={() => setDeleting(null)}
-        title={`Delete ${deleting?.name ?? ""}?`}
-        description={`The account ${deleting?.email ?? ""} and its ${deleting?.audit_count ?? 0} audits will be removed. This can't be undone.`}
-        footer={
           <>
-            <Button variant="ghost" onClick={() => setDeleting(null)}>
-              Cancel
-            </Button>
-            <Button variant="destructive" loading={busy} onClick={remove}>
-              Delete user
-            </Button>
+            <input className="inp" style={{ width: 220 }} placeholder="Search name or email" aria-label="Search" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <button type="button" className="btn" onClick={() => setEditing("new")}>
+              Add user
+            </button>
           </>
         }
       />
-    </div>
+      <div className="card sx">
+        <table className="tbl">
+          <thead>
+            <tr>
+              <th>User</th>
+              <th>Access</th>
+              <th>Is active</th>
+              <th>Is admin</th>
+              <th>Is member</th>
+              <th>Status</th>
+              <th>Expiry</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((u) => (
+              <tr key={u.id}>
+                <td>
+                  <b style={{ color: "#fff" }}>
+                    {u.name}
+                    {u.id === me?.id ? " (you)" : ""}
+                  </b>
+                  <div className="xs mono muted">{u.email}</div>
+                  {phoneText(u) && <div className="xs muted">{phoneText(u)}</div>}
+                </td>
+                <td style={{ minWidth: 150 }}>
+                  <SideBadges u={u} />
+                </td>
+                <td>
+                  <YesNo on={u.is_active} />
+                </td>
+                <td>
+                  <YesNo on={u.is_admin} />
+                </td>
+                <td>
+                  <YesNo on={!!u.is_member} />
+                </td>
+                <td>
+                  <span className={`badge ${u.access === "admin" ? "b-indigo" : u.access === "member" ? "b-good" : u.access === "expired" ? "b-poor" : "b-cyan"}`}>
+                    {ACCESS_LABEL[u.access]}
+                  </span>
+                </td>
+                <td className="small">{u.access === "admin" || u.access === "member" ? "No limit" : fmtD(u.expiry_date) || "—"}</td>
+                <td>
+                  <div className="row" style={{ gap: 2, flexWrap: "nowrap" }}>
+                    <button type="button" className="btn ghost sm ic" title="View this user's dashboard" aria-label={`View dashboard of ${u.name}`} onClick={() => navigate(`/admin/users/${u.id}`)}>
+                      👁
+                    </button>
+                    <button type="button" className="btn ghost sm ic" title="Edit" aria-label={`Edit ${u.name}`} onClick={() => setEditing(u)}>
+                      ✎
+                    </button>
+                    <button
+                      type="button"
+                      className="btn ghost sm ic"
+                      title={u.is_admin ? "Admin accounts can't be deleted" : "Delete"}
+                      aria-label={`Delete ${u.name}`}
+                      disabled={u.is_admin}
+                      style={{ color: "var(--poor)" }}
+                      onClick={() => setDeleting(u)}
+                    >
+                      🗑
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+            {shown.length === 0 && (
+              <tr>
+                <td colSpan={8} className="muted" style={{ textAlign: "center", padding: 24 }}>
+                  No account matches “{query}”.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      <p className="xs muted" style={{ marginTop: 10 }}>
+        Access decides what each person sees: <b>Job seeker</b> gets the Application Hub and Resume builder, <b>Employer</b> gets the Hiring dashboard and Talent
+        Match. With only one, the job seekers / employers switch is hidden. Admins always have both. Use 👁 to open that user's dashboard.
+      </p>
+
+      {editing && <UserModal user={editing} isMe={editing !== "new" && editing.id === me?.id} onClose={() => setEditing(null)} />}
+      <Modal open={!!deleting} onClose={() => setDeleting(null)}>
+        {deleting && (
+          <>
+            <h3>Delete {deleting.name}?</h3>
+            <p className="cd">The account {deleting.email} and its data will be removed. This can't be undone.</p>
+            <div className="row end" style={{ marginTop: 16 }}>
+              <button type="button" className="btn out" onClick={() => setDeleting(null)}>
+                Cancel
+              </button>
+              <button type="button" className="btn danger" onClick={() => void remove()}>
+                Delete user
+              </button>
+            </div>
+          </>
+        )}
+      </Modal>
+    </>
   );
 }

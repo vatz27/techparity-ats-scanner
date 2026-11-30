@@ -11,6 +11,10 @@ export interface User {
   email: string;
   role: Role;
   is_admin: boolean;
+  /** employer side (Hiring dashboard, Talent Match); admins always have it */
+  is_recruiter?: boolean;
+  /** job-seeker side (Application Hub, Resume builder); admins always have it. Older sessions may lack it: treat missing as true. */
+  is_job_seeker: boolean;
   is_active: boolean;
   target_role: string | null;
   created_at: string;
@@ -54,6 +58,8 @@ export interface AdminUserInput extends Partial<ProfileInput> {
   is_active?: boolean;
   is_admin?: boolean;
   is_member?: boolean;
+  is_recruiter?: boolean;
+  is_job_seeker?: boolean;
   expiry_date?: string;
 }
 
@@ -67,6 +73,8 @@ export interface AdminUserCreate extends RegisterInput {
   is_active: boolean;
   is_admin: boolean;
   is_member: boolean;
+  is_recruiter?: boolean;
+  is_job_seeker?: boolean;
   expiry_date?: string;
 }
 
@@ -253,6 +261,8 @@ export interface ResumeMap {
 }
 
 export interface Metrics {
+  /** years-of-experience match (engine/experience.py); absent on versions scanned before it existed */
+  experience?: import("./experience").ExperienceMatch;
   /** "ai" = Claude scan, "rules" = deterministic dictionary engine. Older versions have no engine field. */
   engine?: "ai" | "semantic" | "rules";
   engine_version: string;
@@ -389,6 +399,8 @@ export type TriageInput = { jd_text: string; title?: string } & (
 /** POST /api/triage/scan. Nothing is saved on the server. */
 export interface TriageResult {
   title: string | null;
+  /** years-of-experience summary; absent from older API responses */
+  years?: import("./experience").YearsSummary | null;
   verdict: TriageVerdict;
   /** One line naming the rule that decided the verdict. */
   why: string;

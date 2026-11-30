@@ -86,6 +86,43 @@ backend/   FastAPI + SQLAlchemy 2 + SQLite (Postgres via DATABASE_URL)
    icons and font size from an uploaded PDF or DOCX; contact details, headings, dates and length from the text), job
    title match against your headline and role titles, and bullet strength (numbers, weak openers, buzzwords, repeated
    verbs, length). It never suggests a title or skill you haven't confirmed.
+8. **Years of experience match**: see below.
+9. **Talent Match (employers)**: see below.
+
+### What changed: years are judged on relevant and skill years
+
+Years requirements used to be compared with total dated experience. They are now judged on **relevant** years
+("7+ years overall") or on **years with that skill** ("5+ years Java"). A resume with long but unrelated
+experience, or a skill that is only listed, can now score lower on those requirements than before, and some saved
+reports will show a different score after a rescan. Versions saved earlier keep the score they were given.
+
+### Years of experience match
+
+Every scan engine writes `metrics.experience`: total years (internships counted separately), relevant years (roles
+in this job's field), the years the JD requires, and one line per years requirement with what it was judged on
+(`relevant` or `skill`), the years found, the last time a skill was used, and whether it is only listed.
+
+- **Meets**: have >= required - 0.25 years. **Exceeds**: have >= required + 2. Otherwise **Short**, with `short_by`
+  rounded up to the half year.
+- Short means partial credit, never an automatic reject. Gaps between roles are shown neutrally and never penalised.
+- The report and Talent Match show total / relevant / required side by side, plus a per-skill years table.
+  The public page `/how-we-score` explains the rules in plain words.
+
+### Talent Match (employers)
+
+For recruiter accounts and admins (an admin turns on **Is recruiter** in User management). The navbar gets a
+**For job seekers | For employers** switch; employer mode lives under `/hire` (rank) and `/hire/candidates` (pool).
+
+- Upload up to 20 resumes at a time that you obtained for recruiting (a consent checkbox is required), then rank
+  up to 200 of them against one job description. Each run counts as one scan. Every score links to the resume line
+  behind it, with total / relevant / required years and matched and missing skills.
+- JD quality review flags vague, inflated or biased requirements before ranking.
+- CSV export of the ranked list.
+- Fairness: no auto-reject (labels are Strong, Good, Stretch, Low; every candidate stays visible). The score never
+  uses name, gender, age, photo, location, graduation year or college. Blind mode is on by default ("Candidate #id"
+  until shortlisted). Uploaded resumes are deleted after `TALENT_RETENTION_DAYS` (default 180), checked on access.
+- Not in v1: scraping, LinkedIn or Naukri fetching, GitHub or PDL sourcing, outreach email.
+- Scores are advisory. A person makes every hiring decision.
 
 ### Scan engines
 
@@ -200,6 +237,8 @@ To cover a new technology, add one `_t(...)` line to `techkb.py`. Scans and Tech
 | GET | `/api/kb?q=&category=` | signed in |
 | POST | `/api/files/text` (multipart `file`; counts against `DAILY_UPLOAD_QUOTA`; returns the text and the file's layout checks as `file_check`) | signed in |
 | GET / PATCH | `/api/admin/users`, `/api/admin/users/{id}` | admin |
+| GET / POST / PATCH / DELETE | `/api/talent/pool`, `/api/talent/pool/upload`, `/api/talent/pool/{id}` (data scoped to the owner) | recruiter or admin |
+| POST | `/api/talent/match`, `/api/talent/candidates/{id}/detail`, `/api/talent/jd-review` | recruiter or admin |
 
 Each version's `metrics` carries `categories` (scorecard rows: `name`, `weight_pct`, `score`, `present`, `partial`,
 `missing`, `must_missing`, `biggest_gap`; not on rule-engine scans), `gaps` (Check-in estimates: `gain_overall`,

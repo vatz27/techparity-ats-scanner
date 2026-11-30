@@ -1,7 +1,14 @@
-import type { ReactNode } from "react";
-import { Navigate, useLocation } from "react-router-dom";
+import { Briefcase } from "lucide-react";
+import { useEffect, type ReactNode } from "react";
+import { Link, Navigate, useLocation } from "react-router-dom";
+import { toast } from "sonner";
 
+import { buttonVariants } from "@/components/ui/button";
+import { hasSide, homeFor, type Side } from "@/lib/sides";
 import { useAuth } from "@/store/auth";
+import { useMode } from "@/store/mode";
+
+export const WRONG_SIDE_MESSAGE = "That page isn't available for this account";
 
 /** FR-AUTH-05: signed-out users go to Login and come back where they were heading. */
 export function RequireAuth({ children }: { children: ReactNode }) {
@@ -14,13 +21,83 @@ export function RequireAuth({ children }: { children: ReactNode }) {
 /** FR-AUTH-05: /admin/* is blocked for standard users. The API enforces the same rule. */
 export function RequireAdmin({ children }: { children: ReactNode }) {
   const user = useAuth((s) => s.user);
+  const mode = useMode((s) => s.mode);
   if (!user) return <Navigate to="/login" replace />;
-  if (user.role !== "admin") return <Navigate to="/dashboard" replace state={{ blocked: true }} />;
+  if (user.role !== "admin") return <Navigate to={homeFor(user, mode)} replace state={{ blocked: true }} />;
   return <>{children}</>;
+}
+
+/** Sends a signed-in user who opened the other side's page to their own home, with a toast. */
+function WrongSide() {
+  const user = useAuth((s) => s.user);
+  const mode = useMode((s) => s.mode);
+  useEffect(() => {
+    toast.error(WRONG_SIDE_MESSAGE, { id: "wrong-side" });
+  }, []);
+  return <Navigate to={homeFor(user, mode)} replace />;
+}
+
+function RequireSide({ side, children }: { side: Side; children: ReactNode }) {
+  const user = useAuth((s) => s.user);
+  const location = useLocation();
+  if (!user) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+  if (!hasSide(user, side)) return <WrongSide />;
+  return <>{children}</>;
+}
+
+/** Job-seeker pages (Application Hub, Resume builder, audits): `is_job_seeker` or admin. */
+export function RequireSeeker({ children }: { children: ReactNode }) {
+  return <RequireSide side="seeker">{children}</RequireSide>;
+}
+
+/** Employer pages (Hiring dashboard, jobs, Talent Match, pool): `is_recruiter` or admin. */
+export function RequireEmployer({ children }: { children: ReactNode }) {
+  return <RequireSide side="employer">{children}</RequireSide>;
+}
+
+/** Talent Match for non-employers: shows what it is and how to get it. Routes use RequireEmployer; kept for reuse. */
+export function RequireRecruiter({ children }: { children: ReactNode }) {
+  const user = useAuth((s) => s.user);
+  const location = useLocation();
+  if (!user) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+  if (!hasSide(user, "employer")) return <RecruiterUpsell />;
+  return <>{children}</>;
+}
+
+export function RecruiterUpsell() {
+  const user = useAuth((s) => s.user);
+  const mode = useMode((s) => s.mode);
+  return (
+    <section
+      aria-labelledby="recruiter-upsell-heading"
+      className="mx-auto max-w-xl space-y-4 rounded-lg border border-indigo-900 bg-indigo-950/30 p-6 text-center"
+    >
+      <span className="mx-auto flex size-12 items-center justify-center rounded-full bg-indigo-950 text-indigo-300">
+        <Briefcase className="size-6" aria-hidden />
+      </span>
+      <h1 id="recruiter-upsell-heading" className="text-xl font-bold text-white">
+        Talent Match is for employer accounts
+      </h1>
+      <p className="text-sm text-slate-300">
+        Upload resumes you received for a role and rank them against one job description. Every score links to the
+        resume line behind it, names stay hidden by default, and nobody is rejected automatically.
+      </p>
+      <p className="text-sm text-slate-400">Ask the administrator to turn on employer access for your account.</p>
+      <div className="flex flex-wrap justify-center gap-2">
+        <Link to="/profile#membership" className={buttonVariants({ size: "sm" })}>
+          See the employer plan
+        </Link>
+        <Link to={homeFor(user, mode)} className={buttonVariants({ variant: "ghost", size: "sm" })}>
+          Back to my dashboard
+        </Link>
+      </div>
+    </section>
+  );
 }
 
 export function GuestOnly({ children }: { children: ReactNode }) {
   const user = useAuth((s) => s.user);
-  if (user) return <Navigate to="/dashboard" replace />;
+  const mode = useMode((s) => s.mode);
+  if (user) return <Navigate to={homeFor(user, mode)} replace />;
   return <>{children}</>;
 }

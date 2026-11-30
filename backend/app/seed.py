@@ -16,6 +16,8 @@ log = logging.getLogger(__name__)
 
 DEMO_PASSWORD = "password123"
 DEMO_ADMIN_EMAIL = "alex.engineer@example.com"
+# The demo job seeker (Application Hub, Resume builder).
+DEMO_SEEKER_EMAIL = "sarah@cyber.io"
 
 DEMO_USERS = [
     {
@@ -27,7 +29,7 @@ DEMO_USERS = [
     },
     {
         "name": "Sarah Chen",
-        "email": "sarah@cyber.io",
+        "email": DEMO_SEEKER_EMAIL,
         "role": Role.USER,
         "is_active": True,
         "target_role": "Security Engineer",
@@ -105,6 +107,129 @@ SEED_HISTORY = [
     (RESUME_V1_2, "Modernized API section; added container platforms"),
 ]
 
+# Talent Match demo pool: fictional people (example.com emails) in the demo admin's own pool.
+DEMO_CANDIDATES = [
+    (
+        "priya_nair_architect.txt",
+        """Priya Nair
+Solution Architect | priya.nair@example.com
+
+SUMMARY
+Solution architect with 11 years designing cloud-native platforms on Azure and AWS.
+
+EXPERIENCE
+Solution Architect, Fabrikam Cloud (2018 - Present)
+- Designed event-driven microservices with Kafka and REST APIs for 40 product teams
+- Ran production workloads on Kubernetes and Docker, with Terraform for every environment
+- Built CI/CD pipelines in GitHub Actions and Azure DevOps
+- Set up observability with Prometheus and Grafana and defined SLOs
+- Mentored 8 engineers and owned the technical roadmap with stakeholders
+
+Senior Developer, Tailspin Systems (2013 - 2018)
+- Built .NET and Node.js services on PostgreSQL and Cosmos DB
+- Secured APIs with OAuth 2.0 and SSO
+
+SKILLS
+Azure, AWS, Kubernetes, Docker, Terraform, Kafka, React, TypeScript, .NET, Node.js, PostgreSQL
+""",
+    ),
+    (
+        "marco_silva_java.txt",
+        """Marco Silva
+Senior Java Developer | marco.silva@example.com
+
+EXPERIENCE
+Senior Java Developer, Woodgrove Bank (2017 - Present)
+- Built Spring Boot microservices for payments, processing 2M transactions a day
+- Moved batch jobs to Kafka streams and cut settlement time by 30%
+- Deployed services to OpenShift with Jenkins pipelines
+
+Java Developer, Litware (2014 - 2017)
+- Maintained Hibernate and Oracle based claims services
+
+SKILLS
+Java, Spring Boot, Kafka, OpenShift, Jenkins, Oracle, PostgreSQL, REST APIs
+""",
+    ),
+    (
+        "lena_fischer_frontend.txt",
+        """Lena Fischer
+Frontend Developer | lena.fischer@example.com
+
+EXPERIENCE
+Frontend Developer, Adatum Retail (2020 - Present)
+- Built a React and TypeScript design system used by 12 product teams
+- Cut page load time by 45% with code splitting and caching
+- Wrote component tests with Jest and Playwright
+
+Web Developer, Proseware (2018 - 2020)
+- Built responsive sites with JavaScript, HTML and CSS
+
+SKILLS
+React, TypeScript, JavaScript, Redux, Jest, Playwright, HTML, CSS
+""",
+    ),
+    (
+        "omar_haddad_data.txt",
+        """Omar Haddad
+Data Engineer | omar.haddad@example.com
+
+EXPERIENCE
+Data Engineer, Northwind Analytics (2019 - Present)
+- Built Spark and Airflow pipelines loading 3 TB a day into Snowflake
+- Streamed events from Kafka into the lakehouse on AWS
+- Modelled warehouse tables with dbt and SQL
+
+Analyst, Contoso Retail (2017 - 2019)
+- Automated reporting with Python and PostgreSQL
+
+SKILLS
+Python, SQL, Spark, Airflow, Kafka, Snowflake, AWS, dbt, PostgreSQL
+""",
+    ),
+    (
+        "aisha_bello_junior.txt",
+        """Aisha Bello
+Junior Software Developer | aisha.bello@example.com
+
+EXPERIENCE
+Junior Developer, Blue Yonder Labs (2024 - Present)
+- Built REST APIs in Node.js and wrote unit tests
+- Fixed bugs in a React dashboard
+
+Software Intern, Wingtip Toys (2023 - 2023)
+- Containerised a test service with Docker
+
+PROJECTS
+- Personal budgeting app with React, TypeScript and PostgreSQL
+
+SKILLS
+JavaScript, TypeScript, Node.js, React, Docker, Git, PostgreSQL
+""",
+    ),
+    (
+        "daniel_okafor_career_change.txt",
+        """Daniel Okafor
+Cloud Engineer (career changer) | daniel.okafor@example.com
+
+SUMMARY
+Former secondary school teacher, now a cloud engineer after an AWS certification and a 2-year apprenticeship.
+
+EXPERIENCE
+Cloud Engineer Apprentice, Relecloud (2023 - Present)
+- Wrote Terraform modules for AWS networking and IAM
+- Automated deployments with GitHub Actions
+- Supported Kubernetes clusters on call
+
+Mathematics Teacher, Riverside Academy (2012 - 2022)
+- Led a department of 5 teachers and ran the timetable system
+
+SKILLS
+AWS, Terraform, GitHub Actions, Kubernetes, Linux, Python, Bash
+""",
+    ),
+]
+
 
 def seed_if_empty(db: Session) -> None:
     if db.scalar(select(func.count(User.id))):
@@ -120,4 +245,19 @@ def seed_if_empty(db: Session) -> None:
     audit = create_audit(db, users[DEMO_ADMIN_EMAIL], SAMPLE_TITLE, SAMPLE_JD, RESUME_V1, engine="rules")
     for resume_text, note in SEED_HISTORY:
         add_resume_version(db, audit, resume_text, note, engine="rules")
-    log.info("Seeded %d demo users and 1 audit with %d versions", len(users), len(audit.versions))
+    from app.routers.talent import add_resume  # the router builds on this module's demo data only at runtime
+
+    admin = users[DEMO_ADMIN_EMAIL]
+    for file_name, text in DEMO_CANDIDATES:
+        add_resume(db, admin, file_name=file_name, origin="Demo", text=text)
+    db.commit()
+    from app.studio.demo import seed_studio
+
+    # Resume Studio and Hiring Hub: sample resumes for the demo job seeker, job openings for the demo admin.
+    seed_studio(db, users[DEMO_SEEKER_EMAIL], admin)
+    log.info(
+        "Seeded %d demo users, 1 audit with %d versions and %d demo candidates",
+        len(users),
+        len(audit.versions),
+        len(DEMO_CANDIDATES),
+    )

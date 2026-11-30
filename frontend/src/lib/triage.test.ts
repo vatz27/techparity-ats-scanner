@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { commonGaps, rankResults, runPool, toCsv } from "./triage";
+import { commonGaps, rankResults, runPool, toCsv, yearsChip, yearsOf } from "./triage";
 import type { TriageResult } from "./types";
 
 const result = (over: Partial<TriageResult> = {}): TriageResult => ({
@@ -77,5 +77,27 @@ describe("toCsv", () => {
     const [header, row] = csv.split("\n");
     expect(header?.startsWith("Job,Verdict,Why")).toBe(true);
     expect(row).toBe('"Lead, ""Platform""",Stretch,Stretch: adjacent field,60,40,3,5,same,Go; Rust,0');
+  });
+});
+
+describe("years", () => {
+  const years = { total: 8, relevant: 6.5, required: 7, verdict: "short" as const, short_by: 0.5 };
+
+  it("formats the chip, and nothing without years", () => {
+    expect(yearsChip(years)).toBe("6.5 / 7+ yrs · 0.5y short");
+    expect(yearsChip({ ...years, relevant: 8, verdict: "meets", short_by: 0 })).toBe("8 / 7+ yrs · Meets");
+    expect(yearsChip({ ...years, required: null, verdict: null })).toBe("6.5 yrs");
+    expect(yearsChip(yearsOf(result()))).toBeNull();
+  });
+
+  it("adds years columns to the CSV only when a result has them", () => {
+    expect(toCsv([{ title: "a", result: result() }]).split("\n")[0]).not.toContain("years");
+    const csv = toCsv([
+      { title: "a", result: { ...result(), years } as TriageResult },
+      { title: "b", result: result() },
+    ]).split("\n");
+    expect(csv[0]?.endsWith("Wording risks,Relevant years,Years asked,Years verdict")).toBe(true);
+    expect(csv[1]?.endsWith(",0,6.5,7,0.5y short")).toBe(true);
+    expect(csv[2]?.endsWith(",0,,,")).toBe(true);
   });
 });

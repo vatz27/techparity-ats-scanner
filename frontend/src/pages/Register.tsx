@@ -5,8 +5,6 @@ import { toast } from "sonner";
 import { z } from "zod";
 
 import { CountryCodeSelect } from "@/components/PhoneFields";
-import { Button } from "@/components/ui/button";
-import { Card, FieldError, Input, Label } from "@/components/ui/primitives";
 import { errorMessage } from "@/lib/api";
 import { useAuth } from "@/store/auth";
 
@@ -54,81 +52,65 @@ export default function Register() {
     }
   };
 
+  const err = (m?: string) =>
+    m ? (
+      <span role="alert" className="xs" style={{ color: "var(--poor-t)", marginTop: 4 }}>
+        {m}
+      </span>
+    ) : null;
+
   return (
-    <div className="mx-auto max-w-md py-8">
-      <Card className="space-y-6 bg-slate-900/70 p-8">
-        <div className="space-y-1 text-center">
-          <h1 className="text-2xl font-bold text-white">Create developer account</h1>
-          <p className="text-sm text-slate-400">Run deep technical resume audits against any job</p>
+    <div className="card pad" style={{ maxWidth: 480, margin: "30px auto" }}>
+      <h1 style={{ color: "#fff", margin: 0, fontSize: 24 }}>Create developer account</h1>
+      <p className="cd">Run deep technical resume audits against any job</p>
+      <form className="stack" style={{ marginTop: 16 }} onSubmit={handleSubmit(onSubmit)} noValidate>
+        <div className="fld">
+          <label className="lbl" htmlFor="r1">
+            Full name
+          </label>
+          <input className="inp" id="r1" autoComplete="name" placeholder="Alex Mercer" aria-invalid={!!errors.name} {...register("name")} />
+          {err(errors.name?.message)}
         </div>
-        <form className="space-y-4" onSubmit={handleSubmit(onSubmit)} noValidate>
-          <div className="space-y-1.5">
-            <Label htmlFor="name">Full name</Label>
-            <Input id="name" autoComplete="name" placeholder="Alex Mercer" aria-invalid={!!errors.name} {...register("name")} />
-            <FieldError message={errors.name?.message} />
+        <div className="fld">
+          <label className="lbl" htmlFor="r2">
+            Target engineering role (optional)
+          </label>
+          <input className="inp" id="r2" placeholder="e.g. Lead Solutions Architect" {...register("target_role")} />
+        </div>
+        <div className="fld">
+          <label className="lbl" htmlFor="r3">
+            Email
+          </label>
+          <input className="inp" id="r3" type="email" autoComplete="email" placeholder="alex@tech.io" aria-invalid={!!errors.email} {...register("email")} />
+          {err(errors.email?.message)}
+        </div>
+        <div className="fld">
+          <label className="lbl" htmlFor="r4">
+            Contact number (optional)
+          </label>
+          <div className="row" style={{ flexWrap: "nowrap" }}>
+            <CountryCodeSelect aria-label="Country code" className="sel" style={{ width: 150 }} defaultValue="+91" {...register("phone_country_code")} />
+            <input className="inp" id="r4" type="tel" inputMode="tel" autoComplete="tel-national" placeholder="98765 43210" aria-invalid={!!errors.phone} {...register("phone")} />
           </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="target_role">
-              Target engineering role <span className="font-normal normal-case text-slate-500">(optional)</span>
-            </Label>
-            <Input id="target_role" placeholder="e.g. Lead Solutions Architect" {...register("target_role")} />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="email">Email</Label>
-            <Input
-              id="email"
-              type="email"
-              autoComplete="email"
-              placeholder="alex@tech.io"
-              aria-invalid={!!errors.email}
-              {...register("email")}
-            />
-            <FieldError message={errors.email?.message} />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="phone">
-              Contact number <span className="font-normal normal-case text-slate-500">(optional)</span>
-            </Label>
-            <div className="flex gap-2">
-              <CountryCodeSelect aria-label="Country code" className="w-40 shrink-0" defaultValue="+91" {...register("phone_country_code")} />
-              <Input
-                id="phone"
-                type="tel"
-                inputMode="tel"
-                autoComplete="tel-national"
-                placeholder="98765 43210"
-                aria-invalid={!!errors.phone}
-                {...register("phone")}
-              />
-            </div>
-            <FieldError message={errors.phone?.message} />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="password">Password</Label>
-            <Input
-              id="password"
-              type="password"
-              autoComplete="new-password"
-              aria-invalid={!!errors.password}
-              aria-describedby="password-hint"
-              {...register("password")}
-            />
-            <p id="password-hint" className="text-xs text-slate-500">
-              At least 8 characters.
-            </p>
-            <FieldError message={errors.password?.message} />
-          </div>
-          <Button type="submit" className="w-full" size="lg" loading={isSubmitting}>
-            Create account and start auditing
-          </Button>
-        </form>
-        <p className="text-center text-sm text-slate-400">
-          Already have an account?{" "}
-          <Link to="/login" className="font-semibold text-indigo-300 hover:underline">
-            Sign in
-          </Link>
+          {err(errors.phone?.message)}
+        </div>
+        <div className="fld">
+          <label className="lbl" htmlFor="r5">
+            Password
+          </label>
+          <input className="inp" id="r5" type="password" autoComplete="new-password" aria-invalid={!!errors.password} {...register("password")} />
+          <span className="xs muted" style={{ marginTop: 4 }}>
+            At least 8 characters.
+          </span>
+          {err(errors.password?.message)}
+        </div>
+        <button type="submit" className="btn" style={{ width: "100%" }} disabled={isSubmitting}>
+          Create account and start auditing
+        </button>
+        <p className="small muted" style={{ margin: 0 }}>
+          Already have an account? <Link to="/login">Sign in</Link>
         </p>
-      </Card>
+      </form>
     </div>
   );
 }
