@@ -1,21 +1,26 @@
-import { ArrowLeft, FileSearch } from "lucide-react";
+import { ArrowLeft, Briefcase, FileSearch } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import { AuditTable } from "@/components/AuditTable";
 import { EmptyState, PageHeader } from "@/components/Layout";
+import { Button } from "@/components/ui/button";
 import { Badge, Card, Skeleton } from "@/components/ui/primitives";
 import { ACCESS_LABEL, ACCESS_TONE, phoneText } from "@/lib/account";
 import { api, errorMessage } from "@/lib/api";
-import type { AdminUser, AuditSummary } from "@/lib/types";
+import { SIDE_LABEL, userSides } from "@/lib/sides";
+import type { AdminUser, AdminUserInput, AuditSummary } from "@/lib/types";
 import { formatDate, scoreTone, toneText } from "@/lib/utils";
+import { useAuth } from "@/store/auth";
 
 /** One user's dashboard as an admin sees it: their account and every audit, each opening the full report. */
 export default function AdminUserDetail() {
   const id = Number(useParams().id);
   const [user, setUser] = useState<AdminUser | null>(null);
   const [audits, setAudits] = useState<AuditSummary[] | null>(null);
+  const [savingRecruiter, setSavingRecruiter] = useState(false);
+  const updateUser = useAuth((s) => s.updateUser);
 
   useEffect(() => {
     Promise.all([api.getUser(id), api.userAudits(id)])
@@ -27,12 +32,27 @@ export default function AdminUserDetail() {
   }, [id]);
 
   if (!user || !audits) return <Skeleton className="h-96 w-full" />;
+
+  // Same admin update endpoint as the is_admin / is_member toggles in User management.
+  const toggleRecruiter = async () => {
+    setSavingRecruiter(true);
+    try {
+      const change: AdminUserInput & { is_recruiter: boolean } = { is_recruiter: !user.is_recruiter };
+      const saved = await updateUser(user.id, change);
+      setUser(saved);
+      toast.success(saved.is_recruiter ? `Employer access turned on for ${saved.name}` : `Employer access turned off for ${saved.name}`);
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setSavingRecruiter(false);
+    }
+  };
   const avg = audits.length ? Math.round(audits.reduce((n, a) => n + a.latest.overall, 0) / audits.length) : null;
   const versions = audits.reduce((n, a) => n + a.version_count, 0);
   const stats = [
     { label: "Audits", value: String(audits.length), tone: "text-white" },
     { label: "Avg overall match", value: avg === null ? "-" : `${avg}%`, tone: avg === null ? "text-white" : toneText[scoreTone(avg)] },
-    { label: "Saved versions", value: String(versions), tone: "text-cyan-300" },
+    { label: "Saved versions", value: String(versions), tone: "text-indigo-300" },
     { label: "Last activity", value: user.last_audit_at ? formatDate(user.last_audit_at) : "-", tone: "text-white" },
   ];
 
@@ -50,6 +70,17 @@ export default function AdminUserDetail() {
             <Badge tone={ACCESS_TONE[user.access]}>{ACCESS_LABEL[user.access]}</Badge>
             <Badge tone={user.is_active ? "good" : "poor"}>{user.is_active ? "Active" : "Inactive"}</Badge>
             {user.expiry_date && user.access !== "admin" && <Badge tone="neutral">Expiry {formatDate(user.expiry_date)}</Badge>}
+            {userSides(user).map((side) => (
+              <Badge key={side} tone="indigo">
+                {SIDE_LABEL[side]}
+              </Badge>
+            ))}
+            {!user.is_admin && (
+              <Button variant="secondary" size="sm" loading={savingRecruiter} onClick={toggleRecruiter} aria-pressed={!!user.is_recruiter}>
+                <Briefcase aria-hidden />
+                {user.is_recruiter ? "Turn off employer access" : "Turn on employer access"}
+              </Button>
+            )}
           </div>
         }
       />

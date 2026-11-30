@@ -5,6 +5,7 @@ import re
 from fastapi import APIRouter, HTTPException, status
 
 from app.db import DbSession
+from app.engine.experience import experience_summary
 from app.engine.verdict import missing_musts, requirement_label, verdict
 from app.limits import TriageUser
 from app.models import User
@@ -65,4 +66,5 @@ def scan(body: TriageIn, user: TriageUser, db: DbSession) -> TriageOut:
         missing_must=[_short_label(b) for b in missing_musts(metrics)],
         wording_risk_count=len(metrics["wording_risk"]),
         duration_ms=metrics["duration_ms"],
+        years=experience_summary(metrics),
     )

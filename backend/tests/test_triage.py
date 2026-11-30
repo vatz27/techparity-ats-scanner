@@ -36,6 +36,7 @@ KEYS = {
     "missing_must",
     "wording_risk_count",
     "duration_ms",
+    "years",
 }
 
 
@@ -59,6 +60,8 @@ class TestTriageScan:
         assert result["verdict"] == "Apply now"
         assert result["why"].startswith("Apply now:")
         assert result["must_total"] >= 2 and result["missing_must"] == []
+        expected = {"total": 6.9, "relevant": 6.9, "required": 3, "verdict": "exceeds", "short_by": 0, "label": None}
+        assert result["years"] == expected
         assert row_counts() == before
 
     def test_cross_domain_pair_is_skip(self, client, user_headers):

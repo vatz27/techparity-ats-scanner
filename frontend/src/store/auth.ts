@@ -5,6 +5,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import { api, registerAuthHooks } from "@/lib/api";
 import type { AdminUser, AdminUserCreate, AdminUserInput, ProfileInput, RegisterInput, User } from "@/lib/types";
 import { useAudits } from "@/store/audits";
+import { useTalent } from "@/store/talent";
 
 interface AuthState {
   token: string | null;
@@ -32,6 +33,7 @@ export const useAuth = create<AuthState>()(
       login: async (email, password) => {
         const session = await api.login(email, password);
         useAudits.getState().reset();
+        useTalent.getState().reset();
         set({ token: session.token, user: session.user });
         return session.user;
       },
@@ -39,12 +41,14 @@ export const useAuth = create<AuthState>()(
       register: async (data) => {
         const session = await api.register(data);
         useAudits.getState().reset();
+        useTalent.getState().reset();
         set({ token: session.token, user: session.user });
         return session.user;
       },
 
       logout: () => {
         useAudits.getState().reset();
+        useTalent.getState().reset();
         set({ token: null, user: null, users: [] });
       },
 

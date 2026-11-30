@@ -29,8 +29,11 @@ import { CategoryScorecard } from "@/components/CategoryScorecard";
 import { CheckIn } from "@/components/CheckIn";
 import { CredibilityPanel, ListedAfterNo } from "@/components/CredibilityPanel";
 import { EvidenceMap, type EvidenceFocus } from "@/components/EvidenceMap";
+import { ExperienceMatchPanel } from "@/components/ExperienceMatchPanel";
 import { EmptyState, PageHeader } from "@/components/Layout";
+import { NextActionCard } from "@/components/NextActionCard";
 import { ProgressCard } from "@/components/Progress";
+import { ReportResumeSections } from "@/components/resume/ReportSections";
 import { ResumeHealth } from "@/components/ResumeHealth";
 import { ScoreSummary } from "@/components/ScoreSummary";
 import { SkillsMatchChart } from "@/components/SkillsMatchChart";
@@ -406,7 +409,7 @@ function MergeDialog({
     <Dialog
       open={open}
       onClose={onClose}
-      title={`Auto-Merge into ${nextLabel}`}
+      title={`Add missing keywords into ${nextLabel}`}
       description="Appends the missing technologies to your resume, rescans it, and saves the result as a new version."
       footer={
         <>
@@ -456,6 +459,7 @@ export default function Report() {
   const [busy, setBusy] = useState(false);
   const [riskOnly, setRiskOnly] = useState(false);
   const [focus, setFocus] = useState<EvidenceFocus | null>(null);
+  const [categoryView, setCategoryView] = useState<"category" | "skill">("category");
 
   useEffect(() => {
     if (!Number.isInteger(auditId)) {
@@ -467,6 +471,13 @@ export default function Report() {
       else toast.error(errorMessage(error));
     });
   }, [auditId, loadAudit]);
+
+  // A link like /audits/7#evidence-map lands on that section once the report has rendered.
+  const loaded = !!audit;
+  useEffect(() => {
+    const hash = window.location.hash.slice(1);
+    if (loaded && hash) requestAnimationFrame(() => document.getElementById(hash)?.scrollIntoView({ block: "start" }));
+  }, [loaded]);
 
   if (notFound) {
     return (
@@ -501,6 +512,8 @@ export default function Report() {
   const version = audit.versions.find((v) => v.label === params.get("v")) ?? latest;
   const previous = audit.versions[audit.versions.indexOf(version) - 1];
   const m = version.metrics;
+  // Set when the audit was scanned from a resume built in the resume builder.
+  const resumeId = (audit as { resume_id?: number | null }).resume_id ?? null;
   const isLatest = version.id === latest.id;
   const mergeable = m.missing.filter((t) => t.mergeable !== false);
   const roles = m.resume_map?.roles ?? [];
@@ -665,19 +678,23 @@ export default function Report() {
             <Button
               onClick={() => setCheckinFirst("")}
               disabled={cards.length === 0}
-              title={roles.length ? undefined : "Check-in adds each bullet under a dated role, and this scan found none"}
+              title={
+                roles.length
+                  ? "Skill Check-in: answer \"Have you done this?\" and add a bullet in your own words"
+                  : "Skill Check-in adds each bullet under a dated role, and this scan found none"
+              }
             >
               <ClipboardCheck aria-hidden />
-              {cards.length ? `Check in on ${cards.length} ${cards.length === 1 ? "gap" : "gaps"}` : "No gaps to check in on"}
+              {cards.length ? `Add proof for ${cards.length} ${cards.length === 1 ? "gap" : "gaps"}` : "No gaps to add proof for"}
             </Button>
             <Button
               variant="secondary"
               onClick={() => setMergeOpen(true)}
               disabled={mergeable.length === 0}
-              title={mergeable.length ? undefined : "Nothing a keyword can fix"}
+              title={mergeable.length ? "Auto-Merge: append the missing keywords and rescan" : "Auto-Merge: nothing a keyword can fix"}
             >
               <GitMerge aria-hidden />
-              {mergeable.length ? `Auto-Merge ${mergeable.length} missing keywords` : "No missing keywords"}
+              {mergeable.length ? `Add ${mergeable.length} missing keywords` : "No missing keywords"}
             </Button>
           </div>
         ) : (
@@ -693,11 +710,13 @@ export default function Report() {
       <SectionNav
         sections={[
           { id: "summary", label: "Summary" },
+          ...(m.experience ? [{ id: "years", label: "Years" }] : []),
           { id: "categories", label: "Categories" },
           { id: "evidence-map", label: "Evidence map" },
           { id: "insights", label: m.credibility ? "Recommendations & credibility" : "Recommendations" },
           { id: "health", label: "Resume health" },
           { id: "history", label: "History" },
+          ...(resumeId ? [{ id: "review", label: "Resume review" }, { id: "template", label: "Template & PDF" }] : []),
         ]}
       />
 
@@ -723,6 +742,20 @@ export default function Report() {
             if (on) document.getElementById("evidence-map")?.scrollIntoView({ behavior: "smooth", block: "start" });
           }}
         />
+        {isLatest && (
+          <NextActionCard
+            cards={cards}
+            mergeableCount={mergeable.length}
+            onCheckin={(first) => setCheckinFirst(first)}
+            onMerge={() => setMergeOpen(true)}
+            busy={busy}
+          />
+        )}
+        {m.experience && (
+          <div id="years" className="scroll-mt-32">
+            <ExperienceMatchPanel experience={m.experience} />
+          </div>
+        )}
         <AtsBreakdown ats={m.ats} />
         <EngineNotice m={m} isLatest={isLatest} onRescan={runRescan} busy={busy} />
       </section>
@@ -734,31 +767,44 @@ export default function Report() {
       {previous && <ProgressCard key={version.id} version={version} earlier={audit.versions.slice(0, audit.versions.indexOf(version))} />}
 
       <section id="categories" aria-label="Categories" className="space-y-6">
-        <SkillsMatchChart m={m} />
         {/* The scorecard already lists matched and missing terms per category, so the separate gap card is
             shown only for versions saved before it, next to the old competency profile. */}
         {m.categories?.length ? (
-          <CategoryScorecard m={m} />
-        ) : (
-          <div className="grid gap-6 lg:grid-cols-2">
-            <Card>
-              <CardHeader>
-                <CardTitle>Competency profile</CardTitle>
-                <CardDescription>Score per technology area the job description asks for</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                {m.competencies.length === 0 ? (
-                  <p className="text-sm text-slate-400">The job description doesn't name any technology the engine knows.</p>
-                ) : (
-                  <>
-                    <CompetencyRadar data={m.competencies} />
-                    <CompetencyBars data={m.competencies} />
-                  </>
-                )}
-              </CardContent>
-            </Card>
-            <KeywordGaps m={m} />
+          <div className="space-y-3">
+            <Tabs
+              label="Match view"
+              value={categoryView}
+              onChange={setCategoryView}
+              items={[
+                { value: "category", label: <span title="Category Scorecard">By category</span> },
+                { value: "skill", label: <span title="Skills match chart">By skill</span> },
+              ]}
+            />
+            <div role="tabpanel">{categoryView === "category" ? <CategoryScorecard m={m} /> : <SkillsMatchChart m={m} />}</div>
           </div>
+        ) : (
+          <>
+            <SkillsMatchChart m={m} />
+            <div className="grid gap-6 lg:grid-cols-2">
+              <Card>
+                <CardHeader>
+                  <CardTitle>Competency profile</CardTitle>
+                  <CardDescription>Score per technology area the job description asks for</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  {m.competencies.length === 0 ? (
+                    <p className="text-sm text-slate-400">The job description doesn't name any technology the engine knows.</p>
+                  ) : (
+                    <>
+                      <CompetencyRadar data={m.competencies} />
+                      <CompetencyBars data={m.competencies} />
+                    </>
+                  )}
+                </CardContent>
+              </Card>
+              <KeywordGaps m={m} />
+            </div>
+          </>
         )}
       </section>
 
@@ -797,6 +843,8 @@ export default function Report() {
         {m.credibility && <Seniority m={m} />}
         <History audit={audit} current={version} onSelect={selectVersion} />
       </section>
+
+      {resumeId && <ReportResumeSections resumeId={resumeId} jdText={version.jd_text} jdTitle={audit.title} versionLabel={version.label} />}
 
       {checkinFirst !== null && cards.length > 0 && (
         <CheckIn

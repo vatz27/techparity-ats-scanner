@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.app_settings import bootstrap_accounts
 from app.config import settings
 from app.db import Base, SessionLocal, add_new_columns, engine
-from app.routers import admin, audits, auth, help, tools, triage
+from app.routers import admin, audits, auth, help, hiring, jobs, resumes, talent, tools, triage
 from app.scanner import effective_engine
 from app.seed import seed_if_empty
 
@@ -67,7 +67,7 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["Authorization", "Content-Type"],
     )
-    for module in (auth, audits, admin, help, tools, triage):
+    for module in (auth, audits, admin, help, tools, triage, talent, resumes, jobs, hiring):
         app.include_router(module.router)
 
     @app.middleware("http")

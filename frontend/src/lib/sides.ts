@@ -1,0 +1,47 @@
+/** Which side(s) of TechParity an account uses: job seeker, employer, or both. Pure helpers, easy to test. */
+import type { User } from "./types";
+
+export type Side = "seeker" | "employer";
+
+type SideFields = Pick<User, "is_admin"> & { is_job_seeker?: boolean | null; is_recruiter?: boolean | null };
+
+export const SIDE_LABEL: Record<Side, string> = { seeker: "Job seeker", employer: "Employer" };
+
+/** Home page of each side. */
+export const SIDE_HOME: Record<Side, string> = { seeker: "/dashboard", employer: "/hiring" };
+
+/** Admins always have both sides. A missing `is_job_seeker` (older session) counts as a job seeker, like the API default. */
+export function userSides(user: SideFields | null | undefined): Side[] {
+  if (!user) return [];
+  if (user.is_admin) return ["seeker", "employer"];
+  const sides: Side[] = [];
+  if (user.is_job_seeker !== false) sides.push("seeker");
+  if (user.is_recruiter) sides.push("employer");
+  return sides;
+}
+
+export const hasSide = (user: SideFields | null | undefined, side: Side) => userSides(user).includes(side);
+
+/** The side the app shows: the stored mode when the user has it, otherwise their only (or first) side. */
+export function activeSide(user: SideFields | null | undefined, stored: Side): Side {
+  const sides = userSides(user);
+  if (sides.includes(stored)) return stored;
+  return sides[0] ?? "seeker";
+}
+
+/** Where "home" is for this user right now. */
+export const homeFor = (user: SideFields | null | undefined, stored: Side = "seeker") => SIDE_HOME[activeSide(user, stored)];
+
+/** Which side a path belongs to, or null for shared pages (profile, admin, home). */
+export function sideOfPath(pathname: string): Side | null {
+  if (/^\/(hiring|hire)(\/|$)/.test(pathname)) return "employer";
+  if (/^\/(dashboard|resumes|audits|triage)(\/|$)/.test(pathname)) return "seeker";
+  return null;
+}
+
+export const SIDES_REQUIRED_MESSAGE = "Choose For job seekers, For employers, or both";
+
+/** Admin user form check: a non-admin needs at least one side. Returns the message to show, or null. */
+export function sidesError(form: { is_admin: boolean; is_job_seeker: boolean; is_recruiter: boolean }): string | null {
+  return form.is_admin || form.is_job_seeker || form.is_recruiter ? null : SIDES_REQUIRED_MESSAGE;
+}

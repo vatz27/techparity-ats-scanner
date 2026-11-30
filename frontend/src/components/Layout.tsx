@@ -1,32 +1,54 @@
-import type { ReactNode } from "react";
-import { Outlet } from "react-router-dom";
+import { useEffect, type ReactNode } from "react";
+import { Link, Outlet, useLocation } from "react-router-dom";
+
+import { hasSide, sideOfPath } from "@/lib/sides";
+import { cn } from "@/lib/utils";
+import { useAuth } from "@/store/auth";
+import { useMode } from "@/store/mode";
 
 import { AccessBanner } from "./AccessBanner";
 import { HelpChat } from "./HelpChat";
-import { Navbar } from "./Navbar";
+import { isPublicPath, Navbar } from "./Navbar";
+import { Sidebar } from "./Sidebar";
 
+/** Port of the preview's page chrome: sidebar (signed-in app pages), top bar, main .wrap, footer. */
 export function Layout() {
+  const user = useAuth((s) => s.user);
+  const { pathname } = useLocation();
+  const { mode, setMode } = useMode();
+  const noside = !user || isPublicPath(pathname);
+
+  // Opening a page of one side makes that side the current mode (switch highlight, "home" links).
+  useEffect(() => {
+    const side = sideOfPath(pathname);
+    if (side && side !== mode && hasSide(user, side)) setMode(side);
+  }, [pathname, mode, setMode, user]);
+
   return (
-    <div className="flex min-h-screen flex-col">
+    <div className={cn("app-shell", noside && "noside")}>
       <a
         href="#main"
         className="sr-only z-50 rounded-md bg-indigo-600 px-3 py-2 text-white focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
       >
         Skip to content
       </a>
+      {!noside && <Sidebar />}
       <Navbar />
       <AccessBanner />
-      <main id="main" className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 lg:px-8">
-        <Outlet />
+      <main id="main" className="gut">
+        <div className="wrap">
+          <Outlet />
+        </div>
       </main>
-      <HelpChat />
-      <footer className="no-print border-t border-slate-800 py-6 text-center text-xs text-slate-500">
-        TechParity AI Audit Suite v2.0 · Deterministic scan engine, no data sent to third parties
+      <footer className="ft gut no-print">
+        TechParity AI Audit Suite v2.0 · <Link to="/how-we-score">How we score</Link>
       </footer>
+      <HelpChat />
     </div>
   );
 }
 
+/** The preview's page header (`PH`): title, subtitle and actions over a bottom border. */
 export function PageHeader({
   title,
   description,
@@ -37,12 +59,12 @@ export function PageHeader({
   actions?: ReactNode;
 }) {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-4 border-b border-slate-800 pb-5">
-      <div className="min-w-0 space-y-1">
-        <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">{title}</h1>
-        {description && <p className="text-sm text-slate-400">{description}</p>}
+    <div className="ph">
+      <div>
+        <h1>{title}</h1>
+        {description && <p className="cd">{description}</p>}
       </div>
-      {actions && <div className="no-print flex flex-wrap items-center gap-2">{actions}</div>}
+      {actions && <div className="row no-print">{actions}</div>}
     </div>
   );
 }

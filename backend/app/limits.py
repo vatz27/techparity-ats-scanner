@@ -15,7 +15,7 @@ from fastapi import Depends, HTTPException, Request, status
 
 from app.config import settings
 from app.models import User
-from app.security import CurrentUser
+from app.security import CurrentUser, RecruiterUser
 
 # Above this many tracked IPs, idle ones are dropped so the table can't grow without bound.
 _MAX_TRACKED_KEYS = 10_000
@@ -76,10 +76,11 @@ help_questions = RateLimiter(window=60)
 scans = DailyQuota()
 uploads = DailyQuota()
 triage_scans = DailyQuota()
+talent_matches = DailyQuota()
 
 
 def reset_all() -> None:
-    for limiter in (login_attempts, registrations, help_questions, scans, uploads, triage_scans):
+    for limiter in (login_attempts, registrations, help_questions, scans, uploads, triage_scans, talent_matches):
         limiter.reset()
 
 
@@ -154,6 +155,25 @@ def triage_quota(user: CurrentUser) -> User:
     return user
 
 
+def talent_access(user: RecruiterUser) -> User:
+    """A recruiter with a live trial or membership: uploads, JD reviews and candidate details."""
+    require_access(user)
+    return user
+
+
+def talent_quota(user: RecruiterUser) -> User:
+    """Counts one Talent Match run, however many resumes it ranks."""
+    require_access(user)
+    if not talent_matches.take(user.id, settings.daily_talent_quota):
+        raise _too_many(
+            f"You've run today's {settings.daily_talent_quota} talent matches. The limit resets at midnight UTC",
+            _seconds_to_midnight_utc(),
+        )
+    return user
+
+
 ScanUser = Annotated[User, Depends(scan_quota)]
 UploadUser = Annotated[User, Depends(upload_quota)]
 TriageUser = Annotated[User, Depends(triage_quota)]
+TalentUser = Annotated[User, Depends(talent_access)]
+TalentMatchUser = Annotated[User, Depends(talent_quota)]

@@ -53,8 +53,9 @@ def trial_end(db: Session):
 
 
 def bootstrap_accounts(db: Session) -> None:
-    """At startup: make the ADMIN_EMAILS accounts admins, and give accounts made before trials existed an expiry
-    date (their registration date + the trial length), so every non-member account follows the same rule."""
+    """At startup: make the ADMIN_EMAILS accounts admins, give accounts made before trials existed an expiry
+    date (their registration date + the trial length), so every non-member account follows the same rule, and mark
+    accounts made before the job-seeker/employer sides existed as job seekers."""
     for email in settings.admin_emails:
         user = db.scalar(select(User).where(User.email == email))
         if user is not None and user.role != Role.ADMIN:
@@ -65,4 +66,7 @@ def bootstrap_accounts(db: Session) -> None:
         user.expiry_date = user.created_at + timedelta(days=days)
     for user in db.scalars(select(User).where(User.is_member.is_(None))):
         user.is_member = False
+    # Accounts made before the two sides existed keep the job-seeker side they always had.
+    for user in db.scalars(select(User).where(User.job_seeker_flag.is_(None))):
+        user.job_seeker_flag = True
     db.commit()

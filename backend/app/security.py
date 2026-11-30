@@ -64,3 +64,39 @@ def require_admin(user: CurrentUser) -> User:
 
 
 AdminUser = Annotated[User, Depends(require_admin)]
+
+
+def require_recruiter(user: CurrentUser) -> User:
+    """Talent Match (employer side): recruiters, and admins, who count as recruiters."""
+    if not user.is_recruiter:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, detail="Talent Match is for recruiter accounts. Ask an administrator for access"
+        )
+    return user
+
+
+RecruiterUser = Annotated[User, Depends(require_recruiter)]
+
+
+def require_job_seeker(user: CurrentUser) -> User:
+    """Job-seeker side (Application Hub, Resume builder, job search): job seekers, and admins."""
+    if not user.is_job_seeker:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, detail="This is for job seeker accounts. Ask an administrator for access"
+        )
+    return user
+
+
+SeekerUser = Annotated[User, Depends(require_job_seeker)]
+
+
+def require_employer(user: CurrentUser) -> User:
+    """Employer side (Hiring dashboard, job openings): recruiters, and admins."""
+    if not user.is_recruiter:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, detail="This is for employer accounts. Ask an administrator for access"
+        )
+    return user
+
+
+EmployerUser = Annotated[User, Depends(require_employer)]
