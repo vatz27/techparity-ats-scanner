@@ -6,25 +6,16 @@ from pydantic_core import PydanticCustomError
 
 from app.config import settings
 from app.engine.edits import MAX_EDITS, MAX_INSERT_CHARS, MAX_LINE_CHARS
-from app.security import MAX_PASSWORD_BYTES
 
 
 def _as_utc(value: datetime) -> datetime:
     # SQLite drops the timezone on read, so a stored UTC time comes back naive. Mark it UTC again, or the
-    # browser reads it as local time.
-    return value if value.tzinfo else value.replace(tzinfo=UTC)
+    # browser reads it as local time. An input with another offset is converted, since SQLite would drop the offset
+    # without converting it.
+    return value.astimezone(UTC) if value.tzinfo else value.replace(tzinfo=UTC)
 
 
 UtcDatetime = Annotated[datetime, AfterValidator(_as_utc)]
-
-
-def _fits_bcrypt(password: str) -> str:
-    if len(password.encode()) > MAX_PASSWORD_BYTES:
-        raise PydanticCustomError(
-            "password_too_long",
-            f"Password is too long: use at most {MAX_PASSWORD_BYTES} characters (fewer with accents or emoji)",
-        )
-    return password
 
 
 def _one_line(text: str) -> str:
@@ -34,14 +25,8 @@ def _one_line(text: str) -> str:
 
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=120)]
-Password = Annotated[str, StringConstraints(min_length=8, max_length=128), AfterValidator(_fits_bcrypt)]
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=200)]
 LongText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=30, max_length=settings.max_text_chars)]
-
-
-class LoginIn(BaseModel):
-    email: EmailStr
-    password: str = Field(min_length=1, max_length=128)
 
 
 TargetRole = Annotated[str, StringConstraints(strip_whitespace=True, max_length=160)]
@@ -54,21 +39,6 @@ Phone = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[0-9]
 def _phone_needs_code(phone: str | None, code: str | None) -> None:
     if phone and not code:
         raise PydanticCustomError("country_code_missing", "Choose a country code for the contact number")
-
-
-class RegisterIn(BaseModel):
-    name: Name
-    email: EmailStr
-    password: Password
-    target_role: TargetRole | None = None
-    # Optional contact number, stored as country code + number.
-    phone_country_code: CountryCode | None = None
-    phone: Phone | None = None
-
-    @model_validator(mode="after")
-    def _check_phone(self) -> "RegisterIn":
-        _phone_needs_code(self.phone, self.phone_country_code)
-        return self
 
 
 class UserOut(BaseModel):
@@ -89,6 +59,8 @@ class UserOut(BaseModel):
     # admin, member, trial or expired (see User.access); only expired blocks new scans.
     access: str
     can_scan: bool
+    # The Google profile picture, set when the user signs in with Google.
+    avatar_url: str | None = None
 
 
 class AdminUserOut(UserOut):
@@ -96,13 +68,9 @@ class AdminUserOut(UserOut):
     last_audit_at: UtcDatetime | None = None
 
 
-class SessionOut(BaseModel):
-    token: str
-    user: UserOut
-
-
 class ProfileIn(BaseModel):
-    """What any user may change on their own profile. Access fields (active, admin, member, expiry) are admin-only."""
+    """What any user may change on their own profile. The email comes from Google and can't be changed here; access
+    fields (active, admin, member, expiry) are admin-only."""
 
     name: Name
     target_role: TargetRole | None = None
@@ -116,7 +84,8 @@ class ProfileIn(BaseModel):
 
 
 class AdminUserIn(BaseModel):
-    """An admin's edit of any account. Every field is optional: only the ones sent change."""
+    """An admin's edit of any account. Every field is optional: only the ones sent change. The email can only change
+    while no Google account is linked yet, since signing in matches on it."""
 
     name: Name | None = None
     email: EmailStr | None = None
@@ -126,17 +95,30 @@ class AdminUserIn(BaseModel):
     is_active: bool | None = None
     is_admin: bool | None = None
     is_member: bool | None = None
-    expiry_date: datetime | None = None
+    expiry_date: UtcDatetime | None = None
 
 
-class AdminUserCreate(RegisterIn):
-    """A new account made by an admin. Defaults match self-registration; the admin may set any access field."""
+class AdminUserCreate(BaseModel):
+    """An admin invites someone by email. They sign in with Google and are linked to this account by that verified
+    email. Defaults match a first Google sign-in; the admin may set any access field."""
 
+    email: EmailStr
+    # None: the part of the email before the @.
+    name: Name | None = None
+    target_role: TargetRole | None = None
+    # Optional contact number, stored as country code + number.
+    phone_country_code: CountryCode | None = None
+    phone: Phone | None = None
     is_active: bool = True
     is_admin: bool = False
     is_member: bool = False
-    # None: registration date + the configured trial length.
-    expiry_date: datetime | None = None
+    # None: invitation date + the configured trial length.
+    expiry_date: UtcDatetime | None = None
+
+    @model_validator(mode="after")
+    def _check_phone(self) -> "AdminUserCreate":
+        _phone_needs_code(self.phone, self.phone_country_code)
+        return self
 
 
 class SettingsIn(BaseModel):
@@ -335,6 +317,24 @@ class AnswerIn(BaseModel):
 class MergeOut(BaseModel):
     audit: AuditOut
     added: list[str]
+
+
+class CoverLetterClaim(BaseModel):
+    requirement_id: str
+    label: str
+    status: Literal["met", "equivalent"]
+    line: int  # 0-based index into the version's resume lines
+    evidence: str
+
+
+class CoverLetterOut(BaseModel):
+    version_label: str
+    role: str
+    text: str
+    word_count: int
+    claims: list[CoverLetterClaim]
+    # The partial or equivalent skill the letter is honest about ("ramping up on"), if any.
+    ramping: str | None
 
 
 class FileTextOut(BaseModel):

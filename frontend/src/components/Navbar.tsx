@@ -1,8 +1,11 @@
-import { CircleUserRound, FileText, Layers, LogOut, Menu, X } from "lucide-react";
+import { FileText, Layers, LogOut, Menu, X } from "lucide-react";
 import { useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
+import { toast } from "sonner";
 
+import { Avatar } from "@/components/Avatar";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { errorMessage } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/store/auth";
 
@@ -41,15 +44,25 @@ export function Logo() {
 }
 
 export function Navbar() {
-  const { user, logout } = useAuth();
+  const { user, status, logout } = useAuth();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const links = user ? APP_LINKS.filter((l) => !l.admin || user.role === "admin") : [];
 
-  const signOut = () => {
-    logout();
+  // POST /api/auth/logout clears the httpOnly cookie; if that fails the session is still live, so stay signed in.
+  // Home first, so a guarded page doesn't bounce to Login (with a "come back here") as the session clears.
+  const signOut = async () => {
+    setSigningOut(true);
     setOpen(false);
     navigate("/");
+    try {
+      await logout();
+    } catch (error) {
+      toast.error(`Couldn't sign out: ${errorMessage(error)}`);
+    } finally {
+      setSigningOut(false);
+    }
   };
 
   const navLinks = (
@@ -90,23 +103,20 @@ export function Navbar() {
                   )
                 }
               >
-                <CircleUserRound className="size-4 shrink-0" aria-hidden />
+                <Avatar user={user} />
                 <span className="truncate">{user.name}</span>
               </NavLink>
-              <Button variant="ghost" size="sm" onClick={signOut}>
-                <LogOut aria-hidden />
+              <Button variant="ghost" size="sm" loading={signingOut} onClick={signOut}>
+                {!signingOut && <LogOut aria-hidden />}
                 Sign out
               </Button>
             </>
+          ) : status === "unknown" ? (
+            <span className="h-9 w-24 animate-pulse rounded-md bg-slate-800/70" aria-hidden />
           ) : (
-            <>
-              <Link to="/login" className={buttonVariants({ variant: "ghost", size: "sm" })}>
-                Log in
-              </Link>
-              <Link to="/register" className={buttonVariants({ size: "sm" })}>
-                Sign up
-              </Link>
-            </>
+            <Link to="/login" className={buttonVariants({ size: "sm" })}>
+              Sign in
+            </Link>
           )}
         </div>
         <Button
@@ -125,23 +135,23 @@ export function Navbar() {
           {navLinks}
           {user && (
             <NavLink to="/profile" className={linkClass} onClick={() => setOpen(false)}>
-              My profile
+              <span className="inline-flex items-center gap-2">
+                <Avatar user={user} />
+                My profile
+              </span>
             </NavLink>
           )}
           {user ? (
-            <Button variant="ghost" className="justify-start" onClick={signOut}>
-              <LogOut aria-hidden />
+            <Button variant="ghost" className="justify-start" loading={signingOut} onClick={signOut}>
+              {!signingOut && <LogOut aria-hidden />}
               Sign out ({user.name})
             </Button>
           ) : (
-            <>
+            status === "signed_out" && (
               <NavLink to="/login" className={linkClass} onClick={() => setOpen(false)}>
-                Log in
+                Sign in
               </NavLink>
-              <NavLink to="/register" className={linkClass} onClick={() => setOpen(false)}>
-                Sign up
-              </NavLink>
-            </>
+            )
           )}
         </nav>
       )}

@@ -74,7 +74,7 @@ export default function TechSearch() {
       </div>
 
       <p className="sr-only" aria-live="polite">
-        {result ? `${result.terms.length} results` : ""}
+        {result ? `${result.terms.length} ${result.terms.length === 1 ? "result" : "results"}` : ""}
       </p>
 
       {!result ? (

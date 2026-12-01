@@ -8,10 +8,11 @@ from sqlalchemy import func, select
 
 from app import app_settings
 from app.db import DbSession
-from app.models import Audit, Role, User, find_user_by_email, list_audits, list_users
+from app.models import Audit, Role, User, find_user_by_email, has_identity, list_audits, list_users
 from app.schemas import AdminUserCreate, AdminUserIn, AdminUserOut, AuditSummary, SettingsIn
-from app.security import AdminUser, hash_password
+from app.security import AdminUser
 from app.services import audit_summary
+from app.sessions import revoke_user_sessions
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -43,16 +44,39 @@ def users(_: AdminUser, db: DbSession) -> list[AdminUserOut]:
     return _with_audit_stats(db, list_users(db))
 
 
+def _name_from_email(email: str) -> str:
+    """An invited account's name until the person changes it: the part before the @, or the whole email if that
+    is shorter than a name may be."""
+    local = email.split("@")[0]
+    return (local if len(local) >= 2 else email)[:120]
+
+
+def _change_email(db: DbSession, user: User, new_email: str) -> None:
+    email = new_email.strip().lower()
+    if email == user.email:
+        return
+    other = find_user_by_email(db, email)
+    if other is not None and other.id != user.id:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="Another account already uses this email")
+    if has_identity(db, user.id):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail="This account is already linked to a Google sign-in, so its email can't be changed. The email "
+            "follows the Google account",
+        )
+    user.email = email
+
+
 @router.post("/users", response_model=AdminUserOut, status_code=status.HTTP_201_CREATED)
 def create_user(body: AdminUserCreate, _: AdminUser, db: DbSession) -> AdminUserOut:
-    """An admin adds an account. The admin sets its first password and passes it on to the user."""
+    """An admin invites someone by email. No password: when they sign in with Google, the verified Google email
+    links them to this account."""
     email = body.email.strip().lower()
     if find_user_by_email(db, email):
         raise HTTPException(status.HTTP_409_CONFLICT, detail="An account with this email already exists")
     user = User(
-        name=body.name,
+        name=body.name or _name_from_email(email),
         email=email,
-        password_hash=hash_password(body.password),
         role=Role.ADMIN if body.is_admin else Role.USER,
         is_active=body.is_active,
         is_member=body.is_member,
@@ -80,16 +104,14 @@ def update_user(user_id: int, body: AdminUserIn, admin: AdminUser, db: DbSession
             status.HTTP_400_BAD_REQUEST, detail="You can't deactivate your own account or remove your own admin role"
         )
     if changes.get("email"):
-        email = changes["email"].strip().lower()
-        other = find_user_by_email(db, email)
-        if other is not None and other.id != user.id:
-            raise HTTPException(status.HTTP_409_CONFLICT, detail="Another account already uses this email")
-        user.email = email
+        _change_email(db, user, changes["email"])
     if changes.get("is_admin") is not None:
         user.role = Role.ADMIN if changes["is_admin"] else Role.USER
-    for field in ("name", "is_active", "is_member", "expiry_date"):
+    for field in ("name", "is_active", "is_member"):
         if changes.get(field) is not None:
             setattr(user, field, changes[field])
+    if "expiry_date" in changes:  # null clears it: no end date
+        user.expiry_date = changes["expiry_date"]
     if "target_role" in changes:
         user.target_role = changes["target_role"] or None
     if "phone" in changes or "phone_country_code" in changes:
@@ -99,6 +121,8 @@ def update_user(user_id: int, body: AdminUserIn, admin: AdminUser, db: DbSession
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Choose a country code for the number")
         user.phone, user.phone_country_code = phone, (code if phone else None)
     db.commit()
+    if changes.get("is_active") is False:
+        revoke_user_sessions(db, user.id)  # signed out everywhere, not just refused on the next request
     return _with_audit_stats(db, [user])[0]
 
 
@@ -108,6 +132,7 @@ def delete_user(user_id: int, _: AdminUser, db: DbSession) -> Response:
     user = _get_user(db, user_id)
     if user.is_admin:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Admin accounts can't be deleted")
+    revoke_user_sessions(db, user.id)
     db.delete(user)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

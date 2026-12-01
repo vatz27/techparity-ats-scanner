@@ -1,113 +1,222 @@
-import { zodResolver } from "@hookform/resolvers/zod";
-import { useState } from "react";
-import { useForm } from "react-hook-form";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { AlertTriangle, KeyRound, Loader2, RefreshCw } from "lucide-react";
+import { useState, type FormEvent } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
-import { z } from "zod";
 
 import { Button } from "@/components/ui/button";
-import { Card, FieldError, Input, Label } from "@/components/ui/primitives";
-import { errorMessage } from "@/lib/api";
+import { Card, Input, Label, Skeleton } from "@/components/ui/primitives";
+import { errorMessage, safeNext, signInUrl } from "@/lib/api";
 import { DEMO } from "@/lib/demo";
-import { useDemoLogin } from "@/lib/useDemoLogin";
+import type { AuthProvider } from "@/lib/types";
+import { useProviders, type ProvidersState } from "@/lib/useDemoLogin";
 import { useAuth } from "@/store/auth";
 
-const schema = z.object({
-  email: z.string().trim().email("Enter a valid email address"),
-  password: z.string().min(1, "Enter your password"),
-});
-type FormValues = z.infer<typeof schema>;
+const SIGN_IN_FAILED = "Sign-in didn't complete. Please try again.";
 
-export default function Login() {
-  const login = useAuth((s) => s.login);
-  const navigate = useNavigate();
-  const location = useLocation();
-  const demo = useDemoLogin();
-  const [formError, setFormError] = useState<string | null>(null);
-  const from = (location.state as { from?: string } | null)?.from ?? "/dashboard";
+/** The ?error= codes the API's sign-in callback redirects back with. */
+const SIGN_IN_ERRORS: Record<string, string> = {
+  cancelled: "Sign-in was cancelled. Try again whenever you're ready.",
+  unverified_email: "Your Google account's email address isn't verified yet. Verify it with Google, then try again.",
+  inactive: "This account is inactive. Ask an administrator to reactivate it.",
+  failed: SIGN_IN_FAILED,
+  not_configured: "Google sign-in isn't configured on this server yet. Ask an administrator to set it up.",
+};
 
-  const {
-    register,
-    handleSubmit,
-    formState: { errors, isSubmitting },
-  } = useForm<FormValues>({ resolver: zodResolver(schema), defaultValues: { email: "", password: "" } });
+/** Friendly text for a sign-in error code; null when there is none. Unknown codes get the generic message. */
+export function signInErrorMessage(code: string | null): string | null {
+  if (!code) return null;
+  return SIGN_IN_ERRORS[code] ?? SIGN_IN_FAILED;
+}
 
-  const onSubmit = async (values: FormValues) => {
-    setFormError(null);
+/** Google's "G" mark, inline so the button needs no external image. */
+function GoogleMark() {
+  return (
+    <svg viewBox="0 0 48 48" className="size-5 shrink-0" aria-hidden focusable="false">
+      <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+      <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+      <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+      <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+    </svg>
+  );
+}
+
+/** "Continue with <provider>": a full-page navigation to the API, which sends the browser on to the provider. */
+function ProviderButton({ provider, next }: { provider: AuthProvider; next: string }) {
+  const [leaving, setLeaving] = useState(false);
+  const google = provider.id === "google";
+  const go = () => {
+    setLeaving(true);
+    window.location.assign(signInUrl(provider, next));
+  };
+  return (
+    <button
+      type="button"
+      onClick={go}
+      disabled={leaving}
+      aria-busy={leaving || undefined}
+      className={
+        google
+          ? "flex h-12 w-full items-center justify-center gap-3 rounded-md border border-[#747775] bg-white px-4 text-sm font-medium text-[#1f1f1f] shadow-sm transition-colors hover:bg-[#f2f2f2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-70"
+          : "flex h-12 w-full items-center justify-center gap-3 rounded-md border border-border bg-slate-800/70 px-4 text-sm font-semibold text-slate-100 transition-colors hover:bg-slate-700/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-70"
+      }
+    >
+      {leaving ? <Loader2 className="size-5 animate-spin" aria-hidden /> : google ? <GoogleMark /> : <KeyRound className="size-5" aria-hidden />}
+      Continue with {provider.name}
+    </button>
+  );
+}
+
+/** Local dev and QA only: sign in as any email, no provider. The API refuses it unless dev login is on. */
+function DevLoginForm({ onSignIn }: { onSignIn: (email: string, name: string) => Promise<void> }) {
+  const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    const address = email.trim();
+    if (!/^\S+@\S+\.\S+$/.test(address)) {
+      setError("Enter an email address");
+      return;
+    }
+    setError(null);
+    setBusy(true);
     try {
-      const user = await login(values.email, values.password);
-      toast.success(`Welcome back, ${user.name}`);
-      navigate(from, { replace: true });
-    } catch (error) {
-      // FR-AUTH-02: the inactive-account message comes from the API and is shown as is.
-      setFormError(errorMessage(error));
+      await onSignIn(address, name.trim() || address.split("@")[0]!);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
     }
   };
 
   return (
-    <div className="mx-auto max-w-md space-y-6 py-8">
-      <Card className="space-y-6 bg-slate-900/70 p-8">
-        <div className="space-y-1 text-center">
-          <h1 className="text-2xl font-bold text-white">Welcome back</h1>
-          <p className="text-sm text-slate-400">Access your saved resume audits and stack comparisons</p>
+    <section aria-labelledby="dev-login-heading" className="space-y-4">
+      <div className="relative text-center text-xs uppercase tracking-wide text-amber-300">
+        <span id="dev-login-heading" className="relative z-10 bg-slate-900 px-2">
+          Dev login (local only)
+        </span>
+        <span className="absolute inset-x-0 top-1/2 h-px bg-slate-800" aria-hidden />
+      </div>
+      <form className="space-y-3 rounded-md border border-dashed border-amber-800/70 bg-amber-950/10 p-4" onSubmit={submit} noValidate>
+        <p className="text-xs text-slate-400">For local development and QA. The API only accepts it when dev login is turned on.</p>
+        <div className="space-y-1.5">
+          <Label htmlFor="dev-email">Email</Label>
+          <Input id="dev-email" type="email" autoComplete="off" value={email} aria-invalid={!!error} onChange={(e) => setEmail(e.target.value)} />
         </div>
-        <form className="space-y-4" onSubmit={handleSubmit(onSubmit)} noValidate>
-          <div className="space-y-1.5">
-            <Label htmlFor="email">Email address</Label>
-            <Input id="email" type="email" autoComplete="email" aria-invalid={!!errors.email} {...register("email")} />
-            <FieldError message={errors.email?.message} />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="password">Password</Label>
-            <Input
-              id="password"
-              type="password"
-              autoComplete="current-password"
-              aria-invalid={!!errors.password}
-              {...register("password")}
-            />
-            <FieldError message={errors.password?.message} />
-          </div>
-          {formError && (
-            <p role="alert" className="rounded-md border border-rose-900 bg-rose-950/50 px-3 py-2 text-sm text-rose-300">
-              {formError}
-            </p>
-          )}
-          <Button type="submit" className="w-full" size="lg" loading={isSubmitting}>
-            Sign in to workspace
-          </Button>
-        </form>
-        {demo.enabled && (
-          <>
-            <div className="relative text-center text-xs uppercase tracking-wide text-slate-500">
-              <span className="relative z-10 bg-slate-900 px-2">or</span>
-              <span className="absolute inset-x-0 top-1/2 h-px bg-slate-800" aria-hidden />
-            </div>
-            <Button variant="secondary" className="w-full" loading={demo.loading} onClick={demo.run}>
-              Demo Admin: one-click sign in
-            </Button>
-          </>
-        )}
-        <p className="text-center text-sm text-slate-400">
-          New here?{" "}
-          <Link to="/register" className="font-semibold text-indigo-300 hover:underline">
-            Create an account
-          </Link>
-        </p>
-      </Card>
-      {demo.enabled && DEMO && (
-        <Card className="bg-slate-900/40 p-4 text-xs text-slate-400">
-          <p className="mb-2 font-semibold text-slate-300">Demo accounts (password: {DEMO.password})</p>
-          <ul className="space-y-1">
+        <div className="space-y-1.5">
+          <Label htmlFor="dev-name">Name</Label>
+          <Input id="dev-name" autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} />
+        </div>
+        {DEMO && (
+          <div className="flex flex-wrap gap-1.5" aria-label="Seeded demo accounts">
             {DEMO.accounts.map((account) => (
-              <li key={account.email} className="flex flex-wrap justify-between gap-2">
-                <span className="font-mono text-slate-300">{account.email}</span>
-                <span>{account.role}</span>
-              </li>
+              <button
+                key={account.email}
+                type="button"
+                title={`${account.role}. ${account.state}`}
+                className="rounded border border-slate-700 px-2 py-1 font-mono text-[11px] text-slate-300 hover:bg-slate-800"
+                onClick={() => {
+                  setEmail(account.email);
+                  setName(account.name);
+                }}
+              >
+                {account.email}
+              </button>
             ))}
-          </ul>
-        </Card>
-      )}
+          </div>
+        )}
+        {error && (
+          <p role="alert" className="text-xs text-rose-400">
+            {error}
+          </p>
+        )}
+        <Button type="submit" variant="secondary" className="w-full" loading={busy}>
+          Dev sign in
+        </Button>
+      </form>
+    </section>
+  );
+}
+
+function Providers({ state, next, onRetry }: { state: ProvidersState; next: string; onRetry: () => void }) {
+  if (state.status === "loading") return <Skeleton className="h-12 w-full" aria-label="Loading sign-in options" />;
+  if (state.status === "error")
+    return (
+      <div className="space-y-3 rounded-md border border-slate-800 bg-slate-950/40 p-4 text-sm text-slate-300">
+        <p>{state.message}</p>
+        <Button variant="secondary" size="sm" onClick={onRetry}>
+          <RefreshCw aria-hidden />
+          Try again
+        </Button>
+      </div>
+    );
+  if (state.data.providers.length === 0)
+    return (
+      <div className="space-y-1 rounded-md border border-slate-800 bg-slate-950/40 p-4 text-sm">
+        <p className="font-semibold text-white">Sign-in isn't set up yet</p>
+        <p className="text-slate-400">
+          No sign-in provider is configured on this server. An administrator needs to add the Google sign-in credentials to the
+          API's settings, then reload this page.
+        </p>
+      </div>
+    );
+  return (
+    <div className="space-y-3">
+      {state.data.providers.map((provider) => (
+        <ProviderButton key={provider.id} provider={provider} next={next} />
+      ))}
     </div>
   );
+}
+
+export interface LoginViewProps {
+  providers: ProvidersState;
+  /** The ?error= code from a failed sign-in, if any. */
+  error: string | null;
+  /** Where to land after signing in. */
+  next: string;
+  onRetry: () => void;
+  onDevSignIn: (email: string, name: string) => Promise<void>;
+}
+
+export function LoginView({ providers, error, next, onRetry, onDevSignIn }: LoginViewProps) {
+  const message = signInErrorMessage(error);
+  return (
+    <div className="mx-auto max-w-md py-8">
+      <Card className="space-y-6 bg-slate-900/70 p-8">
+        <div className="space-y-1 text-center">
+          <h1 className="text-2xl font-bold text-white">Sign in to TechParity</h1>
+          <p className="text-sm text-slate-400">New here? Continuing creates your account, with a free trial to start.</p>
+        </div>
+        {message && (
+          <p role="alert" className="flex items-start gap-2 rounded-md border border-rose-900 bg-rose-950/50 px-3 py-2 text-sm text-rose-300">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
+            {message}
+          </p>
+        )}
+        <Providers state={providers} next={next} onRetry={onRetry} />
+        <p className="text-center text-xs text-slate-500">We only read your name, email address and profile photo.</p>
+        {providers.status === "ready" && providers.data.dev_login && <DevLoginForm onSignIn={onDevSignIn} />}
+      </Card>
+    </div>
+  );
+}
+
+export default function Login() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const devLogin = useAuth((s) => s.devLogin);
+  const { state, retry } = useProviders();
+  const params = new URLSearchParams(location.search);
+  const next = safeNext((location.state as { from?: string } | null)?.from ?? params.get("next"));
+
+  const onDevSignIn = async (email: string, name: string) => {
+    const user = await devLogin(email, name);
+    toast.success(`Signed in as ${user.name}`);
+    navigate(next, { replace: true });
+  };
+
+  return <LoginView providers={state} error={params.get("error")} next={next} onRetry={retry} onDevSignIn={onDevSignIn} />;
 }

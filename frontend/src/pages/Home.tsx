@@ -112,7 +112,7 @@ export default function Home() {
           </p>
         </BlurFade>
         <BlurFade delay={240} className="flex flex-wrap justify-center gap-3 pt-2">
-          <ShimmerButton onClick={() => navigate(user ? "/audits/new" : "/register")}>
+          <ShimmerButton onClick={() => navigate(user ? "/audits/new" : "/login")}>
             Start free tech audit
             <ArrowRight aria-hidden />
           </ShimmerButton>
@@ -152,8 +152,8 @@ export default function Home() {
         </div>
       </section>
 
-      <section aria-labelledby="engine-heading" className="grid items-center gap-10 lg:grid-cols-2">
-        <BlurFade className="space-y-4">
+      <section aria-labelledby="engine-heading" className="grid grid-cols-1 items-center gap-10 lg:grid-cols-2">
+        <BlurFade className="min-w-0 space-y-4">
           <h2 id="engine-heading" className="text-3xl font-bold tracking-tight text-white">
             "The ATS can't see it" is not "you don't have it"
           </h2>
@@ -166,8 +166,9 @@ export default function Home() {
             third parties.
           </p>
         </BlurFade>
-        <BlurFade delay={120}>
-          <Card className="overflow-hidden">
+        <BlurFade delay={120} className="min-w-0">
+          {/* On a phone the four columns scroll inside the card instead of widening the page. */}
+          <Card className="relative overflow-x-auto">
             <table className="w-full text-left text-sm">
               <caption className="sr-only">Examples of how the engine scores a requirement</caption>
               <thead className="bg-slate-950/60 text-xs uppercase tracking-wide text-slate-400">

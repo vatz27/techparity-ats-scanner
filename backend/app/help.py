@@ -5,6 +5,7 @@ the scan engine uses) plus a small bonus for shared words; below MIN_SCORE the b
 closest topics instead of guessing. To teach it something new, add an entry to KB.
 """
 
+import logging
 import re
 from dataclasses import dataclass
 from functools import lru_cache
@@ -13,9 +14,13 @@ import numpy as np
 
 from app.engine.semantic.embedder import embed
 
+log = logging.getLogger(__name__)
+
 MIN_SCORE = 0.72
 RELATED = 3
 WORD_BONUS = 0.08
+# Without the model: two shared words with an entry make a confident match, one makes it a related topic.
+WORDS_ONLY_BASE = MIN_SCORE - 2 * WORD_BONUS
 
 
 @dataclass(frozen=True)
@@ -222,11 +227,20 @@ KB: tuple[Entry, ...] = (
         "My profile",
     ),
     Entry(
-        "Password and sign-in",
-        ("forgot password", "reset password", "can't log in", "account inactive", "locked out"),
-        "There is no self-service password reset yet: ask an administrator. If sign-in says your account is inactive, "
-        "an "
-        "administrator has to reactivate it.",
+        "Signing in with Google",
+        (
+            "how do I sign in",
+            "how do I create an account",
+            "sign up",
+            "forgot password",
+            "can't log in",
+            "account inactive",
+        ),
+        "Sign in with your Google account: there are no passwords to remember or reset. The first time, a new account "
+        "with a free trial is made for your Google email, or you are linked to the account an administrator invited "
+        "you to with that email. If sign-in says your account is inactive, an administrator has to reactivate it.",
+        "/login",
+        "Sign in",
     ),
     Entry(
         "Privacy",
@@ -287,15 +301,27 @@ def _index() -> tuple[np.ndarray, list[int]]:
     return embed(texts), owners
 
 
-def ask(question: str) -> tuple[Entry | None, list[Entry], bool]:
-    """The best entry (None when nothing is close), up to RELATED other close entries, and whether the best is a
-    confident match."""
-    vectors, owners = _index()
-    sims = vectors @ embed([question])[0]
-    asked = _words(question)
+def _meaning_scores(question: str) -> dict[int, float]:
+    """Each entry's closest phrasing by meaning. When the model can't load or run, every entry scores
+    WORDS_ONLY_BASE instead, so the bot still answers by shared words rather than failing the request."""
+    try:
+        vectors, owners = _index()
+        sims = vectors @ embed([question])[0]
+    # Like the scan engine, the local model can fail in many ways (download, ONNX runtime); the help bot must not.
+    except Exception:
+        log.exception("Help bot model unavailable; matching by shared words only")
+        return dict.fromkeys(range(len(KB)), WORDS_ONLY_BASE)
     best: dict[int, float] = {}
     for row, owner in enumerate(owners):
         best[owner] = max(best.get(owner, -1.0), float(sims[row]))
+    return best
+
+
+def ask(question: str) -> tuple[Entry | None, list[Entry], bool]:
+    """The best entry (None when nothing is close), up to RELATED other close entries, and whether the best is a
+    confident match."""
+    asked = _words(question)
+    best = _meaning_scores(question)
     for i, entry in enumerate(KB):
         shared = asked & _words(" ".join((entry.title, *entry.asks)))
         best[i] += WORD_BONUS * min(len(shared), 2)

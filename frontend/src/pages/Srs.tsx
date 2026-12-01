@@ -4,7 +4,7 @@ import { PageHeader } from "@/components/Layout";
 import { Badge, Card } from "@/components/ui/primitives";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { DEMO } from "@/lib/demo";
-import { useDemoMode } from "@/lib/useDemoLogin";
+import { useDevLogin } from "@/lib/useDemoLogin";
 
 // FR-DOC-01: the requirements, and how this build meets each one, inside the app.
 
@@ -14,10 +14,10 @@ const SECTIONS: { title: string; reqs: Req[] }[] = [
   {
     title: "Authentication and RBAC (FR-AUTH)",
     reqs: [
-      ["FR-AUTH-01", "Sign in with email and password", "POST /api/auth/login; bcrypt-hashed passwords, JWT session"],
-      ["FR-AUTH-02", "Inactive accounts are refused with an explanation", "403 with an inactive-account message, shown on the Login page"],
-      ["FR-AUTH-03", "Sign-up creates an active Standard User", "POST /api/auth/register always sets role user, active"],
-      ["FR-AUTH-04", "Demo Admin one-click login on Home and Login", "Local dev only: a dev build shows it when the API seeds demo data (SEED_DEMO_DATA=true); signs in as the seeded admin"],
+      ["FR-AUTH-01", "Sign in with Google", "Google OpenID Connect via /api/auth/google/login; the API sets an httpOnly session cookie (no token in the browser)"],
+      ["FR-AUTH-02", "Inactive accounts are refused with an explanation", "Sign-in returns to Login with ?error=inactive; a live session ended by deactivation gets a 403 and is signed out"],
+      ["FR-AUTH-03", "First Google sign-in creates an active Standard User", "Role user, active, free trial; then a welcome step on the profile asks for the target role. Admins can also invite by email"],
+      ["FR-AUTH-04", "Dev login on Home and Login", "Local dev and QA only: shown when /api/auth/providers reports dev_login; POST /api/auth/dev/login signs in by email (Demo Admin in a dev build)"],
       ["FR-AUTH-05", "Route guards for signed-in and admin-only routes", "RequireAuth and RequireAdmin in the UI, plus the same checks in the API"],
     ],
   },
@@ -74,7 +74,7 @@ const ACCEPTANCE: [string, string, string][] = [
   ["AC-03", "Activate Jane, then sign in as Jane", "Login works; /admin/* still blocked for her"],
   ["AC-04", "Auto-Merge an audit with missing keywords", "Keywords appended, score rises, next version saved"],
   ["AC-05", "Export TXT, DOCX and PDF", ".txt and .doc download; PDF opens the print view"],
-  ["AC-06", "Refresh or restart", "Session, user status and versions persist (database + session token)"],
+  ["AC-06", "Refresh or restart", "Session, user status and versions persist (database + httpOnly session cookie)"],
 ];
 
 function ReqTable({ rows, headers }: { rows: string[][]; headers: [string, string, string] }) {
@@ -110,7 +110,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 }
 
 export default function Srs() {
-  const demoMode = useDemoMode();
+  const devLogin = useDevLogin();
   return (
     <div className="space-y-8">
       <PageHeader
@@ -128,8 +128,8 @@ export default function Srs() {
         <p>
           <span className="font-semibold text-white">Architecture change from the baseline:</span> the SRS's migration path is
           already taken. The two Zustand stores call a FastAPI backend instead of writing to localStorage. Accounts, audits and
-          versions live in a database (SQLite by default, Postgres in production). Passwords are bcrypt-hashed, sessions are
-          signed JWTs, and admin rules are enforced by the API, not only by the UI. The scan engine runs server-side.
+          versions live in a database (SQLite by default, Postgres in production). People sign in with Google, sessions live in
+          an httpOnly cookie, and admin rules are enforced by the API, not only by the UI. The scan engine runs server-side.
         </p>
       </Card>
 
@@ -147,8 +147,8 @@ export default function Srs() {
         <ReqTable rows={ACCEPTANCE} headers={["Test", "Scenario", "Expected behaviour"]} />
       </Section>
 
-      {demoMode && DEMO && (
-        <Section title={`Demo accounts (local dev with SEED_DEMO_DATA=true, password: ${DEMO.password})`}>
+      {devLogin && DEMO && (
+        <Section title="Demo accounts (local dev with SEED_DEMO_DATA=true, through the dev login)">
           <ReqTable headers={["Email", "Role", "State"]} rows={DEMO.accounts.map((a) => [a.email, a.role, a.state])} />
         </Section>
       )}

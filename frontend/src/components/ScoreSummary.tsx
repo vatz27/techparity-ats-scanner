@@ -1,6 +1,6 @@
 import { EyeOff, TrendingDown, TrendingUp } from "lucide-react";
 
-import { ScoreGauge } from "@/components/charts";
+import { ScoreGauge } from "@/components/ScoreGauge";
 import { Badge, Card, Progress } from "@/components/ui/primitives";
 import { viewsOf } from "@/lib/evidence";
 import { signed } from "@/lib/progress";

@@ -1,8 +1,9 @@
-import { CalendarClock, Crown, Mail, Phone, ShieldCheck, UserRound } from "lucide-react";
+import { CalendarClock, Crown, Phone, ShieldCheck, Sparkles, UserRound } from "lucide-react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
+import { Avatar } from "@/components/Avatar";
 import { PageHeader } from "@/components/Layout";
 import { MembershipPlans } from "@/components/MembershipPlans";
 import { CountryCodeSelect } from "@/components/PhoneFields";
@@ -10,8 +11,40 @@ import { Button } from "@/components/ui/button";
 import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Label } from "@/components/ui/primitives";
 import { ACCESS_LABEL, ACCESS_TONE, daysLeft, phoneText } from "@/lib/account";
 import { errorMessage } from "@/lib/api";
+import type { ProfileInput, User } from "@/lib/types";
 import { formatDate } from "@/lib/utils";
 import { useAuth } from "@/store/auth";
+
+export interface ProfileForm {
+  name: string;
+  target_role: string;
+  phone_country_code: string;
+  phone: string;
+}
+
+export const profileForm = (user: User, defaultCode = ""): ProfileForm => ({
+  name: user.name,
+  target_role: user.target_role ?? "",
+  phone_country_code: user.phone_country_code ?? defaultCode,
+  phone: user.phone ?? "",
+});
+
+/** PUT /api/auth/me's body: blanks become null, and a country code is only kept with a number. Email isn't editable. */
+export function profilePayload(form: ProfileForm): ProfileInput {
+  return {
+    name: form.name.trim(),
+    target_role: form.target_role.trim() || null,
+    phone_country_code: form.phone.trim() ? form.phone_country_code : null,
+    phone: form.phone.trim() || null,
+  };
+}
+
+/** Why the form can't be saved yet, or null. */
+export function profileProblem(form: ProfileForm): string | null {
+  if (form.name.trim().length < 2) return "Enter your full name";
+  if (form.phone.trim() && !form.phone_country_code) return "Choose a country code for the contact number";
+  return null;
+}
 
 function Fact({ icon, label, children }: { icon: ReactNode; label: string; children: ReactNode }) {
   return (
@@ -25,25 +58,145 @@ function Fact({ icon, label, children }: { icon: ReactNode; label: string; child
   );
 }
 
+function PhoneField({ id, form, current, onChange }: { id: string; form: ProfileForm; current: string | null; onChange: (patch: Partial<ProfileForm>) => void }) {
+  return (
+    <div className="space-y-1.5 sm:col-span-2">
+      <Label htmlFor={id}>
+        Contact number <span className="font-normal normal-case text-slate-500">(optional)</span>
+      </Label>
+      <div className="flex gap-2">
+        <CountryCodeSelect
+          aria-label="Country code"
+          className="w-44"
+          current={current}
+          value={form.phone_country_code}
+          onChange={(e) => onChange({ phone_country_code: e.target.value })}
+        />
+        <Input id={id} type="tel" inputMode="tel" autoComplete="tel-national" maxLength={20} placeholder="98765 43210" value={form.phone} onChange={(e) => onChange({ phone: e.target.value })} />
+      </div>
+    </div>
+  );
+}
+
+/** The email comes from Google and identifies the account, so it is shown, not edited. */
+function EmailField({ id, email }: { id: string; email: string }) {
+  return (
+    <div className="space-y-1.5 sm:col-span-2">
+      <Label htmlFor={id}>Email</Label>
+      <Input id={id} type="email" readOnly aria-describedby={`${id}-hint`} value={email} className="cursor-default text-slate-400" />
+      <p id={`${id}-hint`} className="text-xs text-slate-500">
+        Managed by Google. It's the address you sign in with.
+      </p>
+    </div>
+  );
+}
+
+export interface WelcomeCardProps {
+  user: User;
+  saving: boolean;
+  onSave: (form: ProfileForm) => void;
+  onSkip: () => void;
+}
+
+/** First sign-in (/profile?welcome=1): the name comes from Google; ask for the target role and, optionally, a phone. */
+export function WelcomeCard({ user, saving, onSave, onSkip }: WelcomeCardProps) {
+  const [form, setForm] = useState<ProfileForm>(() => profileForm(user, "+91"));
+  const set = (patch: Partial<ProfileForm>) => setForm((f) => ({ ...f, ...patch }));
+  const firstName = user.name.trim().split(/\s+/)[0] || "there";
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    onSave(form);
+  };
+
+  return (
+    <Card className="mx-auto max-w-2xl bg-slate-900/70">
+      <CardHeader className="items-center gap-3 text-center">
+        <Avatar user={user} size="lg" />
+        <CardTitle className="flex items-center gap-2 text-2xl font-bold">
+          <Sparkles className="size-5 text-indigo-300" aria-hidden />
+          Welcome, {firstName}
+        </CardTitle>
+        <CardDescription>
+          Your account is ready, with a free trial. Tell us the role you're aiming for and every audit is read against it.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form className="grid gap-4 sm:grid-cols-2" onSubmit={submit}>
+          <div className="space-y-1.5">
+            <Label htmlFor="w-name">Full name</Label>
+            <Input id="w-name" required minLength={2} maxLength={120} autoComplete="name" value={form.name} onChange={(e) => set({ name: e.target.value })} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="w-role">Target role</Label>
+            <Input
+              id="w-role"
+              maxLength={160}
+              placeholder="e.g. Senior Platform Engineer"
+              autoFocus
+              value={form.target_role}
+              onChange={(e) => set({ target_role: e.target.value })}
+            />
+          </div>
+          <PhoneField id="w-phone" form={form} current={user.phone_country_code} onChange={set} />
+          <EmailField id="w-email" email={user.email} />
+          <div className="flex flex-wrap items-center justify-end gap-3 sm:col-span-2">
+            <Button variant="ghost" onClick={onSkip} disabled={saving}>
+              Skip for now
+            </Button>
+            <Button type="submit" loading={saving}>
+              Save and start my first audit
+            </Button>
+          </div>
+        </form>
+      </CardContent>
+    </Card>
+  );
+}
+
+function Welcome({ user }: { user: User }) {
+  const updateMe = useAuth((s) => s.updateMe);
+  const navigate = useNavigate();
+  const [saving, setSaving] = useState(false);
+
+  const save = async (form: ProfileForm) => {
+    const problem = profileProblem(form);
+    if (problem) {
+      toast.error(problem);
+      return;
+    }
+    setSaving(true);
+    try {
+      await updateMe(profilePayload(form));
+      toast.success("Profile saved");
+      navigate("/audits/new", { replace: true });
+    } catch (error) {
+      toast.error(errorMessage(error));
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="py-4">
+      <WelcomeCard user={user} saving={saving} onSave={save} onSkip={() => navigate("/dashboard", { replace: true })} />
+    </div>
+  );
+}
+
 /** Any user's own profile: their details (editable) and their trial or membership. */
 export default function Profile() {
   const { user, updateMe, refreshMe } = useAuth();
   const location = useLocation();
-  const [form, setForm] = useState({ name: "", target_role: "", phone_country_code: "", phone: "" });
+  const [form, setForm] = useState<ProfileForm>({ name: "", target_role: "", phone_country_code: "", phone: "" });
   const [saving, setSaving] = useState(false);
+  const welcome = new URLSearchParams(location.search).get("welcome") === "1";
 
   useEffect(() => {
-    refreshMe().catch(() => undefined);
+    void refreshMe();
   }, [refreshMe]);
 
   useEffect(() => {
-    if (user)
-      setForm({
-        name: user.name,
-        target_role: user.target_role ?? "",
-        phone_country_code: user.phone_country_code ?? "",
-        phone: user.phone ?? "",
-      });
+    if (user) setForm(profileForm(user));
   }, [user]);
 
   useEffect(() => {
@@ -51,22 +204,19 @@ export default function Profile() {
   }, [location.hash]);
 
   if (!user) return null;
+  if (welcome) return <Welcome user={user} />;
   const left = daysLeft(user);
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    if (form.phone && !form.phone_country_code) {
-      toast.error("Choose a country code for the contact number");
+    const problem = profileProblem(form);
+    if (problem) {
+      toast.error(problem);
       return;
     }
     setSaving(true);
     try {
-      await updateMe({
-        name: form.name,
-        target_role: form.target_role || null,
-        phone_country_code: form.phone ? form.phone_country_code : null,
-        phone: form.phone || null,
-      });
+      await updateMe(profilePayload(form));
       toast.success("Profile saved");
     } catch (error) {
       toast.error(errorMessage(error));
@@ -120,9 +270,12 @@ export default function Profile() {
         </Card>
 
         <Card>
-          <CardHeader>
-            <CardTitle>Details</CardTitle>
-            <CardDescription>Only an administrator can change your email or access.</CardDescription>
+          <CardHeader className="flex-row items-center gap-3">
+            <Avatar user={user} size="md" />
+            <div className="min-w-0 space-y-0.5">
+              <CardTitle>Details</CardTitle>
+              <CardDescription>Your name and contact details. Only an administrator can change your access.</CardDescription>
+            </div>
           </CardHeader>
           <CardContent>
             <form className="grid gap-4 sm:grid-cols-2" onSubmit={save}>
@@ -134,27 +287,10 @@ export default function Profile() {
                 <Label htmlFor="p-role">Target role</Label>
                 <Input id="p-role" maxLength={160} value={form.target_role} onChange={(e) => setForm({ ...form, target_role: e.target.value })} />
               </div>
-              <div className="space-y-1.5 sm:col-span-2">
-                <Label htmlFor="p-phone">
-                  Contact number <span className="font-normal normal-case text-slate-500">(optional)</span>
-                </Label>
-                <div className="flex gap-2">
-                  <CountryCodeSelect
-                    aria-label="Country code"
-                    className="w-44"
-                    current={user.phone_country_code}
-                    value={form.phone_country_code}
-                    onChange={(e) => setForm({ ...form, phone_country_code: e.target.value })}
-                  />
-                  <Input id="p-phone" inputMode="tel" maxLength={20} placeholder="98765 43210" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
-                </div>
-              </div>
+              <EmailField id="p-email" email={user.email} />
+              <PhoneField id="p-phone" form={form} current={user.phone_country_code} onChange={(patch) => setForm({ ...form, ...patch })} />
               <div className="flex flex-wrap items-center justify-between gap-3 sm:col-span-2">
-                <span className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-400">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Mail className="size-4" aria-hidden />
-                    {user.email}
-                  </span>
+                <span className="text-sm text-slate-400">
                   {phoneText(user) && (
                     <span className="inline-flex items-center gap-1.5">
                       <Phone className="size-4" aria-hidden />

@@ -7,7 +7,9 @@ from app.config import settings
 from app.engine import ats
 from app.engine.assess import keyword_pattern
 from app.engine.edits import StaleEdit, apply_edits
+from app.engine.gain import gains
 from app.engine.health import resume_health
+from app.engine.lift import lift_plan
 from app.engine.merge import auto_merge
 from app.engine.skills_line import answered_terms, appends_terms
 from app.models import Audit, AuditVersion, SkillAnswer, User, utcnow
@@ -74,9 +76,15 @@ def audit_out(audit: Audit) -> AuditOut:
     )
 
 
+def _rows_from_bullets(bullets: list[dict]) -> list[dict]:
+    """The scan rows back from the report bullets (they keep every field the scoring reads)."""
+    return [{**b, "status": b["ai_status"], "label": b["terms"][0]["name"]} for b in bullets]
+
+
 def _with_health(metrics: dict, audit: Audit, jd_text: str, resume_text: str, file_check: dict | None) -> dict:
-    """Resume health advice next to the scores (it never changes them). Later versions keep the uploaded file's
-    layout checks, since the file is still the one the user sends."""
+    """Resume health next to the scores. For requirement-based engines its job-title and readable-format checks
+    are part of the ATS view, so the overall, the Check-in gain estimates and Path to 85% are re-scored with it.
+    Later versions keep the uploaded file's layout checks, since the file is still the one the user sends."""
     if file_check is None and audit.versions:
         file_check = audit.versions[-1].metrics.get("file_check")
     health = resume_health(resume_text, jd_text, audit.title, file_check)
@@ -87,6 +95,11 @@ def _with_health(metrics: dict, audit: Audit, jd_text: str, resume_text: str, fi
             metrics["stack_parity"], full["score"], metrics["domain"]["cap"], metrics.get("evidence_cap")
         )
         metrics = {**metrics, "ats": full, "overall": overall, "views": {**metrics["views"], "ats": full["score"]}}
+        rows, fit, cap = _rows_from_bullets(metrics["bullets"]), metrics["domain"]["fit"], metrics.get("evidence_cap")
+        if "gaps" in metrics:
+            metrics["gaps"] = gains(rows, fit, cap, health)
+        if "lift" in metrics:
+            metrics["lift"] = lift_plan(rows, metrics["domain"], resume_text, cap, health)
     return metrics
 
 
@@ -143,8 +156,9 @@ def add_resume_version(
 
 def merge_missing(db: Session, audit: Audit) -> list[str]:
     latest = audit.latest
-    resume_text, added = auto_merge(latest.resume_text, latest.metrics["missing"])
-    add_resume_version(db, audit, resume_text, f"Auto-Merge: added {len(added)} keywords")
+    declined = frozenset(a.requirement_id for a in audit.answers if a.answer == "no")
+    resume_text, added = auto_merge(latest.resume_text, latest.metrics["missing"], declined)
+    add_resume_version(db, audit, resume_text, f"Auto-Merge: added {_plural(len(added), 'keyword')}")
     return added
 
 

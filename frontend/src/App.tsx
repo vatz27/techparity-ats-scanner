@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, type ReactNode } from "react";
-import { createBrowserRouter, RouterProvider } from "react-router-dom";
+import { createBrowserRouter, Navigate, RouterProvider } from "react-router-dom";
 import { Toaster } from "sonner";
 
 import { GuestOnly, RequireAdmin, RequireAuth } from "@/components/guards";
@@ -8,7 +8,6 @@ import { Skeleton } from "@/components/ui/primitives";
 import Home from "@/pages/Home";
 import Login from "@/pages/Login";
 import NotFound from "@/pages/NotFound";
-import Register from "@/pages/Register";
 import { useAuth } from "@/store/auth";
 
 // Signed-in pages load on demand, so the landing page doesn't ship Recharts.
@@ -33,7 +32,8 @@ const router = createBrowserRouter([
     children: [
       { path: "/", element: <Home /> },
       { path: "/login", element: <GuestOnly><Login /></GuestOnly> },
-      { path: "/register", element: <GuestOnly><Register /></GuestOnly> },
+      // Accounts are created by the first Google sign-in; old sign-up links land on Login.
+      { path: "/register", element: <Navigate to="/login" replace /> },
       { path: "/srs", element: admin(<Srs />) },
       { path: "/profile", element: authed(<Profile />) },
       { path: "/dashboard", element: authed(<Dashboard />) },
@@ -52,9 +52,13 @@ const router = createBrowserRouter([
 export default function App() {
   const refreshMe = useAuth((s) => s.refreshMe);
 
-  // Re-check the stored session on startup: picks up role or status changes and expires stale tokens.
+  // Ask the API whose session cookie this is on startup (the guards wait for the answer) and whenever the tab regains
+  // focus: picks up role, membership or trial changes an admin made meanwhile, and sessions that ended elsewhere.
   useEffect(() => {
-    refreshMe().catch(() => undefined);
+    const refresh = () => void refreshMe();
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
   }, [refreshMe]);
 
   return (

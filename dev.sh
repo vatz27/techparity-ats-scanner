@@ -14,8 +14,10 @@ fi
 # Any ENV other than dev, development, local or test (unset included) runs the production startup checks.
 export ENV="${ENV:-dev}"
 export SECRET_KEY="${SECRET_KEY:-dev-only-secret-change-me-in-production-0123456789}"
-# Local dev only: seed the demo accounts (password123) and show the one-click Demo Admin sign-in.
+# Local dev only: seed the demo accounts and turn on the dev sign-in (Login page and the one-click Demo Admin), so
+# the app works before Google is set up. The API refuses both outside a dev ENV.
 export SEED_DEMO_DATA="${SEED_DEMO_DATA:-true}"
+export DEV_LOGIN="${DEV_LOGIN:-true}"
 
 (cd backend && .venv/bin/uvicorn app.main:app --reload --port 8000) &
 API_PID=$!

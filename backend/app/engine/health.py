@@ -1,4 +1,5 @@
-"""Resume health: rule-based layout, title and bullet advice. It never changes a score.
+"""Resume health: rule-based layout, title and bullet advice. Its job-title and parse checks are the title and
+format parts of the ATS view (engine/ats.py); the bullet advice never changes a score.
 
 Three groups of checks, each {id, group, label, status, detail, fix}:
 - parse: what an ATS may lose. Layout checks need the uploaded file (`inspect_file`, run at upload); contact
@@ -42,7 +43,10 @@ _CONTACT_SEPARATORS = re.compile(r"\s*[|•·;]\s*|\s{3,}")
 # "Page 1", "Page 1 of 2", "- 1 -" once digits are "#": page numbers are harmless in a footer.
 _PAGE_NUMBER = re.compile(r"[\W_]*(?:page\s*)?#(?:\s*(?:of|/)\s*#)?[\W_]*")
 _YEAR = re.compile(r"\b(?:19[5-9]\d|20\d\d)\b")
-_BULLET = re.compile(r"^\s*(?:[-*•▪◦·‣●○■□►➢✓]|\d{1,2}[.)])\s+")
+# Bullet markers, including the check marks and arrows Word offers as bullets; as markers they are fine for an ATS.
+_BULLET_GLYPHS = "✓✔➢➤►❖◆◇"
+_BULLET = re.compile(rf"^\s*(?:[-*•▪◦·‣●○■□{_BULLET_GLYPHS}]|\d{{1,2}}[.)])\s+")
+_GLYPH_MARKER = re.compile(rf"^\s*[{_BULLET_GLYPHS}]\s", re.M)
 _WEAK = re.compile(r"^(responsible for|worked on|helped|assisted|involved in|tasked with|duties included)\b", re.I)
 _BUZZWORDS = re.compile(
     r"\b(team player|hard[- ]working|results[- ]driven|synergy|synergies|go[- ]getter|detail[- ]oriented|"
@@ -107,7 +111,7 @@ def small_font_share(sizes: list[tuple[float, int]]) -> float:
 
 
 def _icon_check(text: str) -> dict:
-    icons = _ICONS.findall(text)
+    icons = _ICONS.findall(_GLYPH_MARKER.sub(" ", text))
     if icons:
         return check(
             "icons",
@@ -362,9 +366,32 @@ def _contact_check(lines: list[str], sections: list[str]) -> dict:
     return check("contact", "parse", "Contact details", status, detail, fix)
 
 
-def _headings_check(sections: list[str]) -> dict:
-    present = set(sections)
+def _table_sections(lines: list[str]) -> set[str]:
+    """Sections whose heading sits in a table cell: a DOCX table is read row by row as "EDUCATION | B.E. ..."."""
+    return {resume_sections([cell.strip()])[0] for line in lines if "|" in line for cell in line.split("|")}
+
+
+def _hidden_layout(file_check: dict | None) -> bool:
+    """Whether the uploaded file has tables or text boxes, where an ATS (and this parser) may lose a section."""
+    return any(
+        c["id"] in ("tables", "text_boxes") and c["status"] != "pass" for c in (file_check or {}).get("checks", [])
+    )
+
+
+def _headings_check(sections: list[str], lines: list[str], file_check: dict | None = None) -> dict:
+    present = set(sections) | _table_sections(lines)
     missing = [label for key, label in _REQUIRED_SECTIONS.items() if key not in present]
+    if missing and _hidden_layout(file_check):
+        # The section may well be there, in a part of the file the text extraction could not read in order.
+        return check(
+            "headings",
+            "parse",
+            "Section headings",
+            "warn",
+            f"Could not read a heading for: {', '.join(missing)}. Your file has tables or text boxes, and an ATS may "
+            "skip what is inside them.",
+            f"If your {missing[0]} section is in a table or text box, move it to plain lines under its own heading.",
+        )
     if len(missing) == len(_REQUIRED_SECTIONS):
         return check(
             "headings",
@@ -426,7 +453,7 @@ def _length_check(words: int) -> dict:
             "parse",
             "Length",
             "warn",
-            f"{words} words: short for a resume.",
+            f"{_plural(words, 'word')}: short for a resume.",
             "Add what you did and achieved in each role.",
         )
     if words > MAX_WORDS:
@@ -534,7 +561,8 @@ def _bullet_issues(bullets: list[tuple[int, str]]) -> tuple[list[dict], dict]:
             buzz.append(_example(index, text, f"Buzzword '{found[1]}': show it with an example instead"))
         words = len(text.split())
         if words > MAX_BULLET_WORDS or words < MIN_BULLET_WORDS:
-            issue = f"{words} words: {'split it' if words > MAX_BULLET_WORDS else 'say what you did and the result'}"
+            advice = "split it" if words > MAX_BULLET_WORDS else "say what you did and the result"
+            issue = f"{_plural(words, 'word')}: {advice}"
             long_short.append(_example(index, text, issue))
     return [*weak, *buzz, *long_short], {"weak": weak, "buzz": buzz, "length": long_short}
 
@@ -641,7 +669,7 @@ def jd_title(title: str, jd_text: str) -> str:
 
 
 def resume_health(resume_text: str, jd_text: str, title: str = "", file_check: dict | None = None) -> dict:
-    """metrics.health for one scan. Advice only: nothing here feeds a score."""
+    """metrics.health for one scan. The title and parse checks feed the ATS view (ats._health_parts)."""
     lines = resume_text.splitlines()
     sections = resume_sections(lines)
     cv = parse_resume(resume_text)
@@ -651,7 +679,7 @@ def resume_health(resume_text: str, jd_text: str, title: str = "", file_check: d
     checks = [
         *(file_check or {}).get("checks", []),
         _contact_check(lines, sections),
-        _headings_check(sections),
+        _headings_check(sections, lines, file_check),
         _dates_check(lines, sections, role_lines),
         _length_check(len(resume_text.split())),
         _title_check(match),

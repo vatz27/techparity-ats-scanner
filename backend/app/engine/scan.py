@@ -189,6 +189,10 @@ def seniority(resume_text: str) -> tuple[int, list[dict]]:
     return round(total), signals
 
 
+def _technologies(count: int, kind: str = "") -> str:
+    return f"{count} {kind}{'technology' if count == 1 else 'technologies'}"
+
+
 def _recommendations(jd_terms: list[dict], resume_hits: dict[str, Hit], signals: list[dict]) -> list[dict]:
     recs = []
     implicit = [term for term in jd_terms if term["status"] == IMPLICIT]
@@ -197,7 +201,7 @@ def _recommendations(jd_terms: list[dict], resume_hits: dict[str, Hit], signals:
         recs.append(
             {
                 "kind": "terminology",
-                "title": f"Name {len(implicit)} technologies explicitly",
+                "title": f"Name {_technologies(len(implicit))} explicitly",
                 "detail": "The job asks for these and your resume shows an equivalent, so keyword filters miss them. "
                 f"Add each by name where it is true: {pairs}.",
             }
@@ -217,7 +221,7 @@ def _recommendations(jd_terms: list[dict], resume_hits: dict[str, Hit], signals:
         recs.append(
             {
                 "kind": "missing",
-                "title": f"{len(missing)} required technologies not found",
+                "title": f"{_technologies(len(missing), 'required ')} not found",
                 "detail": "Not in your resume: " + ", ".join(missing) + ". Add the ones you have really used.",
             }
         )
@@ -248,6 +252,63 @@ def _confidence_note(total: int) -> list[dict]:
     ]
 
 
+def _overall(exact: int, implicit: int, total: int, seniority_score: int) -> tuple[int, dict]:
+    keyword_exactness = round(100 * exact / total) if total else 0
+    stack_parity = round(100 * (exact + PARITY_WEIGHT * implicit) / total) if total else 0
+    parts = {"stack_parity": stack_parity, "keyword_exactness": keyword_exactness, "seniority": seniority_score}
+    overall = round(sum(parts[key] * weight for key, weight in OVERALL_WEIGHTS.items()))
+    if total < MIN_CONFIDENT_TERMS:
+        # Two matched terms out of two recognised is not a 100% match; shrink by how much of the JD was readable.
+        overall = round(overall * total / MIN_CONFIDENT_TERMS)
+    return overall, parts
+
+
+# The scorecard's statuses for the rule engine's three; every dictionary term counts as required.
+_SCORECARD_STATUS = {EXACT: "met", IMPLICIT: "equivalent", MISSING: "missing"}
+
+
+def _categories(jd_terms: list[dict]) -> list[dict]:
+    """metrics.categories, as the requirement-based engines give it, scored with this engine's weights."""
+    from app.engine.categories import category_scores  # categories.py imports this module
+
+    rows = [
+        {"label": t["name"], "category": t["category"], "importance": "must", "status": _SCORECARD_STATUS[t["status"]]}
+        for t in jd_terms
+    ]
+    credit = {_SCORECARD_STATUS[status]: weight for status, weight in WEIGHTS.items()}
+    return category_scores(rows, credit, {"must": 1.0})
+
+
+def _category_score(jd_terms: list[dict], category: str) -> int:
+    return round(100 * mean(WEIGHTS[t["status"]] for t in jd_terms if t["category"] == category))
+
+
+def _gaps(jd_terms: list[dict], seniority_score: int) -> list[dict]:
+    """metrics.gaps: every term not named exactly, with the overall gain if the resume named it, largest first."""
+    total = len(jd_terms)
+    exact = sum(t["status"] == EXACT for t in jd_terms)
+    implicit = sum(t["status"] == IMPLICIT for t in jd_terms)
+    before, _ = _overall(exact, implicit, total, seniority_score)
+    out = []
+    for index, term in enumerate(jd_terms):
+        if term["status"] == EXACT:
+            continue
+        after, _ = _overall(exact + 1, implicit - (term["status"] == IMPLICIT), total, seniority_score)
+        named = [*jd_terms[:index], {**term, "status": EXACT}, *jd_terms[index + 1 :]]
+        out.append(
+            {
+                "id": term["id"],
+                "label": term["name"],
+                "category": term["category"],
+                "importance": "must",
+                "gain_overall": after - before,
+                "category_before": _category_score(jd_terms, term["category"]),
+                "category_after": _category_score(named, term["category"]),
+            }
+        )
+    return sorted(out, key=lambda gap: -gap["gain_overall"])
+
+
 def scan(jd_text: str, resume_text: str) -> dict:
     started = time.perf_counter()
     resume_hits = find_terms(resume_text)
@@ -258,14 +319,9 @@ def scan(jd_text: str, resume_text: str) -> dict:
     missing = [t for t in jd_terms if t["status"] == MISSING]
     total = len(jd_terms)
 
-    keyword_exactness = round(100 * len(exact) / total) if total else 0
-    stack_parity = round(100 * (len(exact) + PARITY_WEIGHT * len(implicit)) / total) if total else 0
     seniority_score, signals = seniority(resume_text)
-    parts = {"stack_parity": stack_parity, "keyword_exactness": keyword_exactness, "seniority": seniority_score}
-    overall = round(sum(parts[key] * weight for key, weight in OVERALL_WEIGHTS.items()))
-    if total < MIN_CONFIDENT_TERMS:
-        # Two matched terms out of two recognised is not a 100% match; shrink by how much of the JD was readable.
-        overall = round(overall * total / MIN_CONFIDENT_TERMS)
+    overall, parts = _overall(len(exact), len(implicit), total, seniority_score)
+    keyword_exactness, stack_parity = parts["keyword_exactness"], parts["stack_parity"]
 
     return {
         "engine": "rules",
@@ -287,6 +343,8 @@ def scan(jd_text: str, resume_text: str) -> dict:
         },
         "wording_risk": [b["id"] for b in bullets if any(t["status"] == IMPLICIT for t in b["terms"])],
         "competencies": _competencies(jd_terms),
+        "categories": _categories(jd_terms),
+        "gaps": _gaps(jd_terms, seniority_score),
         "seniority_signals": signals,
         "recommendations": _confidence_note(total) + _recommendations(jd_terms, resume_hits, signals),
         "resume_word_count": len(resume_text.split()),

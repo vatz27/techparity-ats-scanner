@@ -3,11 +3,12 @@ from typing import Annotated
 from fastapi import APIRouter, Body, HTTPException, Response, status
 
 from app.db import DbSession
+from app.engine.cover_letter import cover_letter
 from app.engine.edits import MAX_EDITS
 from app.engine.merge import NothingToMerge
 from app.limits import ScanUser
 from app.models import list_audits
-from app.schemas import AnswerIn, AuditIn, AuditOut, AuditSummary, EditsIn, MergeOut
+from app.schemas import AnswerIn, AuditIn, AuditOut, AuditSummary, CoverLetterOut, EditsIn, MergeOut
 from app.security import CurrentUser
 from app.services import (
     apply_resume_edits,
@@ -70,6 +71,25 @@ def answer(
     audit = get_visible_audit(db, user, audit_id)
     save_answers(db, audit, [item.model_dump() for item in body])
     return audit_out(audit)
+
+
+@router.get("/{audit_id}/versions/{label}/cover-letter", response_model=CoverLetterOut)
+def cover_letter_draft(audit_id: int, label: str, user: CurrentUser, db: DbSession) -> CoverLetterOut:
+    """A cover letter draft from one version's saved scan and the Check-in answers. Reads saved data only: no scan,
+    so no scan quota."""
+    audit = get_visible_audit(db, user, audit_id)
+    version = next((v for v in audit.versions if v.label == label), None)
+    if version is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Version not found")
+    letter = cover_letter(
+        resume_text=version.resume_text,
+        jd_text=version.jd_text,
+        metrics=version.metrics,
+        title=audit.title,
+        answers=[{"requirement_id": a.requirement_id, "label": a.label, "answer": a.answer} for a in audit.answers],
+        name=audit.owner.name,
+    )
+    return CoverLetterOut(version_label=version.label, **letter)
 
 
 @router.post("/{audit_id}/rescan", response_model=AuditOut)

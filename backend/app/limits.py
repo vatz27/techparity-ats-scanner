@@ -1,5 +1,5 @@
-"""In-process abuse limits: per-IP rate limits on sign-in and sign-up, and per-user daily quotas on scans, uploads
-and triage.
+"""In-process abuse limits: per-IP rate limits on Google sign-in and the help chatbot, and per-user daily quotas on
+scans, uploads and triage.
 
 Counters live in this process's memory, so they are per worker and reset on restart. That is enough to stop
 scripted abuse of a single small deployment without new infrastructure.
@@ -70,8 +70,7 @@ class DailyQuota:
             self._day, self._used = "", {}
 
 
-login_attempts = RateLimiter(window=60)
-registrations = RateLimiter(window=3600)
+sso_attempts = RateLimiter(window=60)
 help_questions = RateLimiter(window=60)
 scans = DailyQuota()
 uploads = DailyQuota()
@@ -79,7 +78,7 @@ triage_scans = DailyQuota()
 
 
 def reset_all() -> None:
-    for limiter in (login_attempts, registrations, help_questions, scans, uploads, triage_scans):
+    for limiter in (sso_attempts, help_questions, scans, uploads, triage_scans):
         limiter.reset()
 
 
@@ -102,14 +101,10 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-def limit_login(request: Request) -> None:
-    if not login_attempts.hit(_client_ip(request), settings.login_attempts_per_minute):
+def limit_sso(request: Request) -> None:
+    """For the Google sign-in start and callback routes: each one counts as an attempt."""
+    if not sso_attempts.hit(_client_ip(request), settings.sso_attempts_per_minute):
         raise _too_many("Too many sign-in attempts. Wait a minute and try again", 60)
-
-
-def limit_register(request: Request) -> None:
-    if not registrations.hit(_client_ip(request), settings.registrations_per_hour):
-        raise _too_many("Too many accounts created from this network. Try again in an hour", 3600)
 
 
 def limit_help(request: Request) -> None:

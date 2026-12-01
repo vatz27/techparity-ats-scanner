@@ -413,6 +413,15 @@ class TestSkillCheckIn:
         with SessionLocal() as db:
             assert db.query(SkillAnswer).count() == 0
 
+    def test_auto_merge_skips_a_no_answer(self, client, user_headers, monkeypatch):
+        audit = self.audit(client, user_headers, monkeypatch)
+        assert [t["id"] for t in audit["versions"][0]["metrics"]["missing"]] == ["R1"]
+        self.answer(client, user_headers, audit["id"], "no")
+        response = client.post(f"/api/audits/{audit['id']}/auto-merge", headers=user_headers)
+        assert response.status_code == 409
+        assert "haven't done" in response.json()["detail"]
+        assert len(client.get(f"/api/audits/{audit['id']}", headers=user_headers).json()["versions"]) == 1
+
     def test_bridge_versions_record_their_cause(self, client, user_headers, monkeypatch):
         monkeypatch.setattr("app.scanner.settings", replace(settings, scan_engine="semantic"))
         body = {"title": "Platform", "jd_text": TestEdits.JD, "resume_text": TestEdits.RESUME}

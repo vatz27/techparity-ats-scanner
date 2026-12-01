@@ -1,14 +1,16 @@
 import logging
 import threading
 from contextlib import asynccontextmanager
+from urllib.parse import urlsplit
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.app_settings import bootstrap_accounts
 from app.config import settings
 from app.db import Base, SessionLocal, add_new_columns, engine
-from app.routers import admin, audits, auth, help, tools, triage
+from app.routers import admin, audits, auth, help, sso, tools, triage
 from app.scanner import effective_engine
 from app.seed import seed_if_empty
 
@@ -22,6 +24,30 @@ SECURITY_HEADERS = {
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "strict-origin-when-cross-origin",
 }
+
+# Methods that change state. With cookie sessions these need a same-site Origin, see _origin_allowed.
+UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def _origin_of(url: str) -> str:
+    parts = urlsplit(url.strip())
+    return f"{parts.scheme}://{parts.netloc}".lower() if parts.scheme and parts.netloc else ""
+
+
+def _allowed_origins() -> set[str]:
+    origins = {_origin_of(origin) for origin in settings.cors_origins}
+    origins.add(_origin_of(settings.public_base_url))
+    origins.discard("")
+    return origins
+
+
+def _origin_allowed(request: Request) -> bool:
+    """CSRF guard on top of SameSite=Lax: a browser always sends Origin on a cross-site POST, so an unsafe /api
+    request carrying a foreign Origin is refused. No Origin (server-to-server, curl, tests) passes."""
+    if request.method not in UNSAFE_METHODS or not request.url.path.startswith("/api/"):
+        return True
+    origin = request.headers.get("origin")
+    return origin is None or _origin_of(origin) in _allowed_origins()
 
 
 def _warm_up_local_engine() -> None:
@@ -64,11 +90,18 @@ def create_app() -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
+        allow_credentials=True,  # the session cookie
         allow_methods=["*"],
-        allow_headers=["Authorization", "Content-Type"],
+        allow_headers=["Content-Type"],
     )
-    for module in (auth, audits, admin, help, tools, triage):
+    for module in (auth, sso, audits, admin, help, tools, triage):
         app.include_router(module.router)
+
+    @app.middleware("http")
+    async def origin_check(request: Request, call_next):
+        if not _origin_allowed(request):
+            return JSONResponse({"detail": "Cross-site request refused"}, status_code=status.HTTP_403_FORBIDDEN)
+        return await call_next(request)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):

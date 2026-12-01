@@ -2,8 +2,10 @@ import type { HTMLAttributes, TdHTMLAttributes, ThHTMLAttributes } from "react";
 
 import { cn } from "@/lib/utils";
 
+// `relative` keeps absolutely positioned children (an sr-only caption or link text) inside the scrolling wrapper;
+// without it they are placed against the page and widen it on a phone.
 export const Table = ({ className, ...props }: HTMLAttributes<HTMLTableElement>) => (
-  <div className="w-full overflow-x-auto">
+  <div className="relative w-full overflow-x-auto">
     <table className={cn("w-full text-left text-sm text-slate-300", className)} {...props} />
   </div>
 );

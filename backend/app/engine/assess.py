@@ -73,8 +73,15 @@ def quote_line(quote: str, resume_text: str) -> int | None:
 
 
 def keyword_pattern(keyword: str) -> re.Pattern[str]:
+    """The keyword as a whole word, case-sensitive up to 3 characters. A word-like keyword of 3+ characters ending in
+    a letter also matches its plural written in the keyword's own casing ("API" in "12 REST APIs", "Pipeline" in
+    "Pipelines", but not "Excel" in "excels"). Shorter or symbol-ending keywords (C, R, Go, C#, C++) never take a
+    plural, so "Go" is not found in "Gos"."""
     flags = 0 if len(keyword) <= 3 else re.IGNORECASE
-    return re.compile(rf"(?<![A-Za-z0-9+#]){re.escape(keyword)}(?![A-Za-z0-9+#])", flags)
+    word = re.escape(keyword)
+    if len(keyword) >= 3 and keyword[-1].isalpha():
+        word = rf"(?:{word}|(?-i:{word})e?s)"
+    return re.compile(rf"(?<![A-Za-z0-9+#]){word}(?![A-Za-z0-9+#])", flags)
 
 
 def literal_hit(keywords: list[str], resume_text: str) -> str | None:
@@ -86,8 +93,9 @@ def literal_hit(keywords: list[str], resume_text: str) -> str | None:
     return None
 
 
-def score_rows(rows: list[dict], domain_fit: str, evidence_cap: int | None = None) -> dict:
-    """Scores from the rows. Overall is capped by domain fit and, for a resume with no roles, by `evidence_cap`."""
+def score_rows(rows: list[dict], domain_fit: str, evidence_cap: int | None = None, health: dict | None = None) -> dict:
+    """Scores from the rows. Overall is capped by domain fit and, for a resume with no roles, by `evidence_cap`.
+    With `health` (Resume health), the ATS view also weighs the job title and readable-format parts."""
     total_weight = sum(WEIGHT[r["importance"]] for r in rows) or 1
     requirement_match = round(100 * sum(WEIGHT[r["importance"]] * CREDIT[r["status"]] for r in rows) / total_weight)
     musts = [r for r in rows if r["importance"] == "must"]
@@ -98,8 +106,8 @@ def score_rows(rows: list[dict], domain_fit: str, evidence_cap: int | None = Non
     experience_fit = (
         round(100 * mean(CREDIT[r["status"]] for r in experience_rows)) if experience_rows else requirement_match
     )
-    # The ATS view from the requirements alone; services adds the title and format parts once Resume health ran.
-    ats_score = ats.breakdown(rows)["score"]
+    # Without `health` the ATS view uses the requirements alone; services re-scores once Resume health ran.
+    ats_score = ats.breakdown(rows, health)["score"]
     cap = DOMAIN_CAP[domain_fit]
     return {
         "overall": ats.overall(requirement_match, ats_score, cap, evidence_cap),
@@ -161,6 +169,8 @@ def build_metrics(
 ) -> dict:
     """The report payload. Uses the rule engine's keys too, so the dashboard works for every engine."""
     from app.engine.gain import gains  # gain.py builds on score_rows, so it is imported here, not at the top
+    from app.engine.interview import interview_prep
+    from app.engine.lift import lift_plan
     from app.engine.semantic.parse import parse_resume
 
     # Engines that only know the row (Claude) get their category here: a Tech KB term, else the kind's label.
@@ -232,5 +242,7 @@ def build_metrics(
         # Parity Bridge suggestions; only the local semantic engine knows how an equivalence was found.
         "bridges": [],
         "gaps": gains(rows, domain["fit"], evidence_cap),
+        "lift": lift_plan(rows, domain, resume_text, evidence_cap),
+        "interview": interview_prep(rows, resume_text),
         **(extra or {}),
     }

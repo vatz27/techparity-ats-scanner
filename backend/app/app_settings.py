@@ -4,16 +4,13 @@ Each setting has a default here; a row in app_settings overrides it. To add a se
 SettingsIn in schemas.py; the Settings screen lists whatever the API returns.
 """
 
-import logging
 from datetime import timedelta
 
 from sqlalchemy import select
+from sqlalchemy import update as sql_update
 from sqlalchemy.orm import Session
 
-from app.config import settings
-from app.models import AppSetting, Role, User, utcnow
-
-log = logging.getLogger(__name__)
+from app.models import AppSetting, User, utcnow
 
 DEFAULTS: dict[str, object] = {
     # Free trial length for new accounts: ExpiryDate = registration date + this many days.
@@ -52,17 +49,25 @@ def trial_end(db: Session):
     return utcnow() + timedelta(days=int(get(db, "trial_days")))
 
 
+# Internal marker row, not a setting: not in DEFAULTS, so the Settings screen never lists or changes it.
+EXPIRY_BACKFILL_KEY = "internal.expiry_backfilled"
+
+
 def bootstrap_accounts(db: Session) -> None:
-    """At startup: make the ADMIN_EMAILS accounts admins, and give accounts made before trials existed an expiry
-    date (their registration date + the trial length), so every non-member account follows the same rule."""
-    for email in settings.admin_emails:
-        user = db.scalar(select(User).where(User.email == email))
-        if user is not None and user.role != Role.ADMIN:
-            user.role = Role.ADMIN
-            log.info("Made %s an administrator (ADMIN_EMAILS)", email)
-    days = int(get(db, "trial_days"))
-    for user in db.scalars(select(User).where(User.expiry_date.is_(None))):
-        user.expiry_date = user.created_at + timedelta(days=days)
+    """At startup: give accounts made before trials existed an expiry date (their registration date + the trial
+    length), so every non-member account follows the same rule.
+
+    ADMIN_EMAILS is not applied here: an account becomes an admin the first time it signs in with a provider that
+    verified that email (app/sso/accounts.py), so nobody gets admin by holding the address unverified, and an
+    admin's later demotion sticks across restarts."""
+    # Once per database: after that, an empty expiry is an admin's "no end date" choice and must stay empty.
+    if db.get(AppSetting, EXPIRY_BACKFILL_KEY) is None:
+        days = int(get(db, "trial_days"))
+        for user in db.scalars(select(User).where(User.expiry_date.is_(None))):
+            user.expiry_date = user.created_at + timedelta(days=days)
+        db.add(AppSetting(key=EXPIRY_BACKFILL_KEY, value=True))
     for user in db.scalars(select(User).where(User.is_member.is_(None))):
         user.is_member = False
+    # Sign-in is Google only, so no password hash is kept from before.
+    db.execute(sql_update(User).where(User.password_hash != "").values(password_hash=""))
     db.commit()

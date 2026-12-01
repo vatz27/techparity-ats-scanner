@@ -57,11 +57,13 @@ export function HelpChat() {
   };
 
   return (
-    <div className="no-print fixed bottom-4 right-4 z-50 flex flex-col items-end gap-3 sm:bottom-6 sm:right-6">
+    // On a phone the button is a slim tab on the screen's right edge, inside the page gutter and card padding, so it
+    // never sits on a value at the end of a row ("Must-haves met 9 / 12"). From sm up it is the usual round button.
+    <div className="no-print fixed bottom-6 right-0 z-50 flex flex-col items-end gap-3 sm:right-6">
       {open && (
         <section
           aria-label="Help assistant"
-          className="flex h-[min(560px,calc(100vh-7rem))] w-[min(380px,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl"
+          className="mr-4 flex h-[min(560px,calc(100vh-7rem))] w-[min(380px,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl sm:mr-0"
         >
           <header className="flex items-center justify-between gap-2 border-b border-slate-800 px-4 py-3">
             <p className="flex items-center gap-2 font-semibold text-white">
@@ -151,11 +153,12 @@ export function HelpChat() {
         aria-label={open ? "Close help" : "Open help"}
         onClick={() => setOpen(!open)}
         className={cn(
-          "flex size-14 items-center justify-center rounded-full bg-indigo-600 text-white shadow-lg shadow-indigo-900/50 transition-transform hover:scale-105 " +
+          "flex h-12 w-8 items-center justify-center rounded-l-full bg-indigo-600 text-white shadow-lg shadow-indigo-900/50 transition-transform " +
+            "sm:size-14 sm:rounded-full sm:hover:scale-105 " +
             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
         )}
       >
-        {open ? <X className="size-6" aria-hidden /> : <MessageCircleQuestion className="size-6" aria-hidden />}
+        {open ? <X className="size-5 sm:size-6" aria-hidden /> : <MessageCircleQuestion className="size-5 sm:size-6" aria-hidden />}
       </button>
     </div>
   );

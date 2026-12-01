@@ -11,6 +11,7 @@ import {
   GitMerge,
   Lightbulb,
   Info,
+  Mail,
   Printer,
   RefreshCw,
   ShieldCheck,
@@ -19,17 +20,19 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import { AtsBreakdown } from "@/components/AtsBreakdown";
-import { CompetencyBars, CompetencyRadar, VersionTrend } from "@/components/charts";
 import { CategoryScorecard } from "@/components/CategoryScorecard";
 import { CheckIn } from "@/components/CheckIn";
+import { CoverLetterDialog } from "@/components/CoverLetter";
 import { CredibilityPanel, ListedAfterNo } from "@/components/CredibilityPanel";
 import { EvidenceMap, type EvidenceFocus } from "@/components/EvidenceMap";
+import { InterviewPrep } from "@/components/InterviewPrep";
 import { EmptyState, PageHeader } from "@/components/Layout";
+import { LiftPlan } from "@/components/LiftPlan";
 import { ProgressCard } from "@/components/Progress";
 import { ResumeHealth } from "@/components/ResumeHealth";
 import { ScoreSummary } from "@/components/ScoreSummary";
@@ -41,7 +44,7 @@ import { Tabs } from "@/components/ui/tabs";
 import { ApiError, errorMessage } from "@/lib/api";
 import { bulletCount, checkinCards, checkinDelta } from "@/lib/checkin";
 import { bridgeEdit, resumeLines, viewsOf } from "@/lib/evidence";
-import { exportDoc, exportPdf, exportResumeDoc, exportResumeTxt, exportTxt } from "@/lib/export";
+import { exportChangesTxt, exportDoc, exportPdf, exportResumeDocx, exportResumeTxt, exportTxt } from "@/lib/export";
 import type {
   Audit,
   AuditVersion,
@@ -57,6 +60,13 @@ import type {
 import { cn, formatDate, scoreTone, statusLabel, toneHex, toneText } from "@/lib/utils";
 import { useAudits } from "@/store/audits";
 import { useAuth } from "@/store/auth";
+
+// The charts library is most of this page's JavaScript and its charts sit below the fold, so it loads after the
+// page has rendered.
+const charts = () => import("@/components/charts");
+const VersionTrend = lazy(() => charts().then((m) => ({ default: m.VersionTrend })));
+const CompetencyRadar = lazy(() => charts().then((m) => ({ default: m.CompetencyRadar })));
+const CompetencyBars = lazy(() => charts().then((m) => ({ default: m.CompetencyBars })));
 
 const STATUS_STYLE: Record<TermStatus, { icon: typeof CircleCheck; tone: "good" | "fair" | "poor"; text: string }> = {
   exact: { icon: CircleCheck, tone: "good", text: "text-emerald-400" },
@@ -97,7 +107,7 @@ function EngineNotice({ m, isLatest, onRescan, busy }: { m: Metrics; isLatest: b
             <Sparkles className="size-4 text-indigo-300" aria-hidden />
             {m.engine === "semantic" ? (
               <>
-                Analysed locally (open-source engine, no AI cost) · {m.jd_term_count} requirements · every match shows the
+                Analysed locally (open-source engine, no AI cost) · {m.jd_term_count} {m.jd_term_count === 1 ? "requirement" : "requirements"} · every match shows the
                 resume line it came from
               </>
             ) : (
@@ -274,7 +284,11 @@ function History({ audit, current, onSelect }: { audit: Audit; current: AuditVer
         <CardDescription>Every version is kept as it was scanned. Earlier versions never change.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        {audit.versions.length > 1 && <VersionTrend data={trend} />}
+        {audit.versions.length > 1 && (
+          <Suspense fallback={<Skeleton className="h-56" />}>
+            <VersionTrend data={trend} />
+          </Suspense>
+        )}
         <ol className="space-y-2">
           {[...audit.versions].reverse().map((v, i, list) => {
             const previous = list[i + 1];
@@ -341,7 +355,7 @@ function ExportMenu({ items }: { items: { label: string; icon: typeof Download; 
         <ChevronDown aria-hidden />
       </Button>
       {open && (
-        <div role="menu" className="absolute right-0 z-30 mt-1 w-56 overflow-hidden rounded-md border border-slate-700 bg-slate-900 py-1 shadow-xl">
+        <div role="menu" className="absolute right-0 z-30 mt-1 w-64 overflow-hidden rounded-md border border-slate-700 bg-slate-900 py-1 shadow-xl">
           {items.map((item) => (
             <button
               key={item.label}
@@ -453,6 +467,7 @@ export default function Report() {
   // The latest Check-in's score change, shown on the version it made.
   const [checkinResult, setCheckinResult] = useState<{ label: string; text: string } | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [letterOpen, setLetterOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [riskOnly, setRiskOnly] = useState(false);
   const [focus, setFocus] = useState<EvidenceFocus | null>(null);
@@ -502,11 +517,12 @@ export default function Report() {
   const previous = audit.versions[audit.versions.indexOf(version) - 1];
   const m = version.metrics;
   const isLatest = version.id === latest.id;
-  const mergeable = m.missing.filter((t) => t.mergeable !== false);
+  const genuineGaps = new Set(audit.answers.filter((a) => a.answer === "no").map((a) => a.requirement_id));
+  // Auto-Merge never lists a skill the user told Check-in they haven't done (the API skips them too).
+  const mergeable = m.missing.filter((t) => t.mergeable !== false && !genuineGaps.has(t.id));
   const roles = m.resume_map?.roles ?? [];
   const cards = isLatest && roles.length ? checkinCards(m, audit.answers, checkinFirst || undefined) : [];
   const versionLines = resumeLines(version.resume_text);
-  const genuineGaps = new Set(audit.answers.filter((a) => a.answer === "no").map((a) => a.requirement_id));
   // The owner, or an admin (admins have full access to every user's audits).
   const isOwner = user?.id === audit.owner_id;
   const canDelete = isOwner || user?.role === "admin";
@@ -518,7 +534,8 @@ export default function Report() {
     try {
       const { audit: updated, added } = await autoMerge(audit.id);
       const newest = updated.versions[updated.versions.length - 1]!;
-      toast.success(`${newest.label} saved: added ${added.length} keywords, ${m.overall}% → ${newest.metrics.overall}%`);
+      const keywords = added.length === 1 ? "1 keyword" : `${added.length} keywords`;
+      toast.success(`${newest.label} saved: added ${keywords}, ${m.overall}% → ${newest.metrics.overall}%`);
       setMergeOpen(false);
       setParams({}, { replace: true });
     } catch (error) {
@@ -640,8 +657,16 @@ export default function Report() {
                 { label: "Report as PDF", icon: Printer, run: pdf },
                 { label: "Report as Word", icon: FileText, run: () => exportDoc(audit, version) },
                 { label: "Report as text", icon: FileDown, run: () => exportTxt(audit, version) },
-                { label: `Resume ${version.label} as Word`, icon: Download, run: () => exportResumeDoc(audit, version) },
+                {
+                  label: isLatest ? "Tailored resume (ATS-safe .docx)" : `Resume ${version.label} (ATS-safe .docx)`,
+                  icon: Download,
+                  run: () => exportResumeDocx(audit, version),
+                },
                 { label: `Resume ${version.label} as text`, icon: Download, run: () => exportResumeTxt(audit, version) },
+                ...(version.id !== audit.versions[0]!.id
+                  ? [{ label: "Changes vs original (.txt)", icon: FileDown, run: () => exportChangesTxt(audit, version) }]
+                  : []),
+                { label: "Cover letter draft", icon: Mail, run: () => setLetterOpen(true) },
               ]}
             />
             {canDelete && (
@@ -677,7 +702,9 @@ export default function Report() {
               title={mergeable.length ? undefined : "Nothing a keyword can fix"}
             >
               <GitMerge aria-hidden />
-              {mergeable.length ? `Auto-Merge ${mergeable.length} missing keywords` : "No missing keywords"}
+              {mergeable.length
+                ? `Auto-Merge ${mergeable.length} missing ${mergeable.length === 1 ? "keyword" : "keywords"}`
+                : "No missing keywords"}
             </Button>
           </div>
         ) : (
@@ -697,6 +724,7 @@ export default function Report() {
           { id: "evidence-map", label: "Evidence map" },
           { id: "insights", label: m.credibility ? "Recommendations & credibility" : "Recommendations" },
           { id: "health", label: "Resume health" },
+          ...(m.interview ? [{ id: "interview", label: "Interview prep" }] : []),
           { id: "history", label: "History" },
         ]}
       />
@@ -727,6 +755,17 @@ export default function Report() {
         <EngineNotice m={m} isLatest={isLatest} onRescan={runRescan} busy={busy} />
       </section>
 
+      {m.lift && (
+        <section id="lift" aria-label="Path to 85%">
+          <LiftPlan
+            m={m}
+            saidNo={genuineGaps}
+            checkinIds={new Set(cards.map((c) => c.id))}
+            onCheckIn={cards.length ? setCheckinFirst : undefined}
+          />
+        </section>
+      )}
+
       {isLatest && m.credibility && (
         <ListedAfterNo credibility={m.credibility} saidNo={genuineGaps} lines={versionLines} onRemove={runRemove} busy={busy} />
       )}
@@ -750,10 +789,10 @@ export default function Report() {
                 {m.competencies.length === 0 ? (
                   <p className="text-sm text-slate-400">The job description doesn't name any technology the engine knows.</p>
                 ) : (
-                  <>
+                  <Suspense fallback={<Skeleton className="h-72" />}>
                     <CompetencyRadar data={m.competencies} />
                     <CompetencyBars data={m.competencies} />
-                  </>
+                  </Suspense>
                 )}
               </CardContent>
             </Card>
@@ -793,7 +832,18 @@ export default function Report() {
         <ResumeHealth m={m} />
       </section>
 
-      <section id="history" aria-label="History" className={cn("grid gap-6", m.credibility && "lg:grid-cols-[2fr_3fr]")}>
+      {m.interview && (
+        <section id="interview" aria-label="Interview prep">
+          <InterviewPrep m={m} />
+        </section>
+      )}
+
+      {/* min-w-0: a grid item is as wide as its content by default, which pushed this row 12px past a phone screen. */}
+      <section
+        id="history"
+        aria-label="History"
+        className={cn("grid grid-cols-1 gap-6 [&>*]:min-w-0", m.credibility && "lg:grid-cols-[2fr_3fr]")}
+      >
         {m.credibility && <Seniority m={m} />}
         <History audit={audit} current={version} onSelect={selectVersion} />
       </section>
@@ -809,6 +859,7 @@ export default function Report() {
           busy={busy}
         />
       )}
+      {letterOpen && <CoverLetterDialog audit={audit} version={version} onClose={() => setLetterOpen(false)} />}
       <MergeDialog
         open={mergeOpen}
         onClose={() => setMergeOpen(false)}
@@ -821,7 +872,7 @@ export default function Report() {
         open={deleteOpen}
         onClose={() => setDeleteOpen(false)}
         title="Delete this audit?"
-        description={`All ${audit.versions.length} versions of "${audit.title}" will be removed. This can't be undone.`}
+        description={`${audit.versions.length === 1 ? "The only version" : `All ${audit.versions.length} versions`} of "${audit.title}" will be removed. This can't be undone.`}
         footer={
           <>
             <Button variant="ghost" onClick={() => setDeleteOpen(false)}>

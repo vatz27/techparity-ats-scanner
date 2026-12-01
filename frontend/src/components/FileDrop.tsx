@@ -28,7 +28,7 @@ export function FileDrop({
     try {
       const result = await api.fileText(file);
       onText(result.text, result.filename, result.file_check ?? null);
-      toast.success(`Read ${result.chars.toLocaleString()} characters from ${result.filename}`);
+      toast.success(`Read ${result.chars.toLocaleString()} ${result.chars === 1 ? "character" : "characters"} from ${result.filename}`);
     } catch (error) {
       toast.error(errorMessage(error));
     } finally {

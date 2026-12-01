@@ -44,6 +44,15 @@ class TestRowCategory:
         assert all(b["category"] for b in metrics["bullets"])
         assert sorted(c["name"] for c in metrics["categories"]) == sorted({b["category"] for b in metrics["bullets"]})
 
+    def test_jira_and_confluence_are_project_management(self):
+        """QA B9: Jira was filed as "Content workflow" and Confluence as "Cloud-based data access and sharing"."""
+        metrics = semantic_scan("Dev\nRequirements\n- Jira and Confluence for delivery", "Asha\n- Ran Kafka")
+        assert category_of(metrics, "Jira") == category_of(metrics, "Confluence") == "Project management"
+
+    def test_a_line_takes_the_longer_term_at_the_same_position(self):
+        line = {"kind": "domain_knowledge", "keywords": [], "label": "x", "text": "SQL Server tuning for reports"}
+        assert row_category(line, "Domain knowledge") == "Data"
+
     def test_years_line_stays_experience_even_when_it_names_a_technology(self):
         years = {"kind": "experience", "keywords": [], "label": "5+ years of React", "text": "5+ years of React"}
         assert row_category(years, "Experience") == ROLE_SCOPE

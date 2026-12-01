@@ -241,7 +241,7 @@ export function EvidenceMap({
           <div
             ref={resumeRef}
             className="relative max-h-[560px] overflow-auto rounded-md bg-slate-950/70 p-3 font-mono text-xs leading-relaxed text-slate-300"
-            aria-label={`Resume text in ${version.label}, ${m.resume_word_count.toLocaleString()} words`}
+            aria-label={`Resume text in ${version.label}, ${m.resume_word_count.toLocaleString()} ${m.resume_word_count === 1 ? "word" : "words"}`}
           >
             {lines.map((line, index) => (
               <button

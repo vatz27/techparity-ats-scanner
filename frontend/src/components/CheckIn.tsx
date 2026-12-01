@@ -9,6 +9,7 @@ import {
   NUMBER_NUDGE,
   WHAT_MAX,
   bulletCount,
+  bulletMarker,
   bulletOf,
   checkinSubmission,
   draftProblem,
@@ -37,17 +38,20 @@ function GapCard({
   card,
   draft,
   roles,
+  marker,
   onChange,
 }: {
   card: CheckinCard;
   draft: CheckinDraft | undefined;
   roles: ResumeMap["roles"];
+  /** The resume's own bullet marker, which the new bullet uses too. */
+  marker: string;
   onChange: (draft: CheckinDraft) => void;
 }) {
   const id = useId();
   const current = draft ?? emptyDraft;
-  const bullet = bulletOf(card, current);
-  const problem = draftProblem(card, draft, roles);
+  const bullet = bulletOf(card, current, marker);
+  const problem = draftProblem(card, draft, roles, marker);
   const said = current.answer === "yes" || current.answer === "some";
   const gain = gainLine(card);
   // Changing the answer's content rebuilds the bullet from the template; editing the bullet keeps the user's words.
@@ -105,7 +109,7 @@ function GapCard({
           <div className="space-y-1.5">
             <Label htmlFor={`${id}-what`}>What did you do?</Label>
             <div className="flex flex-wrap gap-1.5" aria-label="Start with a verb">
-              {verbsFor(card.kind).map((verb) => (
+              {verbsFor(card.kind, card.term).map((verb) => (
                 <button
                   key={verb}
                   type="button"
@@ -183,7 +187,8 @@ export function CheckIn({
   const card = cards[index];
   const { answers, edits } = checkinSubmission(cards, drafts, lines, roles, skillsLines);
   const bullets = bulletCount(edits);
-  const blocked = cards.some((c) => draftProblem(c, drafts[c.id], roles));
+  const marker = bulletMarker(lines);
+  const blocked = cards.some((c) => draftProblem(c, drafts[c.id], roles, marker));
   const last = index === cards.length - 1;
 
   return (
@@ -212,7 +217,7 @@ export function CheckIn({
       }
     >
       {card && (
-        <GapCard key={card.id} card={card} draft={drafts[card.id]} roles={roles} onChange={(draft) => setDrafts({ ...drafts, [card.id]: draft })} />
+        <GapCard key={card.id} card={card} draft={drafts[card.id]} roles={roles} marker={marker} onChange={(draft) => setDrafts({ ...drafts, [card.id]: draft })} />
       )}
     </Dialog>
   );

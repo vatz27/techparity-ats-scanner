@@ -22,7 +22,9 @@ class User(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(120))
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
-    password_hash: Mapped[str] = mapped_column(String(255))
+    # Unused since Google sign-in replaced passwords; always "" (bootstrap_accounts clears old hashes). Kept because
+    # SQLite can't drop a NOT NULL column without a migration.
+    password_hash: Mapped[str] = mapped_column(String(255), default="")
     role: Mapped[str] = mapped_column(String(16), default=Role.USER)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     target_role: Mapped[str | None] = mapped_column(String(160), nullable=True)
@@ -34,8 +36,12 @@ class User(Base):
     # End of the free trial (registration + the configured trial days). None: no end date (accounts made before
     # trials existed get one at startup, see backfill_accounts).
     expiry_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Profile picture from the sign-in provider, refreshed on every sign-in. None: no picture.
+    avatar_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
 
     audits: Mapped[list["Audit"]] = relationship(back_populates="owner", cascade="all, delete-orphan")
+    sessions: Mapped[list["UserSession"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+    identities: Mapped[list["UserIdentity"]] = relationship(back_populates="user", cascade="all, delete-orphan")
 
     @property
     def is_admin(self) -> bool:
@@ -159,3 +165,47 @@ def list_audits(db: Session, owner_id: int | None) -> list[Audit]:
     if owner_id is not None:
         query = query.where(Audit.owner_id == owner_id)
     return list(db.scalars(query))
+
+
+class UserSession(Base):
+    """One signed-in browser. Only the SHA-256 of the cookie token is stored; see app/sessions.py."""
+
+    __tablename__ = "user_sessions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    user_agent: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    user: Mapped[User] = relationship(back_populates="sessions")
+
+
+class UserIdentity(Base):
+    """A sign-in provider account (Google today) linked to a user. One user can have several; (provider, subject)
+    is the provider's stable id for the account, so a changed email at the provider still finds the same user."""
+
+    __tablename__ = "user_identities"
+    __table_args__ = (UniqueConstraint("provider", "subject", name="uq_user_identity_provider_subject"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    provider: Mapped[str] = mapped_column(String(32))
+    subject: Mapped[str] = mapped_column(String(255))
+    # The email the provider verified at the last sign-in.
+    email: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_login_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    user: Mapped[User] = relationship(back_populates="identities")
+
+
+def find_identity(db: Session, provider: str, subject: str) -> UserIdentity | None:
+    return db.scalar(select(UserIdentity).where(UserIdentity.provider == provider, UserIdentity.subject == subject))
+
+
+def has_identity(db: Session, user_id: int) -> bool:
+    return db.scalar(select(UserIdentity.id).where(UserIdentity.user_id == user_id).limit(1)) is not None

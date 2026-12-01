@@ -205,8 +205,12 @@ def _requirement_lines(jd_text: str) -> tuple[str, list[str], list[tuple[str, st
         if _META.match(line):
             continue
         if _is_header(raw, line) and not _YEARS.search(line):
-            section = _section(line, "must")
-            continue
+            # "Nice to have: Docker" is a heading and its first requirement.
+            head, _, line = line.partition(":")
+            section = _section(head, "must")
+            line = line.strip()
+            if not line:
+                continue
         if section == "skip":
             continue
         if section == "intro" and not _BULLET.match(raw) and not _YEARS.search(line):
@@ -216,6 +220,31 @@ def _requirement_lines(jd_text: str) -> tuple[str, list[str], list[tuple[str, st
         parts = _SENTENCE_END.split(line) if len(line) > LONG_LINE_CHARS else [line]
         out.extend((part.strip(), importance) for part in parts if part.strip())
     return title, intro, out
+
+
+def _mentions(spelling: str, line: str) -> list[tuple[int, int]]:
+    pattern = rf"(?<![A-Za-z0-9+#]){re.escape(spelling)}(?![A-Za-z0-9+#])"
+    return [m.span() for m in re.finditer(pattern, line, re.I)] if spelling.strip() else []
+
+
+def _without_sub_terms(named: list[JdRequirement], line: str) -> list[JdRequirement]:
+    """Drops a named requirement whose every mention on the line is part of a longer requirement's name on the same
+    line: "API" in "REST API design" (REST APIs), "SQL" in "SQL Server". One the line also names alone stays."""
+    spans = [[span for keyword in req.keywords for span in _mentions(keyword, line)] for req in named]
+
+    def inside(index: int, start: int, end: int) -> bool:
+        return any(
+            other != index and lo <= start and end <= hi and hi - lo > end - start
+            for other, found in enumerate(spans)
+            for lo, hi in found
+        )
+
+    kept = []
+    for index, req in enumerate(named):
+        own = _mentions(req.label, line)
+        if not own or not all(inside(index, start, end) for start, end in own):
+            kept.append(req)
+    return kept
 
 
 def parse_jd(jd_text: str) -> ParsedJd:
@@ -234,6 +263,7 @@ def parse_jd(jd_text: str) -> ParsedJd:
         parsed.requirements.append(req)
 
     for line, importance in lines:
+        named: list[JdRequirement] = []
         covered: list[str] = []
         spans: list[tuple[int, int]] = []
         for term_id, hit in find_terms(line).items():
@@ -244,7 +274,7 @@ def parse_jd(jd_text: str) -> ParsedJd:
             names_term = bool(re.search(rf"(?<![A-Za-z0-9]){re.escape(term.name)}(?![A-Za-z0-9])", line, re.I))
             if hit.via_alias and not names_term and not is_synonym(hit.spelling, term.name):
                 siblings = [s for s in term.aliases if s.lower() != hit.spelling.lower()]
-                add(
+                named.append(
                     JdRequirement(
                         "",
                         line,
@@ -259,12 +289,14 @@ def parse_jd(jd_text: str) -> ParsedJd:
                     )
                 )
             else:
-                add(JdRequirement("", line, term.name, kind, importance, list(term.spellings), "kb", term_id=term_id))
+                named.append(
+                    JdRequirement("", line, term.name, kind, importance, list(term.spellings), "kb", term_id=term_id)
+                )
             covered.append(hit.spelling)
         for tool, found, start in onet.find_tools(line):
             if any(lo <= start < hi for lo, hi in spans):
                 continue  # already covered by the tech dictionary ("GitHub" inside "GitHub Actions")
-            add(JdRequirement("", line, found, "tool", importance, [found], "tool", tool=tool))
+            named.append(JdRequirement("", line, found, "tool", importance, [found], "tool", tool=tool))
             covered.append(found)
         for acronym in [*_ACRONYM.findall(line), *_CAMEL.findall(line)]:
             if acronym in _STOP_ACRONYMS or any(acronym in c for c in covered):
@@ -272,11 +304,13 @@ def parse_jd(jd_text: str) -> ParsedJd:
             long_form = long_forms.get(acronym)
             keywords = [acronym, long_form] if long_form else [acronym]
             kind = "certification" if _CERT.search(line) else "domain_knowledge"
-            add(JdRequirement("", line, acronym, kind, importance, keywords, "acronym", long_form=long_form))
+            named.append(JdRequirement("", line, acronym, kind, importance, keywords, "acronym", long_form=long_form))
             covered.append(acronym)
 
+        for req in _without_sub_terms(named, line):
+            add(req)
         residual = line
-        for spelling in covered:
+        for spelling in sorted(covered, key=len, reverse=True):  # "SQL Server" before the "SQL" inside it
             residual = residual.replace(spelling, " ")
         years = _YEARS.search(line)
         if years or not covered or len(_content_words(residual)) >= MIN_RESIDUAL_WORDS:

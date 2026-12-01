@@ -27,15 +27,13 @@ class Settings:
     env: str = os.getenv("ENV", "production").strip().lower()
     database_url: str = os.getenv("DATABASE_URL", "sqlite:///./techparity.db")
     secret_key: str = os.getenv("SECRET_KEY", "")
-    token_ttl_minutes: int = int(os.getenv("TOKEN_TTL_MINUTES", "720"))
     cors_origins: list[str] = field(
         default_factory=lambda: _split(os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"))
     )
-    # Demo accounts with a published password: local dev only (dev.sh turns it on), never in production.
+    # Demo accounts anyone can sign in as: local dev only (dev.sh turns it on), never in production.
     seed_demo_data: bool = os.getenv("SEED_DEMO_DATA", "false").lower() == "true"
     max_upload_bytes: int = int(os.getenv("MAX_UPLOAD_BYTES", str(5 * 1024 * 1024)))
     max_text_chars: int = int(os.getenv("MAX_TEXT_CHARS", "60000"))
-    bcrypt_rounds: int = int(os.getenv("BCRYPT_ROUNDS", "12"))
     # Scan engine: "semantic" (local and free, the default), "claude" (needs ANTHROPIC_API_KEY) or "rules" (tech only).
     scan_engine: str = os.getenv("SCAN_ENGINE", "semantic")
     anthropic_key_set: bool = bool(os.getenv("ANTHROPIC_API_KEY"))
@@ -43,23 +41,44 @@ class Settings:
     ai_effort: str = os.getenv("AI_EFFORT", "high")
     ai_timeout_seconds: float = float(os.getenv("AI_TIMEOUT_SECONDS", "180"))
     # Abuse limits, counted in process memory (per worker, reset on restart). See app/limits.py.
-    login_attempts_per_minute: int = int(os.getenv("LOGIN_ATTEMPTS_PER_MINUTE", "10"))
-    registrations_per_hour: int = int(os.getenv("REGISTRATIONS_PER_HOUR", "5"))
+    # Google sign-in start and callback requests, per client IP.
+    sso_attempts_per_minute: int = int(os.getenv("SSO_ATTEMPTS_PER_MINUTE", "20"))
     daily_scan_quota: int = int(os.getenv("DAILY_SCAN_QUOTA", "30"))
     daily_upload_quota: int = int(os.getenv("DAILY_UPLOAD_QUOTA", "40"))
     # Apply-or-Skip Triage counts one per job description. There are no paid plans yet, so one limit for everyone.
     daily_triage_quota: int = int(os.getenv("DAILY_TRIAGE_QUOTA", "60"))
     max_versions_per_audit: int = int(os.getenv("MAX_VERSIONS_PER_AUDIT", "50"))
-    # Accounts made administrators at startup (comma-separated emails). Set it in backend/.env.
-    admin_emails: list[str] = field(
-        default_factory=lambda: [e.lower() for e in _split(os.getenv("ADMIN_EMAILS", ""))]
-    )
+    # Accounts made administrators the first time they sign in with a provider that verified this email
+    # (comma-separated). Later role changes by an admin stick. Set it in backend/.env.
+    admin_emails: list[str] = field(default_factory=lambda: [e.lower() for e in _split(os.getenv("ADMIN_EMAILS", ""))])
     # The help chatbot answers anyone, signed in or not, so it has its own per-IP limit.
     help_questions_per_minute: int = int(os.getenv("HELP_QUESTIONS_PER_MINUTE", "20"))
+    # How long a sign-in cookie lasts (default 7 days). Sessions are server-side rows, see app/sessions.py.
+    session_ttl_hours: int = int(os.getenv("SESSION_TTL_HOURS", "168"))
+    # Where people open the web app (scheme + host, no path). Sign-in providers redirect back to
+    # {public_base_url}/api/auth/{provider}/callback, so register exactly that URL with each provider.
+    public_base_url: str = os.getenv("PUBLIC_BASE_URL", "http://localhost:5173").strip().rstrip("/")
+    # Google sign-in (OpenID Connect). Both must be set for the Google button to appear. Put them in backend/.env.
+    google_client_id: str = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+    google_client_secret: str = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
+    # Tests and local QA only: point Google sign-in at another OpenID provider (a fake IdP). Refused in production.
+    google_discovery_url: str = os.getenv("GOOGLE_DISCOVERY_URL", "").strip()
+    # Local QA only: POST /api/auth/dev/login signs in as any email without a provider. Refused in production.
+    dev_login: bool = os.getenv("DEV_LOGIN", "false").lower() == "true"
 
     @property
     def is_production(self) -> bool:
         return self.env not in DEV_ENVS
+
+
+def _check_sign_in(settings: Settings) -> None:
+    """Production refuses the test-only sign-in switches, and needs HTTPS for the provider redirect."""
+    if settings.google_discovery_url:
+        raise RuntimeError(f"GOOGLE_DISCOVERY_URL is for tests only and must be unset when ENV={settings.env}")
+    if settings.dev_login:
+        raise RuntimeError(f"DEV_LOGIN must be off when ENV={settings.env}")
+    if not settings.public_base_url.startswith("https://"):
+        raise RuntimeError(f"ENV={settings.env} needs PUBLIC_BASE_URL set to the app's https:// address")
 
 
 def _load(settings: Settings) -> Settings:
@@ -69,6 +88,7 @@ def _load(settings: Settings) -> Settings:
             raise RuntimeError(f"ENV={settings.env} needs SECRET_KEY set to at least 32 characters")
         if settings.seed_demo_data:
             raise RuntimeError(f"SEED_DEMO_DATA must be off when ENV={settings.env}")
+        _check_sign_in(settings)
         return settings
     if settings.secret_key:
         return settings

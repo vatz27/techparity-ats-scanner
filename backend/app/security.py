@@ -1,51 +1,17 @@
-from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
-import bcrypt
-import jwt
-from fastapi import Depends, HTTPException, status
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi import Cookie, Depends, HTTPException, status
 
-from app.config import settings
 from app.db import DbSession
 from app.models import User
-
-ALGORITHM = "HS256"
-# bcrypt only reads the first 72 bytes of a password and bcrypt 5 raises ValueError past that.
-MAX_PASSWORD_BYTES = 72
-_bearer = HTTPBearer(auto_error=False)
+from app.sessions import SESSION_COOKIE, session_user
 
 
-def hash_password(password: str) -> str:
-    return bcrypt.hashpw(password.encode(), bcrypt.gensalt(rounds=settings.bcrypt_rounds)).decode()
-
-
-def verify_password(password: str, password_hash: str) -> bool:
-    if len(password.encode()) > MAX_PASSWORD_BYTES:
-        return False  # it can't have been registered, so it is simply wrong
-    return bcrypt.checkpw(password.encode(), password_hash.encode())
-
-
-def create_token(user: User) -> str:
-    now = datetime.now(UTC)
-    payload = {"sub": str(user.id), "iat": now, "exp": now + timedelta(minutes=settings.token_ttl_minutes)}
-    return jwt.encode(payload, settings.secret_key, algorithm=ALGORITHM)
-
-
-def _unauthorized(detail: str) -> HTTPException:
-    return HTTPException(status.HTTP_401_UNAUTHORIZED, detail=detail, headers={"WWW-Authenticate": "Bearer"})
-
-
-def current_user(creds: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)], db: DbSession) -> User:
-    if creds is None:
-        raise _unauthorized("Sign in to continue")
-    try:
-        payload = jwt.decode(creds.credentials, settings.secret_key, algorithms=[ALGORITHM])
-    except jwt.PyJWTError as exc:
-        raise _unauthorized("Your session has expired. Sign in again") from exc
-    user = db.get(User, int(payload["sub"]))
+def current_user(db: DbSession, session_token: Annotated[str | None, Cookie(alias=SESSION_COOKIE)] = None) -> User:
+    user = session_user(db, session_token)
     if user is None:
-        raise _unauthorized("Account not found")
+        # Missing, unknown and expired sessions look the same, so a token can't be probed.
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="Sign in to continue")
     # Checked on every request, so deactivating an account cuts off sessions that are already open.
     if not user.is_active:
         raise HTTPException(

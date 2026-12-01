@@ -1,4 +1,5 @@
-// Recharts wrappers (FR-REP-01). Recharts is the only chart library in the app.
+// Recharts wrappers (FR-REP-01). Recharts is the only chart library in the app. The Report loads this module lazily
+// (it is most of the page's JavaScript); the score ring at the top is plain SVG in ScoreGauge.tsx.
 
 import {
   CartesianGrid,
@@ -9,8 +10,6 @@ import {
   PolarRadiusAxis,
   Radar,
   RadarChart,
-  RadialBar,
-  RadialBarChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -27,30 +26,6 @@ const TOOLTIP = {
   labelStyle: { color: "#94a3b8" },
 };
 
-export function ScoreGauge({ value, label, size = 168 }: { value: number; label: string; size?: number }) {
-  const tone = scoreTone(value);
-  return (
-    <div className="relative mx-auto" style={{ width: size, height: size }} role="img" aria-label={`${label}: ${value}%`}>
-      <ResponsiveContainer>
-        <RadialBarChart
-          innerRadius="78%"
-          outerRadius="100%"
-          data={[{ value, fill: toneHex[tone] }]}
-          startAngle={90}
-          endAngle={-270}
-        >
-          <PolarAngleAxis type="number" domain={[0, 100]} tick={false} />
-          <RadialBar dataKey="value" cornerRadius={10} background={{ fill: "#1e293b" }} isAnimationActive={false} />
-        </RadialBarChart>
-      </ResponsiveContainer>
-      <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className={`text-4xl font-extrabold tracking-tight ${toneText[tone]}`}>{value}%</span>
-        <span className="text-xs font-medium text-slate-400">{label}</span>
-      </div>
-    </div>
-  );
-}
-
 export function CompetencyBars({ data }: { data: Competency[] }) {
   return (
     <ul className="space-y-3">
@@ -59,7 +34,7 @@ export function CompetencyBars({ data }: { data: Competency[] }) {
           <div className="flex justify-between gap-2 text-sm">
             <span className="text-slate-200">{c.category}</span>
             <span className={`font-semibold ${toneText[scoreTone(c.score)]}`}>
-              {c.score}% <span className="font-normal text-slate-500">· {c.terms} terms</span>
+              {c.score}% <span className="font-normal text-slate-500">· {c.terms} {c.terms === 1 ? "term" : "terms"}</span>
             </span>
           </div>
           <Progress value={c.score} color={toneHex[scoreTone(c.score)]} label={`${c.category} ${c.score}%`} />
@@ -87,29 +62,49 @@ export function CompetencyRadar({ data }: { data: Competency[] }) {
   );
 }
 
+/** The three lines of the version trend, named the way the report names its views. */
+const TREND_SERIES = [
+  { key: "overall", name: "Overall", color: "#818cf8", width: 2.5, dash: undefined },
+  { key: "recruiter", name: "Recruiter view", color: "#34d399", width: 2, dash: undefined },
+  { key: "ats", name: "Keyword ATS view", color: "#fbbf24", width: 2, dash: "4 3" },
+] as const;
+
 export function VersionTrend({ data }: { data: { label: string; overall: number; recruiter: number; ats: number }[] }) {
   return (
-    <div className="h-56 w-full" role="img" aria-label="Score trend across versions">
-      <ResponsiveContainer>
-        <LineChart data={data} margin={{ top: 8, right: 16, left: -16, bottom: 0 }}>
-          <CartesianGrid stroke="#1e293b" vertical={false} />
-          <XAxis dataKey="label" {...AXIS} />
-          <YAxis domain={[0, 100]} {...AXIS} />
-          <Tooltip {...TOOLTIP} />
-          <Line type="monotone" dataKey="overall" name="Overall" stroke="#818cf8" strokeWidth={2.5} dot isAnimationActive={false} />
-          <Line type="monotone" dataKey="recruiter" name="Recruiter view" stroke="#34d399" strokeWidth={2} dot isAnimationActive={false} />
-          <Line
-            type="monotone"
-            dataKey="ats"
-            name="Keyword ATS view"
-            stroke="#fbbf24"
-            strokeWidth={2}
-            strokeDasharray="4 3"
-            dot
-            isAnimationActive={false}
-          />
-        </LineChart>
-      </ResponsiveContainer>
+    <div className="space-y-2">
+      <div className="h-56 w-full" role="img" aria-label="Score trend across versions: overall, recruiter view and keyword ATS view">
+        <ResponsiveContainer>
+          <LineChart data={data} margin={{ top: 8, right: 16, left: -16, bottom: 0 }}>
+            <CartesianGrid stroke="#1e293b" vertical={false} />
+            <XAxis dataKey="label" {...AXIS} />
+            <YAxis domain={[0, 100]} {...AXIS} />
+            <Tooltip {...TOOLTIP} />
+            {TREND_SERIES.map((series) => (
+              <Line
+                key={series.key}
+                type="monotone"
+                dataKey={series.key}
+                name={series.name}
+                stroke={series.color}
+                strokeWidth={series.width}
+                strokeDasharray={series.dash}
+                dot
+                isAnimationActive={false}
+              />
+            ))}
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
+      <ul aria-label="Chart legend" className="flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs text-slate-300">
+        {TREND_SERIES.map((series) => (
+          <li key={series.key} className="flex items-center gap-1.5">
+            <svg width="18" height="6" aria-hidden>
+              <line x1="0" y1="3" x2="18" y2="3" stroke={series.color} strokeWidth={series.width} strokeDasharray={series.dash} />
+            </svg>
+            {series.name}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
