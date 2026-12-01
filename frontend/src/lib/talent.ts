@@ -46,6 +46,7 @@ export function fitBand(score: number): FitBand {
 
 export const STATUS_LABEL: Record<CandidateStatus, string> = {
   new: "New",
+  applied: "Applied",
   shortlisted: "Shortlisted",
   contacted: "Contacted",
   interviewing: "Interviewing",
@@ -74,6 +75,12 @@ export function displayName(c: { id: number; name: string; status: CandidateStat
 
 export const candidateName = (c: MatchCandidate, blind: boolean) =>
   displayName({ id: c.resume_id, name: c.name, status: c.status }, blind);
+
+/** The years requirement as the JD states it: "6+ years C#" when it is per skill, else "6+ years", "–" when none. */
+export function yearsAsked(y: { required: number | null; label?: string }): string {
+  if (y.required === null) return "–";
+  return y.label || `${y.required}+ years`;
+}
 
 // ---------- Threshold filter (never hides who is closest) ----------
 

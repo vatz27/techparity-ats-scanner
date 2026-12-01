@@ -29,7 +29,7 @@ def fetch_page(url: str) -> str | None:
         url, headers={"User-Agent": "Mozilla/5.0 (compatible; TechParity/2.0)", "Accept-Language": "en"}
     )
     try:
-        with urllib.request.urlopen(request, timeout=8) as response:  # noqa: S310 - fixed linkedin.com host
+        with urllib.request.urlopen(request, timeout=8) as response:
             if response.status != 200:
                 return None
             return response.read(MAX_PAGE_BYTES).decode("utf-8", errors="replace")
@@ -69,8 +69,17 @@ def linkedin_import(url: str) -> dict:
                     data["personal"]["headline"] = bits[1][:120]
                     found.append("headline")
                 if len(bits) > 2:
-                    data["experience"].append({"role": bits[1][:120], "company": bits[2][:120], "location": "",
-                                               "start": "", "end": "", "current": True, "bullets": []})  # fmt: skip
+                    data["experience"].append(
+                        {
+                            "role": bits[1][:120],
+                            "company": bits[2][:120],
+                            "location": "",
+                            "start": "",
+                            "end": "",
+                            "current": True,
+                            "bullets": [],
+                        }
+                    )
                     found.append("current company")
         if desc:
             about = html.unescape(desc.group(1)).strip()

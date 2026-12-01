@@ -178,7 +178,8 @@ const scenarios = {
     await page.getByRole("button", { name: /save/i }).first().click();
     await page.waitForURL((u) => u.pathname !== "/profile", { timeout: 5000 }).catch(() => undefined);
     log.notes.push(`saving the welcome form went to ${here(page).pathname}`);
-    await page.getByRole("link", { name: "Dashboard" }).first().click();
+    // With no requested page, welcome goes to the account's home (the Application Hub at /dashboard).
+    if (here(page).pathname !== "/dashboard") await page.getByRole("link", { name: "Application Hub" }).first().click();
     await page.waitForURL((u) => u.pathname === "/dashboard");
     await page.waitForLoadState("networkidle");
     log.shots.push(await shot(page, "a-dashboard"));

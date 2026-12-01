@@ -1,16 +1,20 @@
 import { ClipboardCopy, ListChecks, Plus, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/Layout";
+import { ScanLockedNote, useCanScan } from "@/components/resume/access";
 import { ScoreBadge } from "@/components/ScoreBadge";
 import { Button } from "@/components/ui/button";
 import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Label, Textarea } from "@/components/ui/primitives";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { ApiError, api, errorMessage } from "@/lib/api";
+import { normalize, toPlainText } from "@/lib/resumeData";
+import { resumeApi } from "@/lib/resumeApi";
+import type { ResumeSummary, ScanOut, TriagePrefill } from "@/lib/resumeTypes";
 import { CONCURRENCY, MAX_JOBS, commonGaps, rankResults, runPool, toCsv, yearsChip, yearsOf } from "@/lib/triage";
-import type { Audit, TriageResult, TriageVerdict } from "@/lib/types";
+import type { Audit, AuditInput, TriageResult, TriageVerdict } from "@/lib/types";
 import { useAudits } from "@/store/audits";
 
 // Same limits as backend/app/schemas.py.
@@ -59,7 +63,7 @@ const isDone = (row: Row): row is Row & { result: TriageResult } => row.state ==
 
 /** Why the batch can't run yet, or null. `resume` is the text, or why there is no saved one. */
 function problemOf(resume: string | undefined | "none" | "pick", jobs: Job[]): string | null {
-  if (resume === "none") return "You have no saved audits yet. Paste a resume instead";
+  if (resume === "none") return "You have no saved resumes or audits yet. Paste a resume instead";
   if (resume === "pick") return "Pick a saved resume";
   if (!resume || resume.length < MIN_TEXT) return `Paste at least ${MIN_TEXT} characters of your resume`;
   if (resume.length > MAX_TEXT) return `Keep the resume under ${MAX_TEXT.toLocaleString()} characters`;
@@ -67,6 +71,49 @@ function problemOf(resume: string | undefined | "none" | "pick", jobs: Job[]): s
   if (jobs.some((job) => job.jd.trim().length < MIN_TEXT || job.jd.length > MAX_TEXT))
     return `Each job description needs ${MIN_TEXT} to ${MAX_TEXT.toLocaleString()} characters`;
   return null;
+}
+
+/** A 429 (today's limit) or 402 (trial ended): every later row would fail the same way, so they aren't sent. */
+export const stopsBatch = (error: unknown) => error instanceof ApiError && (error.status === 429 || error.status === 402);
+
+/**
+ * The audit "Open full audit" opens. A batch from a builder resume goes through the resume-linked scan (as the
+ * builder's Scan dialog does), which reuses that resume's audit for the same title and JD or makes one; a pasted
+ * resume or an audit version gets a new audit. Returns the audit id.
+ */
+export async function auditFor(
+  job: { title: string; jd: string },
+  batch: { text: string; resumeId?: number },
+  deps: {
+    createAudit: (input: AuditInput) => Promise<{ id: number }>;
+    scan: (id: number, input: { title: string; jd_text: string }) => Promise<ScanOut>;
+  },
+): Promise<number> {
+  if (batch.resumeId === undefined) return (await deps.createAudit({ title: job.title, jd_text: job.jd, resume_text: batch.text })).id;
+  const out = await deps.scan(batch.resumeId, { title: job.title, jd_text: job.jd.trim() });
+  useAudits.setState({ summariesLoaded: false });
+  return out.audit_id;
+}
+
+/** The saved resumes to triage with: builder resumes ("r:<id>") and audits ("a:<id>"). */
+function useBuilderResumes() {
+  const [resumes, setResumes] = useState<ResumeSummary[] | null>(null);
+  useEffect(() => {
+    resumeApi.list().then(setResumes, () => setResumes([]));
+  }, []);
+  return resumes;
+}
+
+function useBuilderText(resumeId: number | null) {
+  const [text, setText] = useState<{ id: number; text: string } | null>(null);
+  useEffect(() => {
+    if (resumeId === null) return;
+    resumeApi.get(resumeId).then(
+      (r) => setText({ id: r.id, text: toPlainText(normalize(r.data)) }),
+      (error) => toast.error(errorMessage(error)),
+    );
+  }, [resumeId]);
+  return text?.id === resumeId ? text.text : undefined;
 }
 
 function useSavedResume(auditId: number | null) {
@@ -87,44 +134,62 @@ function useSavedResume(auditId: number | null) {
 
 export default function Triage() {
   const navigate = useNavigate();
+  const prefill = useLocation().state as TriagePrefill | null;
+  const canScan = useCanScan();
   const createAudit = useAudits((s) => s.createAudit);
   const [source, setSource] = useState<"saved" | "paste">("saved");
-  const [auditId, setAuditId] = useState<number | null>(null);
+  // "r:<id>" for a builder resume, "a:<id>" for an audit; a role's "Triage jobs" link picks its resume.
+  const [pick, setPick] = useState(prefill?.resumeId ? `r:${prefill.resumeId}` : "");
+  const [kind, rawId] = pick.split(":");
+  const auditId = kind === "a" ? Number(rawId) : null;
+  const builderId = kind === "r" ? Number(rawId) : null;
   const [versionLabel, setVersionLabel] = useState("");
   const [pasted, setPasted] = useState("");
-  const [jobs, setJobs] = useState<Job[]>(() => [emptyJob(), emptyJob()]);
+  const [jobs, setJobs] = useState<Job[]>(() => [{ ...emptyJob(), title: prefill?.role ?? "" }, emptyJob()]);
   const [rows, setRows] = useState<Row[]>([]);
   // The resume the current results were scanned against, for "Open full audit" after the inputs change.
-  const [batchResume, setBatchResume] = useState("");
+  const [batchResume, setBatchResume] = useState<{ text: string; resumeId?: number }>({ text: "" });
   const [running, setRunning] = useState(false);
   const [opening, setOpening] = useState<number | null>(null);
   const quotaHit = useRef(false);
   const { summaries, summariesLoaded, audit } = useSavedResume(source === "saved" ? auditId : null);
+  const builderResumes = useBuilderResumes();
+  const builderText = useBuilderText(source === "saved" ? builderId : null);
 
   useEffect(() => {
-    if (auditId === null && summaries[0]) setAuditId(summaries[0].id);
-  }, [auditId, summaries]);
+    if (pick) return;
+    if (builderResumes?.[0]) setPick(`r:${builderResumes[0].id}`);
+    else if (builderResumes && summaries[0]) setPick(`a:${summaries[0].id}`);
+  }, [pick, builderResumes, summaries]);
   useEffect(() => setVersionLabel(audit?.versions.at(-1)?.label ?? ""), [audit]);
 
-  const resumeText = source === "paste" ? pasted.trim() : audit?.versions.find((v) => v.label === versionLabel)?.resume_text;
+  const savedText = builderId !== null ? builderText : audit?.versions.find((v) => v.label === versionLabel)?.resume_text;
+  const resumeText = source === "paste" ? pasted.trim() : savedText;
   const filled = jobs.filter((job) => job.jd.trim());
-  const problem = problemOf(source === "saved" && !audit ? (summariesLoaded && !summaries.length ? "none" : "pick") : resumeText, filled);
+  const nothingSaved = summariesLoaded && builderResumes !== null && !summaries.length && !builderResumes.length;
+  const problem = problemOf(source === "saved" && !savedText ? (nothingSaved ? "none" : "pick") : resumeText, filled);
 
   const setJob = (key: number, patch: Partial<Job>) => setJobs((all) => all.map((job) => (job.key === key ? { ...job, ...patch } : job)));
   const updateRow = (number: number, patch: Partial<Row>) =>
     setRows((all) => all.map((row) => (row.number === number ? { ...row, ...patch } : row)));
 
   const run = async () => {
-    const resume = source === "paste" ? { resume_text: pasted } : audit ? { audit_id: audit.id, version_label: versionLabel } : null;
+    const fromBuilder = source === "saved" && builderId !== null;
+    const resume =
+      source === "paste" || fromBuilder
+        ? { resume_text: source === "paste" ? pasted : resumeText ?? "" }
+        : audit
+          ? { audit_id: audit.id, version_label: versionLabel }
+          : null;
     if (!resume || !resumeText) return;
     const batch = filled.map((job, i): Row => ({ job, number: i + 1, state: "queued" }));
     quotaHit.current = false;
     setRows(batch);
-    setBatchResume(resumeText);
+    setBatchResume({ text: resumeText, resumeId: fromBuilder ? (builderId ?? undefined) : undefined });
     setRunning(true);
     await runPool(batch, CONCURRENCY, async (row) => {
       if (quotaHit.current) {
-        updateRow(row.number, { state: "error", error: "Not scanned: today's triage limit is used up" });
+        updateRow(row.number, { state: "error", error: "Not scanned: triage stopped at the error above" });
         return;
       }
       updateRow(row.number, { state: "running" });
@@ -132,9 +197,9 @@ export default function Triage() {
         const result = await api.triageScan({ ...resume, jd_text: row.job.jd, title: row.job.title.trim() || undefined });
         updateRow(row.number, { state: "done", result });
       } catch (error) {
-        if (error instanceof ApiError && error.status === 429) {
+        if (stopsBatch(error)) {
           quotaHit.current = true;
-          toast.error(error.message, { id: "triage-quota" });
+          toast.error(errorMessage(error), { id: "triage-quota" });
         }
         updateRow(row.number, { state: "error", error: errorMessage(error) });
       }
@@ -162,8 +227,8 @@ export default function Triage() {
   const openAudit = async (row: Row) => {
     setOpening(row.number);
     try {
-      const created = await createAudit({ title: jobTitle(row), jd_text: row.job.jd, resume_text: batchResume });
-      navigate(`/audits/${created.id}`);
+      const id = await auditFor({ title: jobTitle(row), jd: row.job.jd }, batchResume, { createAudit, scan: resumeApi.scan });
+      navigate(`/audits/${id}`);
     } catch (error) {
       toast.error(errorMessage(error));
       setOpening(null);
@@ -181,12 +246,12 @@ export default function Triage() {
         <Card>
           <CardHeader>
             <CardTitle>1. Your resume</CardTitle>
-            <CardDescription>Use a version from a saved audit, or paste a resume.</CardDescription>
+            <CardDescription>Use a saved resume or a version from a saved audit, or paste a resume.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="flex gap-2" role="group" aria-label="Resume source">
               <Button size="sm" variant={source === "saved" ? "default" : "secondary"} aria-pressed={source === "saved"} onClick={() => setSource("saved")}>
-                Saved version
+                Saved resume
               </Button>
               <Button size="sm" variant={source === "paste" ? "default" : "secondary"} aria-pressed={source === "paste"} onClick={() => setSource("paste")}>
                 Paste text
@@ -195,19 +260,32 @@ export default function Triage() {
             {source === "saved" ? (
               <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
                 <div className="space-y-1.5">
-                  <Label htmlFor="triage-audit">Audit</Label>
+                  <Label htmlFor="triage-audit">Resume</Label>
                   <select
                     id="triage-audit"
                     className="h-10 w-full rounded-md border border-input bg-slate-950/70 px-3 text-sm text-slate-100"
-                    value={auditId ?? ""}
-                    onChange={(e) => setAuditId(Number(e.target.value))}
-                    disabled={!summaries.length}
+                    value={pick}
+                    onChange={(e) => setPick(e.target.value)}
+                    disabled={!summaries.length && !builderResumes?.length}
                   >
-                    {summaries.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.title}
-                      </option>
-                    ))}
+                    {!!builderResumes?.length && (
+                      <optgroup label="Built in the resume builder">
+                        {builderResumes.map((r) => (
+                          <option key={r.id} value={`r:${r.id}`}>
+                            {r.title}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {summaries.length > 0 && (
+                      <optgroup label="From audits">
+                        {summaries.map((s) => (
+                          <option key={s.id} value={`a:${s.id}`}>
+                            {s.title}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
                   </select>
                 </div>
                 <div className="space-y-1.5">
@@ -217,7 +295,7 @@ export default function Triage() {
                     className="h-10 w-full rounded-md border border-input bg-slate-950/70 px-3 text-sm text-slate-100"
                     value={versionLabel}
                     onChange={(e) => setVersionLabel(e.target.value)}
-                    disabled={!audit}
+                    disabled={!audit || builderId !== null}
                   >
                     {audit?.versions.map((v) => (
                       <option key={v.label} value={v.label}>
@@ -264,10 +342,11 @@ export default function Triage() {
       </div>
 
       <div className="mt-6 flex flex-col items-end gap-2">
-        <Button size="lg" loading={running} disabled={!!problem} onClick={run}>
+        <Button size="lg" loading={running} disabled={!!problem || !canScan} onClick={run}>
           {!running && <ListChecks aria-hidden />}
           {running ? `Triaging ${finished} of ${rows.length}…` : `Triage ${filled.length || ""} ${filled.length === 1 ? "job" : "jobs"}`}
         </Button>
+        {!canScan && <ScanLockedNote className="text-sm text-slate-400 [&_a]:font-semibold [&_a]:text-indigo-300" />}
         {problem && <p className="text-sm text-slate-400">{problem}</p>}
       </div>
 

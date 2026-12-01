@@ -90,6 +90,12 @@ function useEngineNote(): string {
   return note;
 }
 
+/** Which side's buttons the home page shows. Signed out: both (the guard sends them to Login and back to that page
+ * afterwards). Signed in: only the account's own side(s), so nobody is bounced off the other side's page. */
+export function ctaSides(user: Parameters<typeof hasSide>[0]): { seeker: boolean; employer: boolean } {
+  return { seeker: !user || hasSide(user, "seeker"), employer: !user || hasSide(user, "employer") };
+}
+
 /** Port of the preview's V.home (with homeJourneys). */
 export default function Home() {
   const user = useAuth((s) => s.user);
@@ -98,9 +104,10 @@ export default function Home() {
   const demo = useDemoLogin();
   const engineNote = useEngineNote();
 
+  const { seeker, employer } = ctaSides(user);
+
   const hire = () => {
-    if (!user) return navigate("/login");
-    if (hasSide(user, "employer")) setMode("employer");
+    if (user) setMode("employer");
     navigate("/hiring");
   };
 
@@ -116,15 +123,21 @@ export default function Home() {
           invent a skill. Free to try.
         </p>
         <div className="row" style={{ marginTop: 18 }}>
-          <Link className="btn lg" to={user ? "/audits/new" : "/login"}>
-            Scan my resume →
-          </Link>
-          <button type="button" className="btn sec lg" onClick={hire}>
-            💼 I'm hiring: rank resumes
-          </button>
-          <Link className="btn out lg" to="/resumes/new">
-            Build a resume from a template
-          </Link>
+          {seeker && (
+            <Link className="btn lg" to="/audits/new">
+              Scan my resume →
+            </Link>
+          )}
+          {employer && (
+            <button type="button" className="btn sec lg" onClick={hire}>
+              💼 I'm hiring: rank resumes
+            </button>
+          )}
+          {seeker && (
+            <Link className="btn out lg" to="/resumes/new">
+              Build a resume from a template
+            </Link>
+          )}
           {!user && demo.enabled && (
             <button type="button" className="btn ghost lg" disabled={demo.loading} onClick={demo.run}>
               Demo Admin
@@ -157,9 +170,11 @@ export default function Home() {
             <span className="eyebrow">Resume Studio</span>
             <h2 style={{ color: "#fff", margin: "6px 0" }}>28 templates, AI fixes and live jobs, inside your audit</h2>
             <p className="muted">Build or upload a resume, fix it with the audit, apply an ATS-safe template, download a PDF and apply to jobs scored against it.</p>
-            <Link className="btn" to="/resumes/new">
-              Open the resume builder
-            </Link>
+            {seeker && (
+              <Link className="btn" to="/resumes/new">
+                Open the resume builder
+              </Link>
+            )}
           </div>
           <div className="g3">
             {THUMBS.map((t, i) => (
@@ -214,13 +229,15 @@ export default function Home() {
               required years side by side, and flags vague or inflated requirements in the job description before you rank.
             </p>
             <ul className="small muted" style={{ lineHeight: 1.9, paddingLeft: 18 }}>
-              <li>Blind mode on by default: candidates appear as "Candidate #id".</li>
+              <li>Talent Match's blind mode is on by default: candidates appear as "Candidate #id".</li>
               <li>No auto-reject: every candidate stays visible.</li>
               <li>Name, gender, age, photo, location, college and graduation year never affect a score.</li>
             </ul>
-            <button type="button" className="btn cyan" onClick={hire}>
-              I'm hiring: rank resumes →
-            </button>
+            {employer && (
+              <button type="button" className="btn cyan" onClick={hire}>
+                I'm hiring: rank resumes →
+              </button>
+            )}
           </div>
           <div>
             <p className="xs muted" style={{ margin: "0 0 6px" }}>

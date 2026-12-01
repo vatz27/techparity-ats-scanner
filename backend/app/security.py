@@ -36,7 +36,7 @@ def require_recruiter(user: CurrentUser) -> User:
     """Talent Match (employer side): recruiters, and admins, who count as recruiters."""
     if not user.is_recruiter:
         raise HTTPException(
-            status.HTTP_403_FORBIDDEN, detail="Talent Match is for recruiter accounts. Ask an administrator for access"
+            status.HTTP_403_FORBIDDEN, detail="Talent Match is for employer accounts. Ask an administrator for access"
         )
     return user
 

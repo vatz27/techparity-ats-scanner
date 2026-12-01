@@ -68,9 +68,17 @@ describe("auth store", () => {
       "POST /api/auth/dev/login": () => new Response(null, { status: 204 }),
       "GET /api/auth/me": () => reply(200, user),
     });
-    await expect(state().devLogin("asha@example.com", "Asha Rao")).resolves.toEqual(user);
+    await expect(state().devLogin("asha@example.com", "Asha Rao")).resolves.toEqual({ user, created: false });
     expect(state().status).toBe("signed_in");
     expect(fetchMock.mock.calls.map(([path]) => path)).toEqual(["/api/auth/dev/login", "/api/auth/me"]);
+  });
+
+  it("passes on the dev login's created flag for a new account", async () => {
+    serve({
+      "POST /api/auth/dev/login": () => reply(200, { created: true }),
+      "GET /api/auth/me": () => reply(200, user),
+    });
+    await expect(state().devLogin("asha@example.com", "Asha Rao")).resolves.toEqual({ user, created: true });
   });
 
   it("logs out on the server, then clears the user and the audits", async () => {
@@ -82,6 +90,28 @@ describe("auth store", () => {
     expect(state().status).toBe("signed_out");
     expect(state().user).toBeNull();
     expect(useAudits.getState().summariesLoaded).toBe(false);
+  });
+
+  it("forgets this person's applied jobs and outreach draft on sign-out, and nothing else", async () => {
+    const store = new Map<string, string>([
+      ["techparity-applied-jobs:1", "{}"],
+      ["techparity-applied-jobs", "{}"],
+      ["techparity-outreach-email", "{}"],
+      ["techparity-mode", "employer"],
+    ]);
+    vi.stubGlobal("localStorage", {
+      get length() {
+        return store.size;
+      },
+      key: (i: number) => Array.from(store.keys())[i] ?? null,
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, v),
+      removeItem: (k: string) => store.delete(k),
+    });
+    serve({ "POST /api/auth/logout": () => new Response(null, { status: 204 }) });
+    useAuth.setState({ user, status: "signed_in" });
+    await state().logout();
+    expect(Array.from(store.keys())).toEqual(["techparity-mode"]);
   });
 
   it("stays signed in when the server couldn't end the session, so the caller can say so", async () => {

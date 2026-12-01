@@ -1,4 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
+import { StaticRouter } from "react-router-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { LiftPlan, liftView } from "./LiftPlan";
@@ -108,5 +109,32 @@ describe("LiftPlan", () => {
     expect(html).toContain("already at the 85% target");
     expect(html).not.toContain("The plan, biggest lift first");
     expect(html).toContain("Terraform");
+  });
+});
+
+describe("Add evidence steps", () => {
+  const evidence = plan({ steps: [step("Kafka", 9, 75, { action: "add_evidence", action_label: "Add evidence under a role" })] });
+
+  it("open the builder's Experience step when the audit has a saved resume", () => {
+    const html = renderToStaticMarkup(
+      <StaticRouter location="/audits/1">
+        <LiftPlan m={metrics(66, evidence)} resumeId={4} onShowEvidence={() => undefined} />
+      </StaticRouter>,
+    );
+    expect(html).toContain('href="/resumes/4/edit?step=2"');
+    expect(html).toContain("Add it under a role in the resume builder");
+    expect(html).not.toContain("Show in the Evidence map");
+  });
+
+  it("show the requirement in the Evidence map otherwise", () => {
+    const html = render(metrics(66, evidence), { onShowEvidence: () => undefined });
+    expect(html).toContain("Show in the Evidence map");
+    expect(html).not.toContain("/resumes/");
+  });
+
+  it("keep the Check in button when Check-in can ask about it", () => {
+    const html = render(metrics(66, evidence), { resumeId: 4, checkinIds: new Set(["Kafka"]), onCheckIn: () => undefined });
+    expect(html).toContain("Check in on Kafka");
+    expect(html).not.toContain("resume builder");
   });
 });

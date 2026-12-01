@@ -1,15 +1,16 @@
 import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
 import { errorMessage } from "@/lib/api";
-import { lines, localAts, readinessGrade, toPlainText, uniqueMerge } from "@/lib/resumeData";
+import { lines, localAts, readinessGrade, uniqueMerge } from "@/lib/resumeData";
 import { resumeApi } from "@/lib/resumeApi";
-import type { Analysis, AuditPrefill, ImproveKind, JdMatch, ResumeOut, ResumePatch, RoleMatch } from "@/lib/resumeTypes";
+import type { Analysis, ImproveKind, JdMatch, ResumeOut, ResumePatch, RoleMatch, TriagePrefill } from "@/lib/resumeTypes";
 import { getTemplate, hasTemplate, recommendTemplates } from "@/lib/templates";
 
 import { AiDiffDialog, useAiImprove } from "./AiDiffDialog";
 import { JobsList } from "./JobsList";
+import { ScanDialog } from "./ScanDialog";
 import { TemplateTile } from "./TemplateGallery";
 import { Ring, Tabs } from "./ui";
 
@@ -23,6 +24,10 @@ export const REVIEW_TABS = [
 ] as const;
 export type ReviewTab = (typeof REVIEW_TABS)[number]["value"];
 export const isReviewTab = (v: string | null): v is ReviewTab => REVIEW_TABS.some((t) => t.value === v);
+
+/** On the audit report, the report's own job match and evidence-based cover letter replace "Tailor to a job" and
+ * "Cover letter", so the page never shows two scores or two letters for the same job. */
+export const reviewTabsFor = (inReport?: boolean) => (inReport ? REVIEW_TABS.filter((t) => t.value !== "tailor" && t.value !== "cover") : REVIEW_TABS);
 
 /** Builder step indexes that suggestions link to. */
 const STEP = { personal: 0, summary: 1, experience: 2, education: 3, skills: 4 } as const;
@@ -40,7 +45,6 @@ export interface ReviewContext {
   /** On the audit report: the audit's job, so "Tailor to a job" starts with it. */
   jdText?: string;
   jdTitle?: string;
-  versionLabel?: string;
   inReport?: boolean;
 }
 
@@ -93,7 +97,7 @@ export function ReviewTabs({
 
   const edit = (step: number) => navigate(`/resumes/${resume.id}/edit?step=${step}`);
 
-  const suggestions = useMemo<Suggestion[]>(() => {
+  const suggestions = (() => {
     const failing = new Set(report.checks.filter((c) => !c.ok).map((c) => c.id));
     const s = report.stats;
     const improve = (kind: ImproveKind) => () => void ai.run(kind, d);
@@ -145,12 +149,12 @@ export function ReviewTabs({
         run: () => onTab("picks"),
       });
     return out;
-    // ai.run, edit and onTab only close over stable values plus `d`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [report, resume.template_id, resume.id, d]);
+  })();
+  const tabs = reviewTabsFor(context.inReport);
+  const shownTab = tabs.some((t) => t.value === tab) ? tab : "ai";
 
   let body: ReactNode;
-  if (tab === "ai") {
+  if (shownTab === "ai") {
     body =
       sc === 100 || suggestions.length === 0 ? (
         <div style={{ textAlign: "center", padding: 20 }}>
@@ -172,24 +176,16 @@ export function ReviewTabs({
           </div>
         ))
       );
-  } else if (tab === "picks") {
+  } else if (shownTab === "picks") {
     body = <PicksTab resume={resume} analysis={analysis} score={sc} onSave={save} onOpenGallery={onOpenGallery} />;
-  } else if (tab === "roles") {
+  } else if (shownTab === "roles") {
     body = <RolesTab resume={resume} analysis={analysis} />;
-  } else if (tab === "tailor") {
+  } else if (shownTab === "tailor") {
     body = <TailorTab resume={resume} context={context} onSave={save} saving={saving} />;
-  } else if (tab === "cover") {
+  } else if (shownTab === "cover") {
     body = <CoverTab resume={resume} analysis={analysis} context={context} />;
   } else {
-    body = (
-      <JobsList
-        resumeId={resume.id}
-        data={d}
-        defaultRole={context.jdTitle || analysis?.roles[0]?.title || d.personal.headline}
-        level={analysis?.level || d.level}
-        versionLabel={context.versionLabel}
-      />
-    );
+    body = <JobsList resume={resume} defaultRole={context.jdTitle || analysis?.roles[0]?.title || d.personal.headline} level={analysis?.level || d.level} />;
   }
 
   return (
@@ -220,7 +216,7 @@ export function ReviewTabs({
           </ul>
         </div>
         <div style={{ minWidth: 0 }}>
-          <Tabs label="Resume review" items={REVIEW_TABS} value={tab} onChange={onTab} />
+          <Tabs label="Resume review" items={tabs} value={shownTab} onChange={onTab} />
           <div role="tabpanel">{body}</div>
         </div>
       </div>
@@ -336,7 +332,7 @@ function RolesTab({ resume, analysis }: { resume: ResumeOut; analysis: Analysis 
               <button type="button" className="btn sec sm" disabled={!!busy} onClick={() => tailor(r)}>
                 {busy === r.title ? "Creating…" : "Tailor a copy for this role"}
               </button>
-              <button type="button" className="btn ghost sm" onClick={() => navigate("/triage")}>
+              <button type="button" className="btn ghost sm" onClick={() => navigate("/triage", { state: { resumeId: resume.id, role: r.title } satisfies TriagePrefill })}>
                 Triage jobs for this role
               </button>
             </div>
@@ -358,10 +354,10 @@ function TailorTab({
   onSave: (patch: ResumePatch, message?: string) => Promise<boolean>;
   saving: boolean;
 }) {
-  const navigate = useNavigate();
   const [jd, setJd] = useState(context.jdText ?? "");
   const [busy, setBusy] = useState(false);
   const [out, setOut] = useState<JdMatch | null>(null);
+  const [scan, setScan] = useState<{ title: string; jd: string } | null>(null);
 
   const analyse = async () => {
     if (jd.trim().length < 40) return void toast.error("Paste at least a few sentences.");
@@ -375,18 +371,14 @@ function TailorTab({
     }
   };
 
-  const newAudit = () => {
-    const state: AuditPrefill = { resumeText: toPlainText(resume.data), jdText: jd, jdTitle: "" };
-    toast.success("New Audit opens with this resume and the job you pasted. Add the job title and scan.");
-    navigate("/audits/new", { state });
-  };
+  const scanJob = () => setScan({ title: context.jdTitle ?? "", jd });
 
   return (
     <>
       <p className="small muted" style={{ marginTop: 0 }}>
         {context.jdText
-          ? "This audit's job description is already loaded. See which keywords it asks for, add the missing ones you really have, or paste a different job to tailor a copy of this resume for it."
-          : "Paste a job post to see which keywords it asks for, add the missing ones you really have, or tailor a copy of this resume for it."}
+          ? "This audit's job description is already loaded. See which keywords it asks for, add the missing ones you really have, or paste a different job and scan this resume against it."
+          : "Paste a job post to see which keywords it asks for, add the missing ones you really have, or scan this resume against it for a full report."}
       </p>
       <div className="fld">
         <label className="lbl" htmlFor="tjd">
@@ -398,8 +390,8 @@ function TailorTab({
         <button type="button" className="btn" disabled={busy} onClick={analyse}>
           {busy ? "Analysing…" : "✨ Analyse keywords"}
         </button>
-        <button type="button" className="btn sec" onClick={newAudit}>
-          Tailor a copy for this job (new audit)
+        <button type="button" className="btn sec" onClick={scanJob}>
+          Scan against this job
         </button>
         <span className="small muted">Paste at least a few sentences.</span>
       </div>
@@ -455,11 +447,29 @@ function TailorTab({
           )}
         </div>
       )}
+      {scan && (
+        <ScanDialog
+          open
+          onClose={() => setScan(null)}
+          title={resume.title}
+          data={resume.data}
+          templateId={resume.template_id}
+          accent={resume.accent}
+          font={resume.font}
+          rescan={!!resume.last_audit}
+          prefill={scan}
+          prefillNote="The job you pasted is filled in. Add its title and run the scan."
+          ensureId={async () => resume.id}
+        />
+      )}
     </>
   );
 }
 
+/** One cover letter for the whole app: once the resume has been scanned, the API gives its scan's evidence-based draft
+ * (the same one the audit report gives); before that, a writing-help draft from the company and role. */
 function CoverTab({ resume, analysis, context }: { resume: ResumeOut; analysis: Analysis | null; context: ReviewContext }) {
+  const last = resume.last_audit;
   const [company, setCompany] = useState("");
   const [role, setRole] = useState(context.jdTitle || analysis?.roles[0]?.title || resume.data.personal.headline || "");
   const [busy, setBusy] = useState(false);
@@ -468,7 +478,7 @@ function CoverTab({ resume, analysis, context }: { resume: ResumeOut; analysis: 
   const generate = async () => {
     setBusy(true);
     try {
-      setText((await resumeApi.coverLetter(resume.data, company.trim(), role.trim())).text);
+      setText((await resumeApi.coverLetter(resume.data, company.trim(), role.trim(), resume.id)).text);
     } catch (error) {
       toast.error(errorMessage(error));
     } finally {
@@ -478,20 +488,27 @@ function CoverTab({ resume, analysis, context }: { resume: ResumeOut; analysis: 
 
   return (
     <>
-      <div className="g2">
-        <div className="fld">
-          <label className="lbl" htmlFor="clc">
-            Company
-          </label>
-          <input className="inp" id="clc" placeholder="Acme Corp" value={company} onChange={(e) => setCompany(e.target.value)} />
+      {last ? (
+        <p className="small muted" style={{ marginTop: 0 }}>
+          Built from the evidence in your last scan, <b style={{ color: "#fff" }}>{last.title}</b> ({last.version_label}): every claim quotes a line of your
+          resume. <Link to={`/audits/${last.id}`}>Open the report</Link> to see the evidence used, or scan against another job for a letter for that job.
+        </p>
+      ) : (
+        <div className="g2">
+          <div className="fld">
+            <label className="lbl" htmlFor="clc">
+              Company
+            </label>
+            <input className="inp" id="clc" placeholder="Acme Corp" value={company} onChange={(e) => setCompany(e.target.value)} />
+          </div>
+          <div className="fld">
+            <label className="lbl" htmlFor="clr">
+              Role
+            </label>
+            <input className="inp" id="clr" value={role} onChange={(e) => setRole(e.target.value)} />
+          </div>
         </div>
-        <div className="fld">
-          <label className="lbl" htmlFor="clr">
-            Role
-          </label>
-          <input className="inp" id="clr" value={role} onChange={(e) => setRole(e.target.value)} />
-        </div>
-      </div>
+      )}
       <button type="button" className="btn" style={{ marginTop: 12 }} disabled={busy} onClick={generate}>
         {busy ? "Writing…" : "✨ Generate cover letter"}
       </button>

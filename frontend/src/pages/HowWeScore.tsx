@@ -131,13 +131,19 @@ export default function HowWeScore() {
         <ul className="list-disc space-y-1 pl-5">
           <li>No auto-reject. Every candidate stays visible, labelled Strong, Good, Stretch or Low.</li>
           <li>The score never uses name, gender, age, photo, location, graduation year or college.</li>
-          <li>Blind mode is on by default: candidates appear as "Candidate #id" until shortlisted or you turn it off.</li>
+          <li>
+            Blind mode is on by default in Talent Match, the candidate pool and Suggested profiles: candidates appear as
+            "Candidate #id" until you shortlist or contact them, or turn it off.
+          </li>
           <li>Employment gaps are shown neutrally and never penalised.</li>
           <li>
             Uploading needs a confirmation that the resumes were obtained lawfully for recruiting. Uploaded resumes are
             deleted after 180 days by default.
           </li>
-          <li>No scraping, no profile fetching from job sites, and no automated outreach.</li>
+          <li>
+            No scraping and no profile fetching from other job sites. Suggested profiles only show TechParity resumes
+            whose owners opted in to employers, and every outreach email is one you send yourself.
+          </li>
         </ul>
         <p className="font-semibold text-white">Scores are advisory. A person makes every hiring decision.</p>
       </Section>

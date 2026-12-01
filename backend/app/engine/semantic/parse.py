@@ -11,6 +11,8 @@ from app.engine.techkb import ARCHITECTURE, LANGUAGES, LEADERSHIP
 MAX_REQUIREMENTS = 40
 LONG_LINE_CHARS = 220
 MIN_RESIDUAL_WORDS = 3
+# A first line longer than this is a sentence or a list, not a job title.
+TITLE_MAX_WORDS = 10
 
 _BULLET = re.compile(r"^\s*(?:[-*•▪◦·‣>]|\d+[.)])\s*")
 _SENTENCE_END = re.compile(r"(?<=[.;])\s+")
@@ -52,6 +54,15 @@ _SKIP = re.compile(
 _MUST = re.compile(
     r"requirement|qualification|responsibilit|duties|what you(?:'ll| will) do|must|skills|competenc|"
     r"you (?:have|bring)|key|experience required|role",
+    re.I,
+)
+# A first line with these reads as requirement text, not a job title: years, experience, a "Label:" or a list.
+_REQUIREMENT_CUE = re.compile(r"\b(?:years?|yrs?|experience)\b|[:;]|,.*,", re.I)
+# A section word before a colon ("Requirements: 5+ years of Python") names the section, not a requirement.
+_SECTION_LABEL = re.compile(
+    r"(?:(?:key|core|technical|required|preferred|minimum|basic|desired|essential|additional)\s+)?"
+    r"(?:requirements?|responsibilit(?:y|ies)|qualifications?|skills?(?: required)?|must[- ]haves?|"
+    r"nice[- ]to[- ]haves?|good[- ]to[- ]haves?|duties|preferred|bonus(?: points)?)",
     re.I,
 )
 _META = re.compile(r"^(job title|department|employment type|location|reports to|salary|position field)\b", re.I)
@@ -202,18 +213,35 @@ def _content_words(text: str) -> list[str]:
     return [w for w in re.findall(r"[A-Za-z][A-Za-z'-]+", text) if len(w) > 3 and w.lower() not in _STOPWORDS]
 
 
+def _is_title(line: str) -> bool:
+    return len(line.split()) <= TITLE_MAX_WORDS and not _REQUIREMENT_CUE.search(line)
+
+
+def _parts(line: str, importance: str) -> list[tuple[str, str]]:
+    parts = _SENTENCE_END.split(line) if len(line) > LONG_LINE_CHARS else [line]
+    return [(part.strip(), importance) for part in parts if part.strip()]
+
+
 def _requirement_lines(jd_text: str) -> tuple[str, list[str], list[tuple[str, str]]]:
-    """Title, intro lines, and (line, importance) for every requirement line."""
+    """Title, intro lines, and (line, importance) for every requirement line. A first line that reads as a sentence
+    or a list (a one-paragraph JD) is the title and requirement text too; a JD with no requirement lines at all
+    uses its intro lines as must-haves."""
     raw_lines = [line for line in jd_text.splitlines() if line.strip()]
     title = _clean(raw_lines[0]) if raw_lines else ""
     intro: list[str] = []
     out: list[tuple[str, str]] = []
     section = "intro"
-    for raw in raw_lines[1:]:
+    for raw in raw_lines[1:] if _is_title(title) else raw_lines:
         line = _clean(raw)
         if _META.match(line):
             continue
-        if _is_header(raw, line) and not _YEARS.search(line):
+        head, colon, rest = line.partition(":")
+        if colon and not _BULLET.match(raw) and _SECTION_LABEL.fullmatch(head.strip()):
+            section = _section(head, "must")
+            line = rest.strip()
+            if not line:
+                continue
+        elif _is_header(raw, line) and not _YEARS.search(line):
             # "Nice to have: Docker" is a heading and its first requirement.
             head, _, line = line.partition(":")
             section = _section(head, "must")
@@ -225,9 +253,9 @@ def _requirement_lines(jd_text: str) -> tuple[str, list[str], list[tuple[str, st
         if section == "intro" and not _BULLET.match(raw) and not _YEARS.search(line):
             intro.append(line)
             continue
-        importance = "nice" if section == "nice" else "must"
-        parts = _SENTENCE_END.split(line) if len(line) > LONG_LINE_CHARS else [line]
-        out.extend((part.strip(), importance) for part in parts if part.strip())
+        out.extend(_parts(line, "nice" if section == "nice" else "must"))
+    if not out:
+        out = [part for line in intro for part in _parts(line, "must")]
     return title, intro, out
 
 
@@ -258,7 +286,8 @@ def _without_sub_terms(named: list[JdRequirement], line: str) -> list[JdRequirem
 
 def parse_jd(jd_text: str) -> ParsedJd:
     title, intro, lines = _requirement_lines(jd_text)
-    parsed = ParsedJd(text=jd_text, title=title, profile=" ".join([title, *intro[:3]]))
+    # dict.fromkeys: a first line that is both the title and intro text is in the profile once.
+    parsed = ParsedJd(text=jd_text, title=title, profile=" ".join(dict.fromkeys([title, *intro[:3]])))
     seen: dict[str, JdRequirement] = {}
     long_forms = {acr: long for long, acr in _LONG_FORM.findall(jd_text)}
 

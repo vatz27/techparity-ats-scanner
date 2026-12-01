@@ -91,6 +91,8 @@ IDP_PID=$!
 PIDS+=("$IDP_PID")
 wait_for "http://127.0.0.1:$IDP_PORT/health" idp "$IDP_PID"
 
+(cd "$ROOT/backend" && .venv/bin/alembic upgrade head) >"$OUT/logs/migrate.log" 2>&1 \
+  || { cat "$OUT/logs/migrate.log"; exit 1; }
 (cd "$ROOT/backend" && exec .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port "$API_PORT") >"$OUT/logs/backend.log" 2>&1 &
 API_PID=$!
 PIDS+=("$API_PID")

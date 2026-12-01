@@ -1,12 +1,17 @@
-# ruff: noqa: E501
 """Per-job ATS fit: how well a resume matches one job posting.
 
 Extracts the skills a job description asks for (grouped by category), then checks each one against the resume:
 matched (same skill), partial (an equivalent skill, e.g. Azure for AWS) or missing. The overall score blends
 skill coverage with job-title fit, career-level fit and years of experience. Runs locally; nothing is sent out.
+
+The employer side (Talent Match and Suggested profiles) scores with `match_scan` instead: the evidenced semantic scan,
+cached per (JD, resume) text so the same person and job always show one number.
 """
 
+import hashlib
 import re
+import threading
+from collections import OrderedDict
 from datetime import date
 
 from app.studio.catalog import infer_level, years_experience
@@ -105,7 +110,9 @@ LEXICON: dict[str, dict[str, str]] = {
         "System Design": r"\bsystem design\b|\bsoftware architecture\b|\barchitecture\b",
         "Distributed Systems": r"\bdistributed systems?\b",
         "SOA": r"\bsoa\b|\bservice[- ]oriented\b",
-        "Enterprise Architecture": r"\benterprise[- ](?:level )?(?:system )?architecture\b|\barchitecture blueprint\b|\btogaf\b",
+        "Enterprise Architecture": (
+            r"\benterprise[- ](?:level )?(?:system )?architecture\b|\barchitecture blueprint\b|\btogaf\b"
+        ),
         "Event-driven": r"\bevent[- ]driven\b",
         "Domain-Driven Design": r"\bdomain[- ]driven\b|\bddd\b",
         "Design Patterns": r"\bdesign patterns?\b|\bsolid principles\b",
@@ -116,7 +123,9 @@ LEXICON: dict[str, dict[str, str]] = {
     },
     "Practices": {
         "Agile": r"\bagile\b|\bscrum\b|\bkanban\b",
-        "Testing": r"\bunit test|\btdd\b|\btest automation\b|\bautomated tests?\b|\bjest\b|\bpytest\b|\bxunit\b|\bnunit\b",
+        "Testing": (
+            r"\bunit test|\btdd\b|\btest automation\b|\bautomated tests?\b|\bjest\b|\bpytest\b|\bxunit\b|\bnunit\b"
+        ),
         "Git": r"\bgit\b|\bgithub\b|\bgitlab\b",
         "Code Reviews": r"\bcode reviews?\b",
         "Jira": r"\bjira\b",
@@ -235,7 +244,10 @@ def job_level(title: str, level_hint: str = "") -> str:
 
 
 def years_required(text: str) -> int | None:
-    """Headline experience requirement: the largest 'N+ years ... experience' figure ("7+ years of experience, 3 as a lead" -> 7)."""
+    """Headline experience requirement: the largest 'N+ years ... experience' figure.
+
+    "7+ years of experience, 3 as a lead" -> 7.
+    """
     t = (text or "").lower()
     num = r"(\d{1,2})\s*\+?\s*(?:-\s*\d{1,2}\s*)?(?:years?|yrs?)"
     exp = [int(m.group(1)) for m in re.finditer(num + r"(?:'s)?\s+(?:of\s+)?(?:[\w-]+\s+){0,3}experience", t)]
@@ -384,9 +396,8 @@ def job_fit(idx: ResumeIndex, job: dict) -> dict:
 
     tips = []
     if missing:
-        tips.append(
-            f"Add {', '.join(missing[:3])} to your skills or bullets if you have used {'them' if len(missing) > 1 else 'it'}."
-        )
+        pronoun = "them" if len(missing) > 1 else "it"
+        tips.append(f"Add {', '.join(missing[:3])} to your skills or bullets if you have used {pronoun}.")
     if partial:
         p = partial[0]
         tips.append(f"Spell out how your {p['via']} experience carries over to {p['skill']}.")
@@ -394,7 +405,8 @@ def job_fit(idx: ResumeIndex, job: dict) -> dict:
         tips.append(f"Echo the job title “{job['title']}” in your headline or summary.")
     if yrs and relevant < yrs:
         tips.append(
-            f"The posting asks for {yrs}+ years; about {relevant:g} of yours are clearly relevant. Make the related work explicit."
+            f"The posting asks for {yrs}+ years; about {relevant:g} of yours are clearly relevant. "
+            "Make the related work explicit."
         )
 
     return {
@@ -410,3 +422,46 @@ def job_fit(idx: ResumeIndex, job: dict) -> dict:
         "years": {"required": yrs, "you": idx.years, "relevant": relevant},
         "tips": tips[:3],
     }
+
+
+# ---------------------------------------------------------------- employer-side scoring (one engine)
+
+MATCH_CACHE_SIZE = 1000
+_match_cache: OrderedDict[tuple[str, str], dict] = OrderedDict()
+_match_lock = threading.Lock()
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha256((text or "").encode()).hexdigest()
+
+
+class EngineNotReady(RuntimeError):
+    """The local semantic engine couldn't run, so the scan fell back to rules: no must-haves, no evidenced score."""
+
+
+def match_scan(jd_text: str, resume_text: str) -> dict:
+    """The semantic scan of one resume against one JD, as Talent Match and Suggested profiles both score it.
+
+    Cached per (JD hash, resume hash), so re-opening Suggested profiles or re-running a match is fast. Raises
+    EngineNotReady when the scan fell back to the rule engine, since a ranking from it would mislead.
+    """
+    from app.scanner import run_scan  # the scanner loads the local model; keep importing this module cheap
+
+    key = (_digest(jd_text), _digest(resume_text))
+    with _match_lock:
+        if key in _match_cache:
+            _match_cache.move_to_end(key)
+            return _match_cache[key]
+    metrics = run_scan(None, jd_text, resume_text, engine="semantic")
+    if metrics.get("engine") != "semantic":
+        raise EngineNotReady("The local scan engine isn't ready. Try again in a minute")
+    with _match_lock:
+        _match_cache[key] = metrics
+        while len(_match_cache) > MATCH_CACHE_SIZE:
+            _match_cache.popitem(last=False)
+    return metrics
+
+
+def clear_match_cache() -> None:
+    with _match_lock:
+        _match_cache.clear()

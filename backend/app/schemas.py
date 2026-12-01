@@ -1,21 +1,16 @@
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, StringConstraints, model_validator
 from pydantic_core import PydanticCustomError
 
 from app.config import settings
+from app.db import as_utc
 from app.engine.edits import MAX_EDITS, MAX_INSERT_CHARS, MAX_LINE_CHARS
 
-
-def _as_utc(value: datetime) -> datetime:
-    # SQLite drops the timezone on read, so a stored UTC time comes back naive. Mark it UTC again, or the
-    # browser reads it as local time. An input with another offset is converted, since SQLite would drop the offset
-    # without converting it.
-    return value.astimezone(UTC) if value.tzinfo else value.replace(tzinfo=UTC)
-
-
-UtcDatetime = Annotated[datetime, AfterValidator(_as_utc)]
+# Every time the API sends or takes is UTC with an explicit offset: a time without one is read as local time by the
+# browser. Database times are already UTC (app.db.UTCDateTime); an input with another offset is converted.
+UtcDatetime = Annotated[datetime, AfterValidator(as_utc)]
 
 
 def _one_line(text: str) -> str:
@@ -144,6 +139,8 @@ class PlansOut(BaseModel):
     monthly_price: float
     yearly_price: float
     payments_enabled: bool = False
+    # Who to ask for a membership or employer access while there is no online payment: the first ADMIN_EMAILS entry.
+    admin_contact: str | None = None
 
 
 class HelpIn(BaseModel):
@@ -198,6 +195,9 @@ class AuditIn(BaseModel):
     jd_text: LongText
     resume_text: LongText
     file_check: FileCheck | None = None
+    # The saved resume this text comes from. Without it a job seeker's text is saved as a resume (or matched to the
+    # saved one with the same text), so the scan appears in the Application Hub.
+    resume_id: int | None = None
 
 
 class TriageIn(BaseModel):
@@ -225,6 +225,9 @@ class YearsSummary(BaseModel):
     verdict: Literal["meets", "exceeds", "short"] | None
     short_by: float
     label: str | None = None
+    # With label (years stated per skill only): that skill's years and name.
+    have: float | None = None
+    term: str | None = None
 
 
 class TriageOut(BaseModel):
@@ -271,7 +274,7 @@ class AuditSummary(BaseModel):
     owner_id: int
     owner_name: str
     created_at: UtcDatetime
-    updated_at: datetime
+    updated_at: UtcDatetime
     version_count: int
     first: VersionSummary
     latest: VersionSummary
@@ -293,10 +296,15 @@ class AuditOut(BaseModel):
     owner_id: int
     owner_name: str
     created_at: UtcDatetime
-    updated_at: datetime
+    updated_at: UtcDatetime
     versions: list[VersionOut]
     answers: list[AnswerOut] = []
     resume_id: int | None = None
+    # After a report edit or Auto-Merge: whether it also reached the linked saved resume. False: some of it couldn't
+    # be placed there, so the saved resume wasn't updated for it. None: no linked resume, or not an edit.
+    resume_updated: bool | None = None
+    # A rescan that would repeat the latest version says so here instead of making a new version.
+    notice: str | None = None
 
 
 RequirementId = Annotated[str, StringConstraints(min_length=1, max_length=16)]
@@ -365,19 +373,3 @@ class FileTextOut(BaseModel):
     text: str
     chars: int
     file_check: FileCheck | None = None
-
-
-class TermOut(BaseModel):
-    id: str
-    name: str
-    category: str
-    aliases: list[str]
-    parity: list[str]
-    modern: str
-    description: str
-
-
-class KbOut(BaseModel):
-    categories: list[str]
-    total: int
-    terms: list[TermOut]

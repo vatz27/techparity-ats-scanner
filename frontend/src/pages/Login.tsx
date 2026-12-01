@@ -8,8 +8,10 @@ import { Card, Input, Label, Skeleton } from "@/components/ui/primitives";
 import { errorMessage, safeNext, signInUrl } from "@/lib/api";
 import { DEMO } from "@/lib/demo";
 import type { AuthProvider } from "@/lib/types";
+import { homeFor } from "@/lib/sides";
 import { useProviders, type ProvidersState } from "@/lib/useDemoLogin";
 import { useAuth } from "@/store/auth";
+import { useMode } from "@/store/mode";
 
 const SIGN_IN_FAILED = "Sign-in didn't complete. Please try again.";
 
@@ -46,7 +48,8 @@ function ProviderButton({ provider, next }: { provider: AuthProvider; next: stri
   const google = provider.id === "google";
   const go = () => {
     setLeaving(true);
-    window.location.assign(signInUrl(provider, next));
+    // No next: the API picks the landing from the account's side (employer-only accounts go to /hiring).
+    window.location.assign(next ? signInUrl(provider, next) : provider.login_url);
   };
   return (
     <button
@@ -171,11 +174,23 @@ function Providers({ state, next, onRetry }: { state: ProvidersState; next: stri
   );
 }
 
+/** The same-site page the user asked to come back to, or "" when none (or an unsafe one) was given. */
+export function requestedNext(raw: string | null | undefined): string {
+  return safeNext(raw, "");
+}
+
+/** Where a dev sign-in lands, as the Google sign-in does: a new account gets the welcome step first, carrying the
+ * page it asked for; otherwise the asked-for page, else the account's home. */
+export function devLanding(created: boolean, next: string, home: string): string {
+  if (created) return next ? `/profile?welcome=1&next=${encodeURIComponent(next)}` : "/profile?welcome=1";
+  return next || home;
+}
+
 export interface LoginViewProps {
   providers: ProvidersState;
   /** The ?error= code from a failed sign-in, if any. */
   error: string | null;
-  /** Where to land after signing in. */
+  /** Where to land after signing in; empty when nothing was asked for (the account's home then). */
   next: string;
   onRetry: () => void;
   onDevSignIn: (email: string, name: string) => Promise<void>;
@@ -210,12 +225,12 @@ export default function Login() {
   const devLogin = useAuth((s) => s.devLogin);
   const { state, retry } = useProviders();
   const params = new URLSearchParams(location.search);
-  const next = safeNext((location.state as { from?: string } | null)?.from ?? params.get("next"));
+  const next = requestedNext((location.state as { from?: string } | null)?.from ?? params.get("next"));
 
   const onDevSignIn = async (email: string, name: string) => {
-    const user = await devLogin(email, name);
+    const { user, created } = await devLogin(email, name);
     toast.success(`Signed in as ${user.name}`);
-    navigate(next, { replace: true });
+    navigate(devLanding(created, next, homeFor(user, useMode.getState().mode)), { replace: true });
   };
 
   return <LoginView providers={state} error={params.get("error")} next={next} onRetry={retry} onDevSignIn={onDevSignIn} />;

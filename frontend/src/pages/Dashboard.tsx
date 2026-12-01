@@ -33,14 +33,14 @@ function readCols(): Record<ColKey, boolean> {
   }
 }
 
-/** The four stat tiles, from the person's audits (every scan is an application). */
+/** The four stat tiles, from the person's audits (one per job scanned against). */
 export function hubStats(audits: AuditSummary[]): [string, string, string][] {
   const n = audits.length;
   const avg = n ? Math.round(audits.reduce((sum, a) => sum + a.latest.overall, 0) / n) : 0;
   const gaps = audits.reduce((sum, a) => sum + Math.max(0, a.first.missing_count - a.latest.missing_count), 0);
   const versions = audits.reduce((sum, a) => sum + a.version_count, 0);
   return [
-    ["Total applications", String(n), "#fff"],
+    ["Scans", String(n), "#fff"],
     ["Avg overall match", n ? `${avg}%` : "—", n ? toneC(avg) : "#94a3b8"],
     ["Keyword gaps closed", String(gaps), "#818cf8"],
     ["Saved versions", String(versions), "#22d3ee"],
@@ -49,6 +49,28 @@ export function hubStats(audits: AuditSummary[]): [string, string, string][] {
 
 const atsBadge = (n: number) => (n >= 80 ? "good" : n >= 60 ? "fair" : "poor");
 const placeholder = sampleData();
+
+/** A row's thumbnail. The list has no resume content, so a row asks for it only once it scrolls into view. */
+function RowThumb({ resume, data, onVisible }: { resume: ResumeSummary; data: ResumeData | undefined; onVisible: (id: number) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (data || !el) return;
+    if (typeof IntersectionObserver === "undefined") return void onVisible(resume.id);
+    const io = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      io.disconnect();
+      onVisible(resume.id);
+    });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [data, resume.id, onVisible]);
+  return (
+    <div ref={ref} style={{ width: 38, flex: "none" }}>
+      <Thumb data={data ?? placeholder} templateId={resume.template_id} accent={resume.accent} font={resume.font} />
+    </div>
+  );
+}
 
 /** V.dashboard: Application Hub. */
 export default function Dashboard() {
@@ -75,18 +97,20 @@ export default function Dashboard() {
     if (!summariesLoaded) loadSummaries().catch((error) => toast.error(errorMessage(error)));
   }, [summariesLoaded, loadSummaries]);
 
+  const requested = useRef(new Set<number>());
+  const loadThumb = useCallback((id: number) => {
+    if (requested.current.has(id)) return;
+    requested.current.add(id);
+    resumeApi.get(id).then(
+      (r) => setFull((f) => ({ ...f, [id]: normalize(r.data) })),
+      () => requested.current.delete(id),
+    );
+  }, []);
+
   const loadResumes = useCallback(() => {
     resumeApi
       .list()
-      .then((list) => {
-        setResumes(list);
-        // Thumbnails need each resume's content; fetch it in the background.
-        void Promise.allSettled(list.slice(0, 30).map((r) => resumeApi.get(r.id))).then((all) => {
-          const next: Record<number, ResumeData> = {};
-          for (const res of all) if (res.status === "fulfilled") next[res.value.id] = normalize(res.value.data);
-          setFull(next);
-        });
-      })
+      .then(setResumes)
       .catch((error) => {
         setResumes([]);
         toast.error(errorMessage(error));
@@ -151,9 +175,14 @@ export default function Dashboard() {
         title="Application Hub"
         description="Your resumes, how they score and the jobs you're applying to."
         actions={
-          <Link className="btn" to="/resumes/new">
-            ＋ New resume
-          </Link>
+          <>
+            <Link className="btn sec" to="/audits/new">
+              ⚡ Scan a resume
+            </Link>
+            <Link className="btn" to="/resumes/new">
+              ＋ New resume
+            </Link>
+          </>
         }
       />
       <div className="g4" style={{ marginBottom: 16 }}>
@@ -213,7 +242,8 @@ export default function Dashboard() {
               ) : resumes.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="muted" style={{ textAlign: "center", padding: 24 }}>
-                    No resumes yet. <Link to="/resumes/new">Create your first resume</Link>.
+                    No resumes yet. <Link to="/resumes/new">Create your first resume</Link>, or <Link to="/audits/new">scan a resume</Link> you
+                    already have.
                   </td>
                 </tr>
               ) : (
@@ -223,9 +253,7 @@ export default function Dashboard() {
                     <tr key={p.id}>
                       <td>
                         <div className="row" style={{ gap: 10, flexWrap: "nowrap" }}>
-                          <div style={{ width: 38, flex: "none" }}>
-                            <Thumb data={full[p.id] ?? placeholder} templateId={p.template_id} accent={p.accent} font={p.font} />
-                          </div>
+                          <RowThumb resume={p} data={full[p.id]} onVisible={loadThumb} />
                           <Link to={`/resumes/${p.id}/edit`} style={{ color: "#fff", fontWeight: 700 }}>
                             {p.title}
                           </Link>

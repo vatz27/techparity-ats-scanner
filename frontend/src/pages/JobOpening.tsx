@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { PageHeader } from "@/components/Layout";
 import { RichTextEditor } from "@/components/RichTextEditor";
 import { api, errorMessage } from "@/lib/api";
-import { COUNTRIES, SAMPLE_JOB, htmlToText, jobLocation, textToHtml, wordCount } from "@/lib/hiring";
+import { COUNTRIES, SAMPLE_JOB, enhancedMessage, htmlToText, jobLocation, savedJobMessage, textToHtml, wordCount } from "@/lib/hiring";
 import { hiringApi } from "@/lib/hiringApi";
 import { JOB_STATUSES, type HiringJob, type HiringJobInput, type JobStatus } from "@/lib/hiringTypes";
 
@@ -20,10 +20,25 @@ interface Draft {
   skills: string;
   html: string;
   enhanced: boolean;
+  posted: boolean;
+  showCompany: boolean;
 }
 
 /** Preview blankDraft(). */
-const blankDraft = (): Draft => ({ role: "", client: "", country: "India", city: "", status: "Draft", expiry: "", years: "", skills: "", html: "", enhanced: false });
+const blankDraft = (): Draft => ({
+  role: "",
+  client: "",
+  country: "India",
+  city: "",
+  status: "Draft",
+  expiry: "",
+  years: "",
+  skills: "",
+  html: "",
+  enhanced: false,
+  posted: true,
+  showCompany: true,
+});
 
 /** Preview jobToDraft(). */
 const jobToDraft = (j: HiringJob): Draft => ({
@@ -37,6 +52,8 @@ const jobToDraft = (j: HiringJob): Draft => ({
   skills: j.skills ?? "",
   html: j.jd_html || textToHtml(j.jd_text),
   enhanced: j.enhanced,
+  posted: j.posted,
+  showCompany: j.show_company,
 });
 
 const stepCircle = { background: "var(--cy)", borderColor: "var(--cy)" };
@@ -98,7 +115,7 @@ export default function JobOpening() {
         years: d.years ? Number(d.years) : null,
       });
       set({ html: out.jd_html, enhanced: true });
-      toast("JD enhanced: clear sections, must-haves split from nice-to-haves, biased wording removed. Review it before posting.");
+      toast(enhancedMessage(out.mode));
     } catch (e) {
       toast.error(errorMessage(e));
     } finally {
@@ -119,11 +136,14 @@ export default function JobOpening() {
       years: d.years.trim() === "" ? null : Number(d.years),
       skills: d.skills.trim() || null,
       jd_html: d.html,
+      enhanced: d.enhanced,
+      posted: d.posted,
+      show_company: d.showCompany,
     };
     setBusy("save");
     try {
       const job = editId === null ? await hiringApi.create(data) : await hiringApi.update(editId, data);
-      toast(`Reviewed "${job.role}"`);
+      toast(savedJobMessage(job));
       navigate(`/hiring/jobs/${job.id}/review`);
     } catch (e) {
       toast.error(errorMessage(e));
@@ -225,9 +245,24 @@ export default function JobOpening() {
             </label>
             <input className="inp" id="nj-city" value={d.city} placeholder="e.g. Chennai" onChange={(e) => set({ city: e.target.value })} />
           </div>
-          <p className="xs muted" style={{ margin: 0 }}>
-            Candidates who live there, or who chose it as a preferred location, are shown first.
-          </p>
+          <div className="fld">
+            <label className="sw">
+              <input type="checkbox" checked={d.posted} onChange={(e) => set({ posted: e.target.checked })} />
+              Post to job seekers
+            </label>
+            <span className="xs muted" style={{ marginTop: 4 }}>
+              Job seekers on TechParity see this job in Job openings while it is Open and not expired, and can apply.
+            </span>
+          </div>
+          <div className="fld">
+            <label className="sw">
+              <input type="checkbox" checked={d.showCompany} onChange={(e) => set({ showCompany: e.target.checked })} />
+              Show company name
+            </label>
+            <span className="xs muted" style={{ marginTop: 4 }}>
+              Job seekers see the client name (or yours). Off: they see "Confidential company".
+            </span>
+          </div>
           <button
             type="button"
             className="btn sec"

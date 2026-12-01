@@ -2,6 +2,7 @@ import { toast } from "sonner";
 import { create } from "zustand";
 
 import { ApiError, api, registerAuthHooks } from "@/lib/api";
+import { clearSeekerStorage } from "@/lib/appliedJobs";
 import type { AdminUser, AdminUserCreate, AdminUserInput, ProfileInput, User } from "@/lib/types";
 import { useAudits } from "@/store/audits";
 import { useTalent } from "@/store/talent";
@@ -15,7 +16,8 @@ interface AuthState {
   users: AdminUser[];
   /** Asks the API who the session cookie belongs to. Never throws: a network failure keeps a known status. */
   refreshMe: () => Promise<void>;
-  devLogin: (email: string, name: string) => Promise<User>;
+  /** `created`: a new account, which gets the welcome step like a first Google sign-in. */
+  devLogin: (email: string, name: string) => Promise<{ user: User; created: boolean }>;
   /** Ends the session on the server (the cookie is httpOnly, so only the API can clear it), then here. */
   logout: () => Promise<void>;
   /** Forgets the account here without calling the API (the session already ended there). */
@@ -29,6 +31,18 @@ interface AuthState {
 
 /** The old sign-in kept a bearer token under this localStorage key. Nothing is stored now, so drop it. */
 const LEGACY_KEY = "techparity-auth";
+/** The Hiring Hub's outreach email draft (JobReview). Per person, so it goes on sign-out. */
+const OUTREACH_DRAFT_KEY = "techparity-outreach-email";
+
+/** Forgets what one person kept in this browser (applied jobs, the outreach draft), so the next account starts clean. */
+function clearUserStorage() {
+  clearSeekerStorage();
+  try {
+    globalThis.localStorage?.removeItem(OUTREACH_DRAFT_KEY);
+  } catch {
+    // Storage is blocked, so nothing was kept there.
+  }
+}
 
 function dropLegacyToken() {
   try {
@@ -63,12 +77,12 @@ export const useAuth = create<AuthState>()((set, get) => ({
   },
 
   devLogin: async (email, name) => {
-    await api.devLogin(email, name);
+    const out = await api.devLogin(email, name);
     useAudits.getState().reset();
     useTalent.getState().reset();
     const user = await api.me();
     set({ user, status: "signed_in" });
-    return user;
+    return { user, created: !!out?.created };
   },
 
   logout: async () => {
@@ -82,6 +96,7 @@ export const useAuth = create<AuthState>()((set, get) => ({
   },
 
   clearSession: () => {
+    clearUserStorage();
     useAudits.getState().reset();
     useTalent.getState().reset();
     set({ user: null, status: "signed_out", users: [] });

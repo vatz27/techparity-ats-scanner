@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/Layout";
+import { useCanScan } from "@/components/resume/access";
 import { AiDiffDialog, useAiImprove } from "@/components/resume/AiDiffDialog";
 import { printResume } from "@/components/resume/print";
 import { Thumb } from "@/components/resume/ResumeView";
@@ -28,7 +29,9 @@ import {
   sampleData,
   splitList,
   stepDone,
+  textToResumeData,
   toPlainText,
+  unlinkedAudits,
   wordCount,
 } from "@/lib/resumeData";
 import { RESUME_UPLOAD_ACCEPT, RESUME_UPLOAD_MAX_BYTES, resumeApi } from "@/lib/resumeApi";
@@ -63,11 +66,12 @@ function F({ id, label, value, onChange, placeholder }: { id: string; label: str
 /** A list edited as comma-separated text; keeps what's typed while the stored list stays clean. */
 function ListInput({ id, value, onChange, placeholder, style }: { id?: string; value: string[]; onChange: (v: string[]) => void; placeholder?: string; style?: CSSProperties }) {
   const [text, setText] = useState(value.join(", "));
-  useEffect(() => {
+  // Only an outside change (AI, import) resets the text: adjusted while rendering, when the list changes.
+  const [seen, setSeen] = useState(value);
+  if (seen !== value) {
+    setSeen(value);
     if (splitList(text).join("\n") !== value.join("\n")) setText(value.join(", "));
-    // Only an outside change (AI, import) resets the text.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value]);
+  }
   return (
     <input
       className="inp"
@@ -86,10 +90,11 @@ function ListInput({ id, value, onChange, placeholder, style }: { id?: string; v
 /** One item per line (bullets, responsibilities). */
 function LinesArea({ id, value, onChange, rows = 4, label }: { id: string; value: string[]; onChange: (v: string[]) => void; rows?: number; label: string }) {
   const [text, setText] = useState(value.join("\n"));
-  useEffect(() => {
+  const [seen, setSeen] = useState(value);
+  if (seen !== value) {
+    setSeen(value);
     if (lines(text).join("\n") !== lines(value).join("\n")) setText(value.join("\n"));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value]);
+  }
   return (
     <textarea
       className="ta prose"
@@ -113,6 +118,9 @@ export default function ResumeBuilder() {
   const editing = idParam !== undefined;
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const fromNewAudit = (location.state as { from?: string } | null)?.from === "/audits/new";
+  const canScan = useCanScan();
   const user = useAuth((s) => s.user);
   const profileBlank = useCallback(
     () => blankData({ name: user?.name ?? "", email: user?.email ?? "", headline: user?.target_role ?? "" }),
@@ -148,6 +156,8 @@ export default function ResumeBuilder() {
     if (!editing) return;
     const rid = Number(idParam);
     if (!Number.isInteger(rid)) return void setNotFound(true);
+    // Just created here (new mode moved to this URL): the page already holds it, and reloading would drop typing.
+    if (idRef.current === rid) return;
     resumeApi
       .get(rid)
       .then((r) => {
@@ -176,6 +186,8 @@ export default function ResumeBuilder() {
           idRef.current = r.id;
           setTitle(r.title);
           if (cur.choice.accent || cur.choice.font) await resumeApi.update(r.id, { accent: cur.choice.accent, font: cur.choice.font });
+          // From now on the URL is the saved resume's, so a refresh reopens it instead of starting another.
+          navigate({ pathname: `/resumes/${r.id}/edit`, search: window.location.search }, { replace: true });
           return r.id;
         })
         .finally(() => {
@@ -183,7 +195,7 @@ export default function ResumeBuilder() {
         });
     }
     return creating.current;
-  }, [user?.name]);
+  }, [user?.name, navigate]);
 
   const patch = useCallback(
     async (p: ResumePatch) => {
@@ -270,7 +282,7 @@ export default function ResumeBuilder() {
       <div className="card pad" style={{ textAlign: "center" }}>
         <p className="muted">This resume doesn't exist or belongs to another account.</p>
         <Link className="btn" to="/dashboard">
-          ← Dashboard
+          ← Application Hub
         </Link>
       </div>
     );
@@ -506,14 +518,20 @@ export default function ResumeBuilder() {
                 const on = e.target.checked;
                 setOpen(on);
                 patch({ open_to_employers: on })
-                  .then(() => toast.success(on ? "Employers on TechParity can now find this resume" : "This resume is hidden from employers"))
+                  .then(() =>
+                    toast.success(
+                      on
+                        ? "Employers on TechParity can now find this resume"
+                        : "This resume is hidden from employers. Employers who already contacted you keep a copy for 180 days.",
+                    ),
+                  )
                   .catch((error) => {
                     setOpen(!on);
                     toast.error(errorMessage(error));
                   });
               }}
             />
-            Let employers on TechParity find this resume
+            Let employers on TechParity find this resume. Employers who already contacted you keep a copy for 180 days.
           </label>
         </div>
         <div className="entry" style={{ borderColor: "#4f46e5", background: "rgba(30,27,75,.45)" }}>
@@ -529,11 +547,15 @@ export default function ResumeBuilder() {
             <a
               role="button"
               tabIndex={0}
-              onClick={() => {
-                const state: AuditPrefill = { resumeText: toPlainText(d) };
-                toast.success("Resume saved. It's filled into New Audit");
-                navigate("/audits/new", { state });
-              }}
+              onClick={() =>
+                void run("audit", async () => {
+                  const rid = await ensureId();
+                  await resumeApi.update(rid, { data: latest.current.data });
+                  const state: AuditPrefill = { resumeText: toPlainText(latest.current.data), resumeId: rid };
+                  toast.success("Resume saved. It's filled into New Audit");
+                  navigate("/audits/new", { state });
+                })
+              }
             >
               Open it in New Audit
             </a>
@@ -559,7 +581,7 @@ export default function ResumeBuilder() {
       actions={
         <>
           <Link className="btn out" to="/dashboard">
-            ← Dashboard
+            ← Application Hub
           </Link>
           {lastAudit && (
             <Link className="btn sec" to={`/audits/${lastAudit.id}`}>
@@ -578,8 +600,8 @@ export default function ResumeBuilder() {
       description="Build a resume step by step. It's saved to your account and can be used in any audit."
       actions={
         <>
-          <Link className="btn out" to="/audits/new">
-            ← Back to New Audit
+          <Link className="btn out" to={fromNewAudit ? "/audits/new" : "/dashboard"}>
+            {fromNewAudit ? "← Back to New Audit" : "← Application Hub"}
           </Link>
           <button type="button" className="btn" onClick={openScan}>
             ✓ Done · Scan my resume
@@ -644,7 +666,9 @@ export default function ResumeBuilder() {
                 const audit = await api.getAudit(n);
                 const v = audit.versions[audit.versions.length - 1];
                 if (!v) throw new Error("That audit has no resume text");
-                fill((await resumeApi.importText(v.resume_text)).data, "Saved resume opened in the builder", "paste");
+                // Reading text with AI needs a live trial; without one the text is read here instead.
+                const parsed = canScan ? (await resumeApi.importText(v.resume_text)).data : textToResumeData(v.resume_text);
+                fill(parsed, "Saved resume opened in the builder", "paste");
               }
             })
           }
@@ -726,16 +750,12 @@ export default function ResumeBuilder() {
             await resumeApi.update(rid, { data: latest.current.data });
             return rid;
           }}
-          onScanned={(out) =>
-            setLastAudit((prev) => ({
-              id: out.audit_id,
-              title: prev?.title ?? "",
-              overall: out.overall,
-              ats: out.ats,
-              recruiter: out.recruiter,
-              version_label: out.version_label,
-              versions: (prev?.versions ?? 0) + 1,
-            }))
+          onScanned={() =>
+            // Each job has its own audit, so the scanned one may not be the previous last scan: ask the API.
+            void resumeApi.get(idRef.current ?? 0).then(
+              (r) => setLastAudit(r.last_audit),
+              () => undefined,
+            )
           }
         />
       )}
@@ -776,7 +796,7 @@ function StartCard({
   useEffect(() => {
     if (src !== "saved" || resumes) return;
     resumeApi.list().then(setResumes, () => setResumes([]));
-    api.listAudits().then(setAudits, () => setAudits([]));
+    api.listAudits().then((all) => setAudits(unlinkedAudits(all)), () => setAudits([]));
   }, [src, resumes]);
 
   let body: ReactNode = null;

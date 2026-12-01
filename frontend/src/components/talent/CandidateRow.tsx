@@ -1,6 +1,6 @@
 import { FitRingPv } from "@/components/pv";
 import { formatYears } from "@/lib/experience";
-import { STATUS_LABEL, candidateName, employerLabel, isRevealed, type EmployerLabel } from "@/lib/talent";
+import { STATUS_LABEL, candidateName, employerLabel, isRevealed, yearsAsked, type EmployerLabel } from "@/lib/talent";
 import type { MatchCandidate } from "@/lib/talentTypes";
 
 const BADGE: Record<EmployerLabel, string> = { Strong: "b-good", Good: "b-indigo", Stretch: "b-fair", Low: "" };
@@ -55,7 +55,7 @@ export function CandidateRow({
         </div>
         <div className="small muted">{c.why}</div>
         <div className="xs" style={{ margin: "4px 0" }}>
-          Total / relevant / asked: {formatYears(c.years.total)} / {formatYears(c.years.relevant)} / {c.years.required === null ? "–" : `${c.years.required}y`}
+          Total / relevant / asked: {formatYears(c.years.total)} / {formatYears(c.years.relevant)} / {yearsAsked(c.years)}
         </div>
         {c.matched.map((k) => (
           <span className="tag ok" key={`m-${k}`}>

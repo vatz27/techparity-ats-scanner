@@ -4,12 +4,11 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
-from app import app_settings
 from app.config import Settings, _load, settings
 from app.db import SessionLocal
-from app.models import UserSession, find_user_by_email
+from app.models import User, UserSession, find_user_by_email
 from app.sessions import SESSION_COOKIE
-from tests.conftest import headers_for
+from tests.conftest import build_schema, headers_for
 
 
 def user_id(client, admin_headers, email: str) -> int:
@@ -29,14 +28,8 @@ class TestNoPasswords:
         body = {"name": "Someone", "email": "alex.engineer@example.com", "password": "password123"}
         assert client.post(path, json=body).status_code in (404, 405)
 
-    def test_startup_clears_old_password_hashes(self, client):
-        with SessionLocal() as db:
-            sarah = find_user_by_email(db, "sarah@cyber.io")
-            sarah.password_hash = "$2b$12$an.old.bcrypt.hash.from.before.sso"
-            db.commit()
-            app_settings.bootstrap_accounts(db)
-            db.refresh(sarah)
-            assert sarah.password_hash == ""
+    def test_no_password_column_is_left(self):
+        assert "password_hash" not in User.__table__.columns
 
     def test_nothing_password_like_is_returned(self, client, user_headers):
         me = client.get("/api/auth/me", headers=user_headers).json()
@@ -83,7 +76,8 @@ class TestLogout:
 
 
 class TestPlans:
-    def test_public_and_follows_the_settings(self, client):
+    def test_public_and_follows_the_settings(self, client, monkeypatch):
+        monkeypatch.setattr("app.routers.auth.settings", replace(settings, admin_emails=[]))
         plans = client.get("/api/auth/plans").json()
         assert plans == {
             "trial_days": 7,
@@ -91,7 +85,13 @@ class TestPlans:
             "monthly_price": 9.0,
             "yearly_price": 90.0,
             "payments_enabled": False,
+            "admin_contact": None,
         }
+
+    def test_names_the_first_admin_email_as_the_contact(self, client, monkeypatch):
+        admins = ["owner@techparity.io", "second@techparity.io"]
+        monkeypatch.setattr("app.routers.auth.settings", replace(settings, admin_emails=admins))
+        assert client.get("/api/auth/plans").json()["admin_contact"] == "owner@techparity.io"
 
 
 class TestGuards:
@@ -199,11 +199,10 @@ class TestDemoSeeding:
     def user_count_after_startup(self) -> int:
         from sqlalchemy import func, select
 
-        from app.db import Base, SessionLocal, engine
+        from app.db import SessionLocal
         from app.main import app
-        from app.models import User
 
-        Base.metadata.drop_all(engine)
+        build_schema()
         with TestClient(app):  # runs the startup lifespan
             pass
         with SessionLocal() as db:

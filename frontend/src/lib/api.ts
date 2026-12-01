@@ -12,11 +12,11 @@ import type {
   EditSource,
   FileText,
   HelpReply,
-  KbResult,
   Plans,
   ProfileInput,
   ResumeEdit,
   SkillAnswer,
+  TechInsights,
   TriageInput,
   TriageResult,
   User,
@@ -93,8 +93,9 @@ export const json = (method: string, data?: unknown): RequestInit => ({
 
 export const api = {
   providers: () => request<AuthProviders>("/api/auth/providers"),
-  /** Local dev and QA only (providers.dev_login): sets the session cookie for this email. */
-  devLogin: (email: string, name: string) => request<void>("/api/auth/dev/login", json("POST", { email, name })),
+  /** Local dev and QA only (providers.dev_login): sets the session cookie for this email. `created` is true for a new
+   * account; an older server answers 204 with no body (undefined). */
+  devLogin: (email: string, name: string) => request<{ created: boolean } | undefined>("/api/auth/dev/login", json("POST", { email, name })),
   logout: () => request<void>("/api/auth/logout", json("POST")),
   me: () => request<User>("/api/auth/me"),
   updateMe: (data: ProfileInput) => request<User>("/api/auth/me", json("PUT", data)),
@@ -125,11 +126,8 @@ export const api = {
   getSettings: () => request<AppSettings>("/api/admin/settings"),
   saveSettings: (data: AppSettings) => request<AppSettings>("/api/admin/settings", json("PUT", data)),
 
-  searchKb: (q: string, category?: string) => {
-    const params = new URLSearchParams({ q });
-    if (category) params.set("category", category);
-    return request<KbResult>(`/api/kb?${params}`);
-  },
+  techInsights: () => request<TechInsights>("/api/tech/insights"),
+  techLookup: (q: string) => request<TechInsights>(`/api/tech/lookup?${new URLSearchParams({ q })}`),
   fileText: (file: File) => {
     const form = new FormData();
     form.append("file", file);

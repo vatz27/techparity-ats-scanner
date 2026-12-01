@@ -1,24 +1,16 @@
-import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { errorMessage } from "@/lib/api";
-import { LEVELS, toPlainText } from "@/lib/resumeData";
+import { LEVELS, readApplied, writeApplied } from "@/lib/resumeData";
 import { resumeApi } from "@/lib/resumeApi";
-import type { AuditPrefill, Job, JobResults, ResumeData } from "@/lib/resumeTypes";
+import type { Job, JobResults, JobSearch, ResumeOut } from "@/lib/resumeTypes";
+import { useAuth } from "@/store/auth";
 
+import { ScanDialog } from "./ScanDialog";
 import { FitRing, fitColor } from "./ui";
 
 const COUNTRIES = ["Anywhere", "Remote", "India", "Singapore", "United States", "United Kingdom", "United Arab Emirates", "Australia", "Canada", "Germany"];
-const APPLIED_KEY = "techparity-applied-jobs";
-
-function readApplied(): Record<string, string> {
-  try {
-    return JSON.parse(localStorage.getItem(APPLIED_KEY) ?? "{}") as Record<string, string>;
-  } catch {
-    return {};
-  }
-}
 
 export function ago(iso: string | null): string {
   if (!iso) return "";
@@ -41,20 +33,9 @@ function guessCountry(location: string): string {
 }
 
 /** jobsSection: live jobs from free job boards, each scored against this resume. Only the search terms leave the server. */
-export function JobsList({
-  resumeId,
-  data,
-  defaultRole,
-  level,
-  versionLabel,
-}: {
-  resumeId?: number;
-  data: ResumeData;
-  defaultRole: string;
-  level?: string;
-  versionLabel?: string;
-}) {
-  const navigate = useNavigate();
+export function JobsList({ resume, defaultRole, level }: { resume: ResumeOut; defaultRole: string; level?: string }) {
+  const data = resume.data;
+  const userId = useAuth((s) => s.user?.id);
   const [role, setRole] = useState(defaultRole);
   const [country, setCountry] = useState(() => guessCountry(data.personal.location));
   const [lvl, setLvl] = useState(level && (LEVELS as readonly string[]).includes(level) ? level : "Any level");
@@ -62,33 +43,34 @@ export function JobsList({
   const [res, setRes] = useState<JobResults | null>(null);
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
-  const [applied, setApplied] = useState<Record<string, string>>(readApplied);
+  const [applied, setApplied] = useState<Record<string, string>>(() => readApplied(userId));
+  const [scanJob, setScanJob] = useState<{ job: Job; prefill: { title: string; jd: string } } | null>(null);
 
-  const search = async (r = role) => {
-    if (!r.trim()) return void toast.error("Enter a role or keywords");
+  const runSearch = useCallback(async (q: JobSearch) => {
     setBusy(true);
     try {
-      setRes(
-        await resumeApi.searchJobs({
-          role: r.trim(),
-          country: country === "Anywhere" ? "" : country,
-          level: lvl === "Any level" ? "" : lvl,
-          include_remote: remote,
-          resume_id: resumeId,
-        }),
-      );
+      setRes(await resumeApi.searchJobs(q));
     } catch (e) {
       toast.error(errorMessage(e));
     } finally {
       setBusy(false);
     }
-  };
-
-  useEffect(() => {
-    if (defaultRole.trim()) void search(defaultRole);
-    // Search once on open with the suggested role; later searches are explicit.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const query = (r: string): JobSearch => ({
+    role: r.trim(),
+    country: country === "Anywhere" ? "" : country,
+    level: lvl === "Any level" ? "" : lvl,
+    include_remote: remote,
+    resume_id: resume.id,
+  });
+  const search = (r = role) => (r.trim() ? runSearch(query(r)) : void toast.error("Enter a role or keywords"));
+
+  // Search once on open with the suggested role and the starting filters; later searches are explicit.
+  const firstQuery = useRef(query(defaultRole));
+  useEffect(() => {
+    if (firstQuery.current.role) void runSearch(firstQuery.current);
+  }, [runSearch]);
 
   const jobs = res?.jobs ?? [];
   const stats = useMemo(() => {
@@ -101,25 +83,13 @@ export function JobsList({
     ];
   }, [jobs]);
 
-  const markApplied = (job: Job) => {
-    const next = { ...applied, [job.id]: versionLabel ? `with ${versionLabel}` : "" };
+  // Applied marks are the person's own record, set and cleared by hand: opening a job post doesn't mean they applied.
+  const toggleApplied = (job: Job) => {
+    const { [job.id]: was, ...rest } = applied;
+    const next = was === undefined ? { ...applied, [job.id]: resume.title } : rest;
     setApplied(next);
-    try {
-      localStorage.setItem(APPLIED_KEY, JSON.stringify(next));
-    } catch {
-      // Private mode: the mark lasts for this visit only.
-    }
-    toast.success(`Opened the job site. Marked as applied${versionLabel ? ` with resume ${versionLabel}` : ""}`);
-  };
-
-  const audit = (job: Job) => {
-    const state: AuditPrefill = {
-      resumeText: toPlainText(data),
-      jdTitle: job.title,
-      jdText: [job.title, job.company, job.snippet, job.tags.length ? `Skills: ${job.tags.join(", ")}` : ""].filter(Boolean).join("\n"),
-    };
-    toast.success(`New Audit filled with your resume and the "${job.title}" job`);
-    navigate("/audits/new", { state });
+    writeApplied(userId, next);
+    toast.success(was === undefined ? `Marked as applied with "${resume.title}"` : "Applied mark removed");
   };
 
   const down = (res?.sources ?? []).filter((s) => !s.ok);
@@ -230,17 +200,19 @@ export function JobsList({
               )}
             </div>
             <div className="stack" style={{ gap: 6, alignItems: "stretch" }}>
-              {j.id in applied ? (
+              {j.id in applied && (
                 <span className="badge b-good" style={{ justifyContent: "center" }}>
-                  ✓ Applied {applied[j.id]}
+                  ✓ Applied{applied[j.id] ? ` with ${applied[j.id]}` : ""}
                 </span>
-              ) : (
-                <a className="btn sm" href={j.url} target="_blank" rel="noopener noreferrer" onClick={() => markApplied(j)}>
-                  Apply now ↗
-                </a>
               )}
-              <button type="button" className="btn sec sm" onClick={() => audit(j)}>
-                Audit against this job
+              <a className="btn sm" href={j.url} target="_blank" rel="noopener noreferrer">
+                Apply now ↗
+              </a>
+              <button type="button" className="btn ghost sm" aria-pressed={j.id in applied} onClick={() => toggleApplied(j)}>
+                {j.id in applied ? "Unmark applied" : "Mark as applied"}
+              </button>
+              <button type="button" className="btn sec sm" onClick={() => setScanJob({ job: j, prefill: { title: j.title, jd: "" } })}>
+                Scan against this job
               </button>
               <button type="button" className="btn ghost sm" aria-expanded={isOpen} disabled={!fit} onClick={() => setOpen(isOpen ? null : j.id)}>
                 {isOpen ? "Hide details ▴" : "Why this score ▾"}
@@ -261,6 +233,21 @@ export function JobsList({
             </span>
           ))}
         </p>
+      )}
+      {scanJob && (
+        <ScanDialog
+          open
+          onClose={() => setScanJob(null)}
+          title={resume.title}
+          data={data}
+          templateId={resume.template_id}
+          accent={resume.accent}
+          font={resume.font}
+          rescan={!!resume.last_audit}
+          prefill={scanJob.prefill}
+          jobLink={{ url: scanJob.job.url, site: scanJob.job.source }}
+          ensureId={async () => resume.id}
+        />
       )}
     </div>
   );

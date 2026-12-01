@@ -105,6 +105,8 @@ export interface Plans {
   monthly_price: number;
   yearly_price: number;
   payments_enabled: boolean;
+  /** Who to ask for a membership or employer access while there is no online payment; null when none is set. */
+  admin_contact: string | null;
 }
 
 export interface HelpAnswer {
@@ -421,6 +423,8 @@ export interface AuditSummary {
   version_count: number;
   first: VersionSummary;
   latest: VersionSummary;
+  /** The Resume builder resume this audit scans, if any. */
+  resume_id?: number | null;
 }
 
 export interface Audit {
@@ -432,6 +436,12 @@ export interface Audit {
   updated_at: string;
   versions: AuditVersion[];
   answers: SkillAnswer[];
+  /** The Resume builder resume this audit scans, if any. */
+  resume_id?: number | null;
+  /** After a report edit or Auto-Merge: false when the change couldn't be placed in the linked saved resume. */
+  resume_updated?: boolean | null;
+  /** A rescan that would repeat the latest version says so here instead of making a new version. */
+  notice?: string | null;
 }
 
 export interface AuditInput {
@@ -440,6 +450,8 @@ export interface AuditInput {
   resume_text: string;
   /** The resume upload's layout checks, sent back so Resume health can show them. */
   file_check?: FileCheck | null;
+  /** The saved Resume builder resume the text came from, so the audit links to it. */
+  resume_id?: number | null;
 }
 
 /** A requirement the cover letter cites, with the resume line (0-based) quoted as its evidence. */
@@ -462,20 +474,35 @@ export interface CoverLetter {
   ramping: string | null;
 }
 
-export interface KbTerm {
-  id: string;
+/** One live source behind a technology insight; ok is false when it failed or had nothing usable. */
+export interface TechSource {
   name: string;
-  category: string;
-  aliases: string[];
-  parity: string[];
-  modern: string;
-  description: string;
+  url: string | null;
+  ok: boolean;
 }
 
-export interface KbResult {
-  categories: string[];
-  total: number;
-  terms: KbTerm[];
+/** Live web facts about one technology (GET /api/tech/insights and /api/tech/lookup). */
+export interface TechInsight {
+  name: string;
+  category: string;
+  /** Lines of the user's resume that mention it; 0 for a looked-up technology they don't have. */
+  in_resume_lines: number;
+  summary: string | null;
+  url: string | null;
+  thumbnail: string | null;
+  popularity: { questions: number } | null;
+  /** Stack Overflow tags most often used with it, and those the user's resume also has. */
+  related: string[];
+  related_in_resume: string[];
+  sources: TechSource[];
+}
+
+export interface TechInsights {
+  /** The resume the technologies came from: the newest audit version or Resume builder resume. Null: none yet. */
+  resume_source: { kind: "audit" | "resume"; title: string; updated_at: string } | null;
+  technologies: TechInsight[];
+  /** When the oldest fact shown was fetched (answers are cached for a day). */
+  fetched_at: string;
 }
 
 export interface FileText {

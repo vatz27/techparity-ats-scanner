@@ -1,8 +1,7 @@
-"""Job seeker / employer sides on accounts: is_job_seeker in the API, admin create/patch rules and the backfill."""
+"""Job seeker / employer sides on accounts: is_job_seeker in the API, admin create/patch rules."""
 
 from sqlalchemy import select
 
-from app.app_settings import bootstrap_accounts
 from app.db import SessionLocal
 from app.models import User
 from app.sso.accounts import SignInProfile, sign_in
@@ -73,14 +72,3 @@ class TestAdminPatch:
         assert response.json()["detail"] == NO_SIDE
         user = client.get(f"/api/admin/users/{uid}", headers=admin_headers).json()
         assert user["is_job_seeker"] is True and user["name"] == "Sarah Chen"
-
-
-class TestBackfill:
-    def test_accounts_without_a_side_become_job_seekers(self, client):
-        with SessionLocal() as db:
-            user = db.scalar(select(User).where(User.email == "sarah@cyber.io"))
-            user.job_seeker_flag = None
-            db.commit()
-            bootstrap_accounts(db)
-            db.refresh(user)
-            assert user.job_seeker_flag is True

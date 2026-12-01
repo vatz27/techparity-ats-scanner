@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { WelcomeCard, profileForm, profilePayload, profileProblem } from "./Profile";
+import { WelcomeCard, profileForm, profilePayload, profileProblem, welcomeNext } from "./Profile";
 import type { User } from "@/lib/types";
 
 const user = {
@@ -21,11 +21,11 @@ const welcome = (u: User = user) =>
 describe("Profile welcome", () => {
   it("greets the new account by first name with the Google name pre-filled", () => {
     const html = welcome();
-    expect(html).toContain("Welcome, Asha</h2>");
+    expect(html).toMatch(/<h1[^>]*>.*Welcome, Asha<\/h1>/);
     expect(html).toMatch(/id="w-name"[^>]*value="Asha Rao"/);
     expect(html).toContain('id="w-role"');
     expect(html).toContain("Contact number");
-    expect(html).toContain("Save and start my first audit");
+    expect(html).toContain("Save and continue");
     expect(html).toContain("Skip for now");
   });
 
@@ -61,5 +61,15 @@ describe("profile payload", () => {
     expect(profileProblem(form)).toBeNull();
     expect(profileProblem({ ...form, name: "A" })).toBe("Enter your full name");
     expect(profileProblem({ ...form, phone: "98765", phone_country_code: "" })).toMatch(/country code/);
+  });
+});
+
+describe("welcomeNext", () => {
+  it("goes where the user was heading before sign-in, else their side's home", () => {
+    expect(welcomeNext("?welcome=1&next=%2Fhire%2Fcandidates", "/hiring")).toBe("/hire/candidates");
+    expect(welcomeNext("?welcome=1", "/hiring")).toBe("/hiring");
+    expect(welcomeNext("?welcome=1", "/dashboard")).toBe("/dashboard");
+    expect(welcomeNext("?welcome=1&next=%2F%2Fevil.com", "/hiring")).toBe("/hiring");
+    expect(welcomeNext("?welcome=1&next=%2Flogin", "/hiring")).toBe("/hiring");
   });
 });

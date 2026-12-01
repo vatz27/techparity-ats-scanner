@@ -1,19 +1,30 @@
-import { Fragment, useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/Layout";
 import { Modal, fmtD, tone } from "@/components/pv";
 import { errorMessage } from "@/lib/api";
-import { DEFAULT_COLUMNS, EXTRA_COLUMNS, hiringStats, jdPreview, parseColumnPrefs, visibleColumns, type ColumnPrefs, type ExtraColumn } from "@/lib/hiring";
+import {
+  DEFAULT_COLUMNS,
+  EXTRA_COLUMNS,
+  hiringStats,
+  jdPreview,
+  jobStatusLabel,
+  parseColumnPrefs,
+  postingNote,
+  visibleColumns,
+  type ColumnPrefs,
+  type ExtraColumn,
+} from "@/lib/hiring";
 import { hiringApi } from "@/lib/hiringApi";
 import type { HiringJob } from "@/lib/hiringTypes";
 import { useTalent } from "@/store/talent";
 
 const COLS_KEY = "techparity-hiring-columns";
 
-/** Preview STATUS_TONE. */
-export const STATUS_CLASS: Record<string, string> = { Draft: "", Open: "b-good", "In Progress": "b-cyan", Completed: "b-indigo" };
+/** Badge class per shown status (lib/hiring jobStatusLabel). */
+export const STATUS_CLASS: Record<string, string> = { Draft: "", Open: "b-good", "In Progress": "b-cyan", Completed: "b-indigo", Expired: "b-fair" };
 
 function readCols(): ColumnPrefs {
   try {
@@ -26,12 +37,10 @@ function readCols(): ColumnPrefs {
 function extraCell(col: ExtraColumn, j: HiringJob) {
   switch (col) {
     case "ranked":
-      return <td className="num">{j.candidates}</td>;
+      return <td className="num">{j.ranked === null ? <span className="muted">–</span> : j.ranked}</td>;
     case "strong":
       return (
-        <td>
-          <span className={`badge ${j.strong ? "b-good" : ""}`}>{j.strong}</span>
-        </td>
+        <td>{j.strong === null ? <span className="muted">–</span> : <span className={`badge ${j.strong ? "b-good" : ""}`}>{j.strong}</span>}</td>
       );
     case "best":
       return (
@@ -61,6 +70,7 @@ export default function HiringDashboard() {
   const [jobs, setJobs] = useState<HiringJob[]>([]);
   const [cols, setCols] = useState<ColumnPrefs>(readCols);
   const [colMenu, setColMenu] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
   const [jdMore, setJdMore] = useState<HiringJob | null>(null);
   const [del, setDel] = useState<HiringJob | null>(null);
 
@@ -69,6 +79,23 @@ export default function HiringDashboard() {
     loadPool().catch(() => undefined);
   }, [loadPool]);
   useEffect(load, [load]);
+
+  // The Columns menu closes on an outside click or Escape.
+  useEffect(() => {
+    if (!colMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setColMenu(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setColMenu(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [colMenu]);
 
   const stats = hiringStats(jobs);
   const shortlisted = (pool?.resumes ?? []).filter((c) => c.status === "shortlisted").length;
@@ -110,17 +137,23 @@ export default function HiringDashboard() {
       <div className="g4" style={{ marginBottom: 16 }}>
         {(
           [
-            ["Open jobs", stats.openJobs, "#fff"],
-            ["Candidates in pool", pool?.total ?? 0, "#22d3ee"],
-            ["Strong matches (80%+)", stats.strong, "#34d399"],
-            ["Shortlisted", shortlisted, "#818cf8"],
+            ["Open jobs", stats.openJobs, "#fff", null],
+            ["Candidates in pool", pool?.total ?? 0, "#22d3ee", null],
+            [
+              "Strong fits, all jobs (80%+)",
+              stats.strongFits ?? "–",
+              "#34d399",
+              "From each job's last Suggested profiles run; one person can count for several jobs",
+            ],
+            ["Shortlisted", shortlisted, "#818cf8", null],
           ] as const
-        ).map(([l, v, c]) => (
+        ).map(([l, v, c, hint]) => (
           <div className="stat" key={l}>
             <span className="small muted">{l}</span>
             <div className="v num" style={{ color: c }}>
               {v}
             </div>
+            {hint && <div className="xs muted">{hint}</div>}
           </div>
         ))}
       </div>
@@ -128,9 +161,11 @@ export default function HiringDashboard() {
         <div className="pad row between" style={{ paddingBottom: 0 }}>
           <div>
             <h2 className="ch">My jobs</h2>
-            <p className="cd">Each job keeps its JD and its ranked shortlist. Use 🎯 Talent Match to rank candidates for a job.</p>
+            <p className="cd">
+              Each job keeps its JD and the counts from its last Suggested profiles run. Use 🎯 Talent Match to rank your pool for a job; match results aren't saved.
+            </p>
           </div>
-          <div className="menu">
+          <div className="menu" ref={menuRef}>
             <button type="button" className="btn sec sm" aria-expanded={colMenu} onClick={() => setColMenu((v) => !v)}>
               ⚙ Columns ▾
             </button>
@@ -177,9 +212,12 @@ export default function HiringDashboard() {
                     </td>
                     <td className="small">📍 {j.location}</td>
                     <td style={{ whiteSpace: "nowrap" }}>
-                      <span className={`badge ${STATUS_CLASS[j.status] ?? ""}`}>{j.status}</span>
+                      <span className={`badge ${STATUS_CLASS[jobStatusLabel(j)] ?? ""}`}>{jobStatusLabel(j)}</span>
                       <div className="xs muted" style={{ marginTop: 4 }}>
                         {j.expiry_date ? `Expires ${fmtD(j.expiry_date)}` : "No expiry"}
+                      </div>
+                      <div className="xs muted" title="Job seekers who applied through Job openings">
+                        {postingNote(j)}
                       </div>
                     </td>
                     <td style={{ minWidth: 220, maxWidth: 340 }} className="small muted">
@@ -261,8 +299,8 @@ export default function HiringDashboard() {
           <>
             <h3>Delete "{del.role}"?</h3>
             <p className="cd">
-              This removes the job, its JD review and its ranked shortlist. The {del.candidates} candidate{del.candidates === 1 ? "" : "s"} linked to it stay in
-              your candidate pool. This can't be undone.
+              This removes the job and its job description. The {del.candidates} candidate{del.candidates === 1 ? "" : "s"} linked to it stay in your
+              candidate pool, no longer linked to a job. This can't be undone.
             </p>
             <div className="row end" style={{ marginTop: 16 }}>
               <button type="button" className="btn out" onClick={() => setDel(null)}>

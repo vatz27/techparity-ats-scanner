@@ -15,7 +15,7 @@ from fastapi import Depends, HTTPException, Request, status
 
 from app.config import settings
 from app.models import User
-from app.security import CurrentUser, RecruiterUser
+from app.security import CurrentUser, EmployerUser, RecruiterUser, SeekerUser
 
 # Above this many tracked IPs, idle ones are dropped so the table can't grow without bound.
 _MAX_TRACKED_KEYS = 10_000
@@ -76,21 +76,41 @@ scans = DailyQuota()
 uploads = DailyQuota()
 triage_scans = DailyQuota()
 talent_matches = DailyQuota()
+# Tech Search live web lookups. Small: the sources are shared and keyless, and answers are cached for a day anyway.
+TECH_INSIGHTS_DAILY_QUOTA = 40
+TECH_LOOKUPS_DAILY_QUOTA = 60
+tech_insights = DailyQuota()
+tech_lookups = DailyQuota()
+# Job openings: applications per seeker per day. Generous for a real search, small enough to stop scripted spam.
+APPLICATIONS_DAILY_QUOTA = 20
+applications = DailyQuota()
 
 
 def reset_all() -> None:
-    for limiter in (sso_attempts, help_questions, scans, uploads, triage_scans, talent_matches):
+    limiters = (
+        sso_attempts,
+        help_questions,
+        scans,
+        uploads,
+        triage_scans,
+        talent_matches,
+        tech_insights,
+        tech_lookups,
+        applications,
+    )
+    for limiter in limiters:
         limiter.reset()
 
 
 def require_access(user: User) -> None:
-    """New scans, uploads and triage need a live trial or a membership. Reading saved reports never does."""
+    """Anything that runs a scan or JD match, may call Claude, or brings in new content (uploads, imports, triage)
+    needs a live trial or a membership. Reading, editing, copying and deleting your own saved work never does."""
     if not user.can_scan:
-        ended = user.expires_at.strftime("%d %b %Y") if user.expires_at else "already"
+        ended = f"ended on {user.expiry_date.strftime('%d %b %Y')}" if user.expiry_date else "has ended"
         raise HTTPException(
             status.HTTP_402_PAYMENT_REQUIRED,
-            detail=f"Your free trial ended on {ended}. Choose a membership to run new scans; your saved reports "
-            "are still available",
+            detail=f"Your free trial {ended}. Choose a membership to keep using TechParity; your saved work is "
+            "still here",
         )
 
 
@@ -167,8 +187,58 @@ def talent_quota(user: RecruiterUser) -> User:
     return user
 
 
+def tech_insights_quota(user: CurrentUser) -> User:
+    """Counts one load of the user's technology insights. Reading only, so no trial or membership is needed."""
+    if not tech_insights.take(user.id, TECH_INSIGHTS_DAILY_QUOTA):
+        raise _too_many(
+            f"You've used today's {TECH_INSIGHTS_DAILY_QUOTA} live technology insight loads. The limit resets at "
+            "midnight UTC",
+            _seconds_to_midnight_utc(),
+        )
+    return user
+
+
+def tech_lookup_quota(user: CurrentUser) -> User:
+    """Counts one live lookup of a searched technology."""
+    if not tech_lookups.take(user.id, TECH_LOOKUPS_DAILY_QUOTA):
+        raise _too_many(
+            f"You've used today's {TECH_LOOKUPS_DAILY_QUOTA} live technology lookups. The limit resets at midnight UTC",
+            _seconds_to_midnight_utc(),
+        )
+    return user
+
+
+def application_quota(user: SeekerUser) -> User:
+    """Counts one job application. No trial or membership needed: applying runs no AI and brings in nothing new."""
+    if not applications.take(user.id, APPLICATIONS_DAILY_QUOTA):
+        raise _too_many(
+            f"You've sent today's {APPLICATIONS_DAILY_QUOTA} applications. The limit resets at midnight UTC",
+            _seconds_to_midnight_utc(),
+        )
+    return user
+
+
 ScanUser = Annotated[User, Depends(scan_quota)]
 UploadUser = Annotated[User, Depends(upload_quota)]
 TriageUser = Annotated[User, Depends(triage_quota)]
 TalentUser = Annotated[User, Depends(talent_access)]
 TalentMatchUser = Annotated[User, Depends(talent_quota)]
+TechInsightsUser = Annotated[User, Depends(tech_insights_quota)]
+TechLookupUser = Annotated[User, Depends(tech_lookup_quota)]
+ApplyUser = Annotated[User, Depends(application_quota)]
+
+
+def hiring_access(user: EmployerUser) -> User:
+    """An employer with a live trial or membership: creating jobs, AI and JD work, Suggested profiles and email.
+    Reading your own jobs never needs it."""
+    if not user.can_scan:
+        ended = user.expiry_date.strftime("%d %b %Y") if user.expiry_date else "already"
+        raise HTTPException(
+            status.HTTP_402_PAYMENT_REQUIRED,
+            detail=f"Your free trial ended on {ended}. Choose a membership to create jobs, review them and contact "
+            "candidates; your saved jobs are still available",
+        )
+    return user
+
+
+HiringUser = Annotated[User, Depends(hiring_access)]

@@ -1,11 +1,14 @@
-import { Briefcase, Check, Crown, Sparkles } from "lucide-react";
+import { Briefcase, Check, Copy, Crown, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useLocation } from "react-router-dom";
+import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Badge, Card, Skeleton } from "@/components/ui/primitives";
 import { money } from "@/lib/account";
 import { api } from "@/lib/api";
-import type { Plans } from "@/lib/types";
+import { userSides } from "@/lib/sides";
+import type { Plans, User } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/store/auth";
 
@@ -21,11 +24,38 @@ const EMPLOYER_INCLUDED = [
   "Talent Match: rank the resumes you received against one job description",
   "JD quality fixes: vague, inflated or biased requirements flagged before you rank",
   "CSV export of the ranked shortlist",
-  "Blind mode on by default: names and emails hidden until you shortlist",
+  "Blind mode on by default: names and emails hidden until you shortlist or contact someone",
   "Uploaded resumes deleted automatically after 180 days",
 ];
 
 type Audience = "seeker" | "employer";
+
+/** Which plans show first: the ?plans= the link asked for, else the account's side (employer-only: employer). */
+export function defaultAudience(search: string, user: Pick<User, "is_admin" | "is_job_seeker" | "is_recruiter"> | null): Audience {
+  const asked = new URLSearchParams(search).get("plans");
+  if (asked === "employer" || asked === "seeker") return asked;
+  return userSides(user).join() === "employer" ? "employer" : "seeker";
+}
+
+/** The administrator's email, selectable and with a copy button, so "contact the administrator" leads somewhere. */
+export function AdminContact({ email }: { email: string | null | undefined }) {
+  if (!email) return <>the administrator</>;
+  const copy = () => {
+    navigator.clipboard
+      ?.writeText(email)
+      .then(() => toast.success("Email address copied"))
+      .catch(() => toast.error("Couldn't copy. Select the address and copy it instead."));
+  };
+  return (
+    <>
+      the administrator at <span className="select-all font-mono font-semibold">{email}</span>{" "}
+      <button type="button" onClick={copy} className="inline-flex items-center gap-1 align-middle underline underline-offset-2" aria-label={`Copy ${email}`}>
+        <Copy className="size-3.5" aria-hidden />
+        Copy
+      </button>
+    </>
+  );
+}
 
 /** Job seekers | Employers toggle above the plans. */
 function AudienceToggle({ value, onChange }: { value: Audience; onChange: (a: Audience) => void }) {
@@ -59,7 +89,7 @@ function AudienceToggle({ value, onChange }: { value: Audience; onChange: (a: Au
 }
 
 /** Talent Match for employers. There is no payment flow: an administrator turns on employer access. */
-function EmployerPlan() {
+function EmployerPlan({ contact }: { contact: string | null | undefined }) {
   const user = useAuth((s) => s.user);
   const [asked, setAsked] = useState(false);
   const hasAccess = !!user && (!!user.is_recruiter || user.is_admin);
@@ -86,8 +116,8 @@ function EmployerPlan() {
       </Card>
       {asked && (
         <p role="status" className="rounded-md border border-cyan-800/70 bg-cyan-950/30 p-3 text-sm text-cyan-100">
-          Employer access is turned on by the administrator. Ask them to mark your account as a recruiter; Talent Match
-          appears under "For employers" as soon as they do.
+          Employer access is turned on by the administrator. Ask <AdminContact email={contact} /> to mark your account
+          as a recruiter; the Hiring dashboard and Talent Match appear under "For employers" as soon as they do.
         </p>
       )}
     </div>
@@ -97,9 +127,13 @@ function EmployerPlan() {
 /** Membership plans. Choosing one is shown, but online payment is not connected yet: an admin activates members. */
 export function MembershipPlans({ compact = false }: { compact?: boolean }) {
   const user = useAuth((s) => s.user);
+  const { search } = useLocation();
   const [plans, setPlans] = useState<Plans | null>(null);
   const [chosen, setChosen] = useState<"monthly" | "yearly" | null>(null);
-  const [audience, setAudience] = useState<Audience>("seeker");
+  const [audience, setAudience] = useState<Audience>(() => defaultAudience(search, user));
+
+  // The session can arrive after the first render, and a link can ask for the other plans.
+  useEffect(() => setAudience(defaultAudience(search, user)), [search, user]);
 
   useEffect(() => {
     api.plans().then(setPlans).catch(() => setPlans(null));
@@ -114,7 +148,7 @@ export function MembershipPlans({ compact = false }: { compact?: boolean }) {
     return (
       <div className="space-y-4">
         {toggle}
-        <EmployerPlan />
+        <EmployerPlan contact={plans?.admin_contact} />
       </div>
     );
   if (!plans)
@@ -125,14 +159,16 @@ export function MembershipPlans({ compact = false }: { compact?: boolean }) {
       </div>
     );
   const saving = plans.monthly_price > 0 ? Math.round(100 - (100 * plans.yearly_price) / (12 * plans.monthly_price)) : 0;
+  // Billing notes only once online payment exists; until then an administrator turns membership on.
+  const billing = plans.payments_enabled;
   const options = [
-    { id: "monthly" as const, name: "Monthly", price: plans.monthly_price, per: "per month", note: "Cancel any time" },
+    { id: "monthly" as const, name: "Monthly", price: plans.monthly_price, per: "per month", note: billing ? "Cancel any time" : null },
     {
       id: "yearly" as const,
       name: "Yearly",
       price: plans.yearly_price,
       per: "per year",
-      note: saving > 0 ? `Save ${saving}% against monthly` : "Billed once a year",
+      note: saving > 0 ? `Save ${saving}% against monthly` : billing ? "Billed once a year" : null,
       best: true,
     },
   ];
@@ -175,7 +211,7 @@ export function MembershipPlans({ compact = false }: { compact?: boolean }) {
               {money(plan.price, plans.currency)}
               <span className="ml-1 text-sm font-normal text-slate-400">{plan.per}</span>
             </p>
-            <p className="text-sm text-emerald-300">{plan.note}</p>
+            {plan.note && <p className="text-sm text-emerald-300">{plan.note}</p>}
             <Button
               className="w-full"
               variant={chosen === plan.id ? "default" : "secondary"}
@@ -197,8 +233,8 @@ export function MembershipPlans({ compact = false }: { compact?: boolean }) {
       </ul>
       {chosen && (
         <p role="status" className="rounded-md border border-amber-800/70 bg-amber-950/30 p-3 text-sm text-amber-100">
-          Online payment is coming soon. Until then, contact the administrator to activate your {chosen} membership; it
-          turns on as soon as they mark your account as a member.
+          Online payment is coming soon. Until then, contact <AdminContact email={plans.admin_contact} /> to activate
+          your {chosen} membership; it turns on as soon as they mark your account as a member.
         </p>
       )}
     </div>

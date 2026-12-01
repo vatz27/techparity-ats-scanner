@@ -19,6 +19,8 @@ export SECRET_KEY="${SECRET_KEY:-dev-only-secret-change-me-in-production-0123456
 export SEED_DEMO_DATA="${SEED_DEMO_DATA:-true}"
 export DEV_LOGIN="${DEV_LOGIN:-true}"
 
+# The API refuses to start on an out-of-date schema, so bring the database to the newest migration first.
+(cd backend && .venv/bin/alembic upgrade head)
 (cd backend && .venv/bin/uvicorn app.main:app --reload --port 8000) &
 API_PID=$!
 trap 'kill $API_PID 2>/dev/null' EXIT

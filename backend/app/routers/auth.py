@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Request, Response, status
 
 from app import app_settings
+from app.config import settings
 from app.db import DbSession
 from app.models import User
 from app.schemas import PlansOut, ProfileIn, UserOut
@@ -45,4 +46,5 @@ def plans(db: DbSession) -> PlansOut:
         currency=str(values["membership_currency"]),
         monthly_price=float(values["membership_monthly_price"]),
         yearly_price=float(values["membership_yearly_price"]),
+        admin_contact=settings.admin_emails[0] if settings.admin_emails else None,
     )

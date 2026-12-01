@@ -17,6 +17,7 @@ from sqlalchemy import func, select
 from app import app_settings
 from app.config import _load, settings
 from app.db import SessionLocal
+from app.main import app
 from app.models import Audit, Role, User, UserIdentity, find_user_by_email
 from app.seed import DEMO_ADMIN_EMAIL
 from app.sessions import SESSION_COOKIE
@@ -248,7 +249,8 @@ class TestCallback:
         before = datetime.now(UTC)
         response = sign_in(client, idp, "/audits/1")
         assert response.status_code == 302
-        assert response.headers["location"] == "/profile?welcome=1"  # new accounts land on the profile
+        # New accounts land on the welcome step, which then goes on to the page they asked for.
+        assert response.headers["location"] == "/profile?welcome=1&next=%2Faudits%2F1"
         assert response.cookies.get(SESSION_COOKIE)
         assert f'{STATE_COOKIE}=""' in "; ".join(response.headers.get_list("set-cookie"))
 
@@ -258,9 +260,8 @@ class TestCallback:
             assert user.name == "New Person"
             assert user.avatar_url == "https://lh3.googleusercontent.com/a/photo"
             assert user.role == Role.USER and user.is_active and user.is_member is False
-            assert user.password_hash == ""
             trial = timedelta(days=int(app_settings.get(db, "trial_days")))
-            assert before + trial <= user.expires_at <= datetime.now(UTC) + trial
+            assert before + trial <= user.expiry_date <= datetime.now(UTC) + trial
             [identity] = user.identities
             assert (identity.provider, identity.subject, identity.email) == ("google", "google-sub-1", user.email)
 
@@ -336,6 +337,32 @@ class TestCallback:
     def test_token_endpoint_failure(self, client, idp):
         idp.fail_token = True
         assert_refused(sign_in(client, idp), "failed")
+
+
+class TestLanding:
+    """Where a sign-in lands when no page was asked for: the account's own side."""
+
+    def make_employer_only(self, email: str = "sarah@cyber.io") -> None:
+        with SessionLocal() as db:
+            user = find_user_by_email(db, email)
+            user.recruiter_enabled, user.job_seeker_enabled = True, False
+            db.commit()
+
+    def test_employer_only_account_lands_on_the_hiring_dashboard(self, client, idp):
+        self.make_employer_only()
+        assert sign_in(client, idp, email="sarah@cyber.io").headers["location"] == "/hiring"
+
+    def test_employer_only_account_still_goes_where_it_asked(self, client, idp):
+        self.make_employer_only()
+        assert (
+            sign_in(client, idp, "/hire/candidates", email="sarah@cyber.io").headers["location"] == "/hire/candidates"
+        )
+
+    def test_job_seeker_lands_on_the_application_hub(self, client, idp):
+        assert sign_in(client, idp, email="sarah@cyber.io").headers["location"] == "/dashboard"
+
+    def test_new_account_without_a_next_gets_the_plain_welcome(self, client, idp):
+        assert sign_in(client, idp).headers["location"] == "/profile?welcome=1"
 
 
 class TestStateCheck:
@@ -482,8 +509,9 @@ class TestAdminEmails:
 
     def test_startup_no_longer_promotes(self, client, monkeypatch):
         configure(monkeypatch, admin_emails=["sarah@cyber.io"])
+        with TestClient(app):  # runs the startup lifespan
+            pass
         with SessionLocal() as db:
-            app_settings.bootstrap_accounts(db)
             assert not find_user_by_email(db, "sarah@cyber.io").is_admin
 
 
@@ -497,14 +525,18 @@ class TestDevLogin:
         configure(monkeypatch, dev_login=True, env="dev")
         assert client.get("/api/auth/providers").json()["dev_login"] is True
         response = client.post("/api/auth/dev/login", json={"email": "QA@Example.test", "name": "QA Bot"})
-        assert response.status_code == 204
+        assert response.status_code == 200
+        assert response.json() == {"created": True}  # a new account: the frontend shows the welcome step
         assert response.cookies.get(SESSION_COOKIE)
         me = client.get("/api/auth/me").json()
         assert me["email"] == "qa@example.test" and me["name"] == "QA Bot"
+        again = client.post("/api/auth/dev/login", json={"email": "qa@example.test"})
+        assert again.status_code == 200 and again.json() == {"created": False}
 
     def test_links_seeded_accounts_and_refuses_inactive(self, client, monkeypatch):
         configure(monkeypatch, dev_login=True, env="dev")
-        assert client.post("/api/auth/dev/login", json={"email": DEMO_ADMIN_EMAIL}).status_code == 204
+        seeded = client.post("/api/auth/dev/login", json={"email": DEMO_ADMIN_EMAIL})
+        assert seeded.status_code == 200 and seeded.json() == {"created": False}
         assert client.get("/api/auth/me").json()["role"] == "admin"
         assert client.post("/api/auth/dev/login", json={"email": "j.doe@enterprise.com"}).status_code == 403
 

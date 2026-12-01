@@ -1,13 +1,26 @@
 import pytest
+from alembic.config import Config
+from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
 
-from app.db import Base, SessionLocal, engine
+from app.db import ALEMBIC_INI, Base, SessionLocal, engine
 from app.main import app
 from app.models import User, find_user_by_email
 from app.seed import DEMO_ADMIN_EMAIL, seed_if_empty
 from app.sessions import SESSION_COOKIE, create_session_token
 
 DEMO_USER_EMAIL = "sarah@cyber.io"
+MIGRATIONS = ScriptDirectory.from_config(Config(str(ALEMBIC_INI)))
+
+
+def build_schema() -> None:
+    """An empty test database at the newest migration. create_all is much faster than running every migration, and
+    tests/test_migrations.py checks that the migrations build exactly these tables."""
+    Base.metadata.drop_all(engine)
+    Base.metadata.create_all(engine)
+    with engine.begin() as conn:
+        MigrationContext.configure(conn).stamp(MIGRATIONS, "head")
 
 
 @pytest.fixture
@@ -17,8 +30,7 @@ def client() -> TestClient:
 
     reset_all()  # rate limits and quotas are per process, so every test starts with fresh counters
     reset_used_states()
-    Base.metadata.drop_all(engine)
-    Base.metadata.create_all(engine)
+    build_schema()
     with SessionLocal() as db:
         seed_if_empty(db)
     return TestClient(app)

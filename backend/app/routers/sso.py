@@ -10,7 +10,7 @@ from typing import Annotated
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.db import DbSession
 from app.limits import limit_sso
+from app.models import User
 from app.sessions import start_session
 from app.sso import oidc
 from app.sso.accounts import SignInProfile, sign_in
@@ -39,6 +40,9 @@ log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 NEW_USER_LANDING = "/profile?welcome=1"
+# Where an account lands when no page was asked for: its side's home. DEFAULT_NEXT (the job seeker's
+# Application Hub) is what an attempt without a next carries, so it also reads as "nothing asked for".
+EMPLOYER_HOME = "/hiring"
 DEV_PROVIDER = "dev"
 
 
@@ -85,17 +89,22 @@ def _require_dev_login() -> None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Not Found")
 
 
-@router.post("/dev/login", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(_require_dev_login)])
+class DevLoginOut(BaseModel):
+    # A new account: the frontend shows the welcome step, as the Google sign-in's redirect does.
+    created: bool
+
+
+@router.post("/dev/login", response_model=DevLoginOut, dependencies=[Depends(_require_dev_login)])
 def dev_login(body: DevLoginIn, request: Request, db: DbSession) -> Response:
     """Local QA only (ENV in the dev list and DEV_LOGIN=true): signs in as any email, as if a provider verified it.
     Google's consent screen can't be automated, so end-to-end tests sign in here."""
     email = body.email.strip().lower()
-    user, _ = sign_in(db, SignInProfile(provider=DEV_PROVIDER, subject=email, email=email, name=body.name))
+    user, created = sign_in(db, SignInProfile(provider=DEV_PROVIDER, subject=email, email=email, name=body.name))
     if not user.is_active:
         raise HTTPException(
             status.HTTP_403_FORBIDDEN, detail="This account is inactive. Ask an administrator to reactivate it"
         )
-    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    response = JSONResponse(DevLoginOut(created=created).model_dump())
     start_session(db, user, request, response)
     return response
 
@@ -156,6 +165,19 @@ def _verified_profile(provider: Provider, code: str, attempt: dict) -> SignInPro
     )
 
 
+def _landing(user: User, created: bool, next_path: str | None) -> str:
+    """Where a sign-in lands. A new account sees the welcome step first and carries the page it asked for (the
+    welcome step goes on there). Without an asked-for page, an employer-only account goes to the Hiring dashboard
+    rather than the job seeker's Application Hub, which it can't open."""
+    asked = safe_next(next_path)
+    explicit = asked != DEFAULT_NEXT
+    if created:
+        return f"{NEW_USER_LANDING}&{urlencode({'next': asked})}" if explicit else NEW_USER_LANDING
+    if not explicit and user.is_recruiter and not user.is_job_seeker:
+        return EMPLOYER_HOME
+    return asked
+
+
 def _finish(db: Session, request: Request, profile: SignInProfile, next_path: str) -> RedirectResponse:
     try:
         user, created = sign_in(db, profile)
@@ -165,7 +187,7 @@ def _finish(db: Session, request: Request, profile: SignInProfile, next_path: st
         return _to_login("failed")
     if not user.is_active:
         return _to_login("inactive")
-    response = _redirect(NEW_USER_LANDING if created else safe_next(next_path))
+    response = _redirect(_landing(user, created, next_path))
     start_session(db, user, request, response)
     clear_state_cookie(response)
     return response

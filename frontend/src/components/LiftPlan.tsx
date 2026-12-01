@@ -1,7 +1,9 @@
 import { CircleCheck, ClipboardCheck, FilePlus2, GraduationCap, Info, Target, Type } from "lucide-react";
+import { Link } from "react-router-dom";
 
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle, Progress } from "@/components/ui/primitives";
+import { BUILDER_STEPS } from "@/lib/resumeData";
 import type { LiftStep, Metrics } from "@/lib/types";
 import { cn, scoreTone, toneHex, toneText } from "@/lib/utils";
 
@@ -84,12 +86,18 @@ export function LiftPlan({
   saidNo,
   checkinIds,
   onCheckIn,
+  resumeId,
+  onShowEvidence,
 }: {
   m: Metrics;
   saidNo?: ReadonlySet<string>;
   /** Requirements Skill Check-in can ask about now; their steps get a Check in button. */
   checkinIds?: ReadonlySet<string>;
   onCheckIn?: (requirementId: string) => void;
+  /** The builder resume the audit scans: "Add evidence" steps open its Experience step. */
+  resumeId?: number | null;
+  /** Without a builder resume, "Add evidence" steps show the requirement's row in the Evidence map. */
+  onShowEvidence?: (requirementId: string) => void;
 }) {
   const view = liftView(m, saidNo);
   if (!view || !m.lift) return null;
@@ -175,6 +183,18 @@ export function LiftPlan({
                       <Button variant="secondary" size="sm" className="mt-2" onClick={() => onCheckIn(step.id)}>
                         <ClipboardCheck aria-hidden />
                         Check in on {step.label}
+                      </Button>
+                    )}
+                    {!canCheckIn && step.action === "add_evidence" && resumeId && (
+                      <Link to={`/resumes/${resumeId}/edit?step=${BUILDER_STEPS.indexOf("Experience")}`} className={buttonVariants({ variant: "secondary", size: "sm", className: "mt-2" })}>
+                        <FilePlus2 aria-hidden />
+                        Add it under a role in the resume builder
+                      </Link>
+                    )}
+                    {!canCheckIn && step.action === "add_evidence" && !resumeId && onShowEvidence && (
+                      <Button variant="secondary" size="sm" className="mt-2" onClick={() => onShowEvidence(step.id)}>
+                        <FilePlus2 aria-hidden />
+                        Show in the Evidence map
                       </Button>
                     )}
                   </li>

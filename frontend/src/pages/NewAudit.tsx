@@ -1,18 +1,19 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { CircleCheck, ScanSearch, Wand2 } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { useForm } from "react-hook-form";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { z } from "zod";
 
 import { FileDrop } from "@/components/FileDrop";
+import { ScanLockedNote, useCanScan } from "@/components/resume/access";
 import { Chip } from "@/components/resume/Chip";
 import { PageHeader } from "@/components/Layout";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, FieldError, Input, Label, Textarea } from "@/components/ui/primitives";
 import { api, errorMessage } from "@/lib/api";
-import { normalize, toPlainText } from "@/lib/resumeData";
+import { normalize, toPlainText, unlinkedAudits } from "@/lib/resumeData";
 import { resumeApi } from "@/lib/resumeApi";
 import type { AuditPrefill, ResumeSummary } from "@/lib/resumeTypes";
 import { SAMPLE_JD, SAMPLE_RESUME, SAMPLE_TITLE } from "@/lib/samples";
@@ -86,8 +87,9 @@ const RESUME_SOURCES: { value: ResumeSrc; label: string }[] = [
   { value: "saved", label: "🗂 Saved resume" },
 ];
 
-/** LinkedIn import and saved resumes (built in the resume builder, or from earlier audits) as resume text. */
-function ResumeSourceBody({ src, onText }: { src: ResumeSrc; onText: (text: string, message: string) => void }) {
+/** LinkedIn import and saved resumes (built in the resume builder, or from earlier audits) as resume text. `resumeId`
+ * is set when the text is a builder resume's, so the audit links to it. */
+function ResumeSourceBody({ src, onText }: { src: ResumeSrc; onText: (text: string, message: string, resumeId?: number) => void }) {
   const liId = useId();
   const savedId = useId();
   const [url, setUrl] = useState("");
@@ -99,7 +101,7 @@ function ResumeSourceBody({ src, onText }: { src: ResumeSrc; onText: (text: stri
   useEffect(() => {
     if (src !== "saved" || resumes) return;
     resumeApi.list().then(setResumes, () => setResumes([]));
-    api.listAudits().then(setAudits, () => setAudits([]));
+    api.listAudits().then((all) => setAudits(unlinkedAudits(all)), () => setAudits([]));
   }, [src, resumes]);
 
   const run = async (fn: () => Promise<void>) => {
@@ -121,7 +123,7 @@ function ResumeSourceBody({ src, onText }: { src: ResumeSrc; onText: (text: stri
           Personal info, summary, experience, education, skills, projects and certifications, with a live template preview and AI help. When
           you finish, scan it from the builder or bring the text back here.
         </p>
-        <Link to="/resumes/new" className={buttonVariants({ size: "sm" })}>
+        <Link to="/resumes/new" state={{ from: "/audits/new" }} className={buttonVariants({ size: "sm" })}>
           Open the resume builder →
         </Link>
       </div>
@@ -195,7 +197,7 @@ function ResumeSourceBody({ src, onText }: { src: ResumeSrc; onText: (text: stri
               const id = Number(raw);
               if (kind === "r") {
                 const r = await resumeApi.get(id);
-                onText(toPlainText(normalize(r.data)), `"${r.title}" filled in`);
+                onText(toPlainText(normalize(r.data)), `"${r.title}" filled in`, r.id);
               } else {
                 const audit = await api.getAudit(id);
                 const v = audit.versions[audit.versions.length - 1];
@@ -235,12 +237,18 @@ export default function NewAudit() {
   const [jdText, resumeText] = [watch("jd_text"), watch("resume_text")];
   const [jdLength, resumeLength] = [jdText?.length ?? 0, resumeText?.length ?? 0];
   const [jdReady, resumeReady] = [isReady(jdText), isReady(resumeText)];
-  const fill = (field: keyof FormValues, value: string) => setValue(field, value, { shouldValidate: true, shouldDirty: true });
+  const fill = useCallback(
+    (field: keyof FormValues, value: string) => setValue(field, value, { shouldValidate: true, shouldDirty: true }),
+    [setValue],
+  );
+  const canScan = useCanScan();
+  // The saved builder resume the text came from; sent only while the text is still exactly that resume's.
+  const [linked, setLinked] = useState<{ id: number; text: string } | null>(null);
 
   // The uploaded resume's layout checks (Resume health). Edits to the extracted text keep them, since the file is
   // still what gets sent; loading the sample or another upload replaces them.
   const [fileCheck, setFileCheck] = useState<FileCheck | null>(null);
-  const [resumeSrc, setResumeSrc] = useState<ResumeSrc>("upload");
+  const [resumeSrc, setResumeSrc] = useState<ResumeSrc>(canScan ? "upload" : "paste");
 
   // Other pages (Resume builder, Resume review, Suggested jobs) open New Audit pre-filled via router state.
   const location = useLocation();
@@ -251,17 +259,18 @@ export default function NewAudit() {
       fill("resume_text", prefill.resumeText);
       setResumeSrc("paste");
       setFileCheck(null);
+      setLinked(prefill.resumeId ? { id: prefill.resumeId, text: prefill.resumeText.trim() } : null);
     }
     if (prefill.jdTitle) fill("title", prefill.jdTitle);
     if (prefill.jdText) fill("jd_text", prefill.jdText);
+    // Clearing the state re-runs this effect with nothing to do, so each prefill is applied once.
     navigate(location.pathname, { replace: true, state: null });
-    // Runs once per navigation that carries state.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [location.state]);
+  }, [location.state, location.pathname, navigate, fill]);
 
   const onSubmit = async (values: FormValues) => {
     try {
-      const audit = await createAudit({ ...values, file_check: fileCheck });
+      const resumeId = linked && linked.text === values.resume_text ? linked.id : undefined;
+      const audit = await createAudit({ ...values, file_check: fileCheck, resume_id: resumeId });
       toast.success(`Scan complete: ${audit.versions[0]?.metrics.overall ?? 0}% overall match`);
       navigate(`/audits/${audit.id}`);
     } catch (error) {
@@ -274,6 +283,7 @@ export default function NewAudit() {
     fill("jd_text", SAMPLE_JD);
     fill("resume_text", SAMPLE_RESUME);
     setFileCheck(null);
+    setLinked(null);
   };
 
   return (
@@ -305,20 +315,23 @@ export default function NewAudit() {
                 </Chip>
               ))}
             </div>
-            {resumeSrc === "upload" && (
+            {resumeSrc === "upload" && !canScan && <ScanLockedNote className="text-sm text-slate-400 [&_a]:font-semibold [&_a]:text-indigo-300" />}
+            {resumeSrc === "upload" && canScan && (
               <FileDrop
                 label="Drop resume here, or click to browse"
                 onText={(text, _name, check) => {
                   fill("resume_text", text);
                   setFileCheck(check);
+                  setLinked(null);
                 }}
               />
             )}
             <ResumeSourceBody
               src={resumeSrc}
-              onText={(text, message) => {
+              onText={(text, message, resumeId) => {
                 fill("resume_text", text);
                 setFileCheck(null);
+                setLinked(resumeId ? { id: resumeId, text: text.trim() } : null);
                 toast.success(message);
               }}
             />
@@ -356,7 +369,7 @@ export default function NewAudit() {
               />
               <FieldError message={errors.title?.message} />
             </div>
-            <FileDrop label="Drop job description, or click to browse" onText={(text) => fill("jd_text", text)} />
+            {canScan && <FileDrop label="Drop job description, or click to browse" onText={(text) => fill("jd_text", text)} />}
             <div className="space-y-1.5">
               <div className="flex justify-between gap-2">
                 <Label htmlFor="jd_text">Job description</Label>
@@ -375,10 +388,11 @@ export default function NewAudit() {
         </Card>
       </div>
       <div className="mt-6 flex flex-col items-end gap-2">
-        <Button type="submit" size="lg" loading={isSubmitting}>
+        <Button type="submit" size="lg" loading={isSubmitting} disabled={!canScan}>
           {!isSubmitting && <ScanSearch aria-hidden />}
           {isSubmitting ? "Scanning…" : "Scan my resume"}
         </Button>
+        {!canScan && <ScanLockedNote className="text-sm text-slate-400 [&_a]:font-semibold [&_a]:text-indigo-300" />}
         {isSubmitting && (
           <p role="status" className="text-sm text-slate-400">
             Checking every requirement against your resume. This usually takes a second or two.

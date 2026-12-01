@@ -1,36 +1,63 @@
-import { ArrowLeft, Briefcase, FileSearch } from "lucide-react";
+import { ArrowLeft, Briefcase, FileSearch, UserX } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import { AuditTable } from "@/components/AuditTable";
 import { EmptyState, PageHeader } from "@/components/Layout";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Badge, Card, Skeleton } from "@/components/ui/primitives";
 import { ACCESS_LABEL, ACCESS_TONE, phoneText } from "@/lib/account";
-import { api, errorMessage } from "@/lib/api";
+import { ApiError, api, errorMessage } from "@/lib/api";
 import { SIDE_LABEL, userSides } from "@/lib/sides";
 import type { AdminUser, AdminUserInput, AuditSummary } from "@/lib/types";
 import { formatDate, scoreTone, toneText } from "@/lib/utils";
 import { useAuth } from "@/store/auth";
+
+/** Why a user couldn't be shown: an unknown id, or the error the API gave. */
+export function loadProblem(error: unknown): string {
+  if (error instanceof ApiError && error.status === 404) return "There's no user with this id. They may have been deleted.";
+  return errorMessage(error);
+}
+
+/** Shown instead of the page when the user can't be loaded, with a way back. */
+export function UserLoadFailed({ message }: { message: string }) {
+  return (
+    <EmptyState
+      heading="h1"
+      icon={<UserX />}
+      title="User not found"
+      body={message}
+      action={
+        <Link to="/admin/users" className={buttonVariants({ variant: "secondary", size: "sm" })}>
+          <ArrowLeft aria-hidden />
+          Back to User management
+        </Link>
+      }
+    />
+  );
+}
 
 /** One user's dashboard as an admin sees it: their account and every audit, each opening the full report. */
 export default function AdminUserDetail() {
   const id = Number(useParams().id);
   const [user, setUser] = useState<AdminUser | null>(null);
   const [audits, setAudits] = useState<AuditSummary[] | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
   const [savingRecruiter, setSavingRecruiter] = useState(false);
   const updateUser = useAuth((s) => s.updateUser);
 
   useEffect(() => {
+    setProblem(null);
     Promise.all([api.getUser(id), api.userAudits(id)])
       .then(([u, a]) => {
         setUser(u);
         setAudits(a);
       })
-      .catch((error) => toast.error(errorMessage(error)));
+      .catch((error) => setProblem(loadProblem(error)));
   }, [id]);
 
+  if (problem) return <UserLoadFailed message={problem} />;
   if (!user || !audits) return <Skeleton className="h-96 w-full" />;
 
   // Same admin update endpoint as the is_admin / is_member toggles in User management.

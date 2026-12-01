@@ -35,7 +35,7 @@ export const homeFor = (user: SideFields | null | undefined, stored: Side = "see
 /** Which side a path belongs to, or null for shared pages (profile, admin, home). */
 export function sideOfPath(pathname: string): Side | null {
   if (/^\/(hiring|hire)(\/|$)/.test(pathname)) return "employer";
-  if (/^\/(dashboard|resumes|audits|triage)(\/|$)/.test(pathname)) return "seeker";
+  if (/^\/(dashboard|resumes|audits|triage|openings)(\/|$)/.test(pathname)) return "seeker";
   return null;
 }
 

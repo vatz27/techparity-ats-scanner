@@ -336,6 +336,27 @@ class TestApi:
     def test_reads_saved_data_without_scan_quota(self, client, user_headers, monkeypatch):
         monkeypatch.setattr("app.limits.settings", replace(settings, daily_scan_quota=1))
         audit = create(client, user_headers)
-        assert client.post(f"/api/audits/{audit['id']}/rescan", headers=user_headers).status_code == 429
+        assert client.post(f"/api/audits/{audit['id']}/auto-merge", headers=user_headers).status_code == 429
         assert get_letter(client, user_headers, audit["id"]).status_code == 200
         assert len(client.get(f"/api/audits/{audit['id']}", headers=user_headers).json()["versions"]) == 1
+
+
+class TestRoleTitle:
+    """Bug: a JD opening with a sentence made that sentence the role ("apply for the We are looking for ... role")."""
+
+    SENTENCE_JD = (
+        "We are looking for a Platform Engineer with strong Kubernetes and Terraform experience to join our team.\n"
+        "Requirements\n- Kubernetes\n- Terraform\n- Kafka"
+    )
+
+    def test_an_old_saved_sentence_falls_back_to_the_audit_title(self):
+        metrics = {**semantic_metrics(), "domain": {"role_title": self.SENTENCE_JD.splitlines()[0], "fit": "same"}}
+        assert letter(metrics, jd=self.SENTENCE_JD, title="Platform Engineer")["role"] == "Platform Engineer"
+
+    def test_scans_use_the_audit_title_for_the_job_field(self, client, user_headers, monkeypatch):
+        monkeypatch.setattr("app.scanner.settings", replace(settings, scan_engine="semantic"))
+        audit = create(client, user_headers, jd=self.SENTENCE_JD, resume=RESUME)
+        domain = audit["versions"][0]["metrics"]["domain"]
+        assert (domain["role_title"], domain["jd_domain"]) == ("Lead Engineer", "Lead Engineer")
+        body = get_letter(client, user_headers, audit["id"]).json()
+        assert body["role"] == "Lead Engineer" and "apply for the Lead Engineer role" in body["text"]

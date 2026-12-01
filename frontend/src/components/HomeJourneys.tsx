@@ -1,6 +1,8 @@
 import { useState, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
 
+import { hasSide, userSides } from "@/lib/sides";
+import { useAuth } from "@/store/auth";
 
 type Journey = "seeker" | "employer";
 
@@ -52,7 +54,7 @@ const SEEKER_STEPS: Step[] = [
     icon: "💼",
     title: "Apply to jobs that fit",
     body: "Live jobs from free job boards, each scored against your resume. Apply in one click, audit against a posting, or triage many jobs at once.",
-    get: "Every application tracked in your Application Hub.",
+    get: "Every scan tracked in your Application Hub.",
     to: "/dashboard",
   },
 ];
@@ -75,7 +77,7 @@ const EMPLOYER_STEPS: Step[] = [
   {
     icon: "👥",
     title: "Find matching profiles",
-    body: "Platform resumes, resumes you imported and public profiles, each scored against the JD with matched, equivalent and missing skills.",
+    body: "Resumes job seekers chose to share with employers, and the resumes in your own pool, each scored against the JD with matched, equivalent and missing skills.",
     get: "A shortlist with reasons, not just names.",
     to: "/hiring/jobs/new",
   },
@@ -119,9 +121,9 @@ const MODULES: [string, string, string][] = [
 
 const TRUST: [string, string, string][] = [
   ["⚖", "Deterministic", "Same resume and job, same score, every time."],
-  ["🙈", "Blind by default", "Names and photos hidden until you shortlist."],
+  ["🙈", "Blind by default", "Employers see names only once they shortlist or contact someone."],
   ["🚫", "No auto-reject", "Every candidate stays visible; people decide."],
-  ["🔒", "Private data", "Uploaded resumes are deleted after 180 days."],
+  ["🔒", "Private data", "Resumes employers upload are deleted after 180 days. Yours stay until you delete them."],
   ["🧾", "Explainable", "Every score links to the line behind it."],
 ];
 
@@ -140,13 +142,16 @@ const FAQ: [string, string][] = [
   ],
   [
     "What happens when my free trial ends?",
-    "Your saved resumes and reports stay readable and downloadable. New scans, AI fixes and template changes need a membership.",
+    "Your saved resumes and reports stay readable and downloadable, and you can still edit resumes and change templates. New scans, uploads and AI fixes need a membership.",
   ],
 ];
 
 /** Port of the preview's homeJourneys(): six steps per side, the twelve modules, the trust strip and the FAQ. */
 export function HomeJourneys() {
-  const [tab, setTab] = useState<Journey>("seeker");
+  const user = useAuth((s) => s.user);
+  // An employer-only account opens on the employer journey; "Open this step" shows only for the account's own sides.
+  const [tab, setTab] = useState<Journey>(() => (userSides(user).join() === "employer" ? "employer" : "seeker"));
+  const canOpen = !user || hasSide(user, tab);
   const steps = tab === "seeker" ? SEEKER_STEPS : EMPLOYER_STEPS;
   const circle = { width: 34, height: 34, borderRadius: "50%", background: "var(--pv-primary)", display: "grid", placeItems: "center", fontWeight: 800, flex: "none" } as const;
 
@@ -179,9 +184,11 @@ export function HomeJourneys() {
             <div className="small" style={{ marginTop: "auto", padding: "8px 10px", borderRadius: 8, background: "rgba(30,27,75,.45)", color: "#c7d2fe" }}>
               <b>You get:</b> {st.get}
             </div>
-            <Link className="small" to={st.to}>
-              Open this step →
-            </Link>
+            {canOpen && (
+              <Link className="small" to={st.to}>
+                Open this step →
+              </Link>
+            )}
           </div>
         ))}
       </div>

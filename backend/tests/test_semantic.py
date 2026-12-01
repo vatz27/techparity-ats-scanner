@@ -189,6 +189,30 @@ class TestParsing:
         assert importance["Kubernetes"] == "must"
         assert importance["Terraform"] == "nice"
 
+    @pytest.mark.parametrize(
+        "jd",
+        [
+            "We need a backend engineer with 5+ years of Python, Django and PostgreSQL experience building APIs.",
+            "Requirements: 5+ years of Python, Django and PostgreSQL",
+            "Looking for a backend developer skilled in Python, Django and PostgreSQL to build our payment APIs",
+        ],
+    )
+    def test_a_one_paragraph_jd_keeps_its_requirements(self, jd):
+        musts = {r.label for r in parse_jd(jd).requirements if r.importance == "must"}
+        assert {"Python", "Django", "PostgreSQL"} <= musts
+
+    def test_a_short_first_line_is_only_the_title(self):
+        parsed = parse_jd("Senior Backend Engineer\nRequirements\n- Python")
+        assert parsed.title == "Senior Backend Engineer"
+        assert [r.label for r in parsed.requirements] == ["Python"]
+
+    def test_a_section_word_before_a_colon_is_the_section_not_a_requirement(self):
+        jd = "Backend Engineer\nRequirements: 5+ years of Python\nNice to have: Go and Kubernetes, 2 years of Rust"
+        found = {r.label: (r.importance, r.years) for r in parse_jd(jd).requirements}
+        assert "Requirements" not in found and "Nice to have" not in found
+        assert found["5+ years of Python"] == ("must", 5)
+        assert found["Go"][0] == found["Kubernetes"][0] == "nice"
+
     def test_units_remember_their_source_line(self):
         resume = parse_resume("Asha\n\n- Led a team\n- Led a team\nShort. Too short.")
         assert resume.units == ["Asha", "Led a team", "Short. Too short."]

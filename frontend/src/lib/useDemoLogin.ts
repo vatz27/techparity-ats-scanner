@@ -63,7 +63,7 @@ export function useDemoLogin() {
     if (!DEMO) return;
     setLoading(true);
     try {
-      const user = await devLogin(DEMO.admin.email, DEMO.admin.name);
+      const { user } = await devLogin(DEMO.admin.email, DEMO.admin.name);
       toast.success(`Signed in as ${user.name}`);
       navigate("/dashboard");
     } catch (error) {

@@ -4,10 +4,23 @@ import { toast } from "sonner";
 
 import { FitRingPv, Modal, fmtD } from "@/components/pv";
 import { errorMessage } from "@/lib/api";
-import { DEFAULT_EMAIL_BODY, EMAIL_PLACEHOLDERS, fillTemplate, highlightParts, wordCount } from "@/lib/hiring";
+import {
+  DEFAULT_EMAIL_BODY,
+  EMAIL_PLACEHOLDERS,
+  LOG_MODE_NOTE,
+  canEmail,
+  emailResultMessage,
+  fillTemplate,
+  fixable,
+  highlightParts,
+  jobStatusLabel,
+  profileName,
+  wordCount,
+} from "@/lib/hiring";
 import { hiringApi } from "@/lib/hiringApi";
 import type { HiringJob, HiringReview, HiringSuggestion, SuggestedProfile } from "@/lib/hiringTypes";
 import { useAuth } from "@/store/auth";
+import { useTalent } from "@/store/talent";
 
 import { STATUS_CLASS } from "./HiringDashboard";
 
@@ -54,6 +67,7 @@ export default function JobReview() {
   const jobId = Number(useParams().id);
   const navigate = useNavigate();
   const user = useAuth((s) => s.user);
+  const blind = useTalent((s) => s.blind);
   const [params, setParams] = useSearchParams();
   const t = params.get("tab") as Tab | null;
   const tab: Tab = t && TABS.includes(t) ? t : "ai";
@@ -62,6 +76,8 @@ export default function JobReview() {
   const [J, setJ] = useState<HiringJob | null>(null);
   const [review, setReview] = useState<HiringReview | null>(null);
   const [profiles, setProfiles] = useState<SuggestedProfile[]>([]);
+  const [emailMode, setEmailMode] = useState<"smtp" | "log" | null>(null);
+  const [reviewError, setReviewError] = useState<string | null>(null);
   const [tailored, setTailored] = useState("");
   const [threshold, setThreshold] = useState<(typeof THRESHOLDS)[number]>(0);
   const [sendTo, setSendTo] = useState<SuggestedProfile | null>(null);
@@ -78,28 +94,43 @@ export default function JobReview() {
   });
 
   const loadProfiles = useCallback(() => {
-    hiringApi.profiles(jobId).then((o) => setProfiles(o.profiles), (e) => toast.error(errorMessage(e)));
+    hiringApi.profiles(jobId).then(
+      (o) => {
+        setProfiles(o.profiles);
+        setEmailMode(o.email_mode);
+      },
+      // One id for every job-page error, so a refused job (e.g. trial ended) shows one toast, not one per call.
+      (e) => toast.error(errorMessage(e), { id: "job-review" }),
+    );
   }, [jobId]);
 
   useEffect(() => {
     let live = true;
-    hiringApi
-      .get(jobId)
-      .then((j) => {
+    hiringApi.get(jobId).then(
+      (j) => {
         if (!live) return;
         setJ(j);
         setEm((e) => (e.company ? e : { ...e, company: j.client ?? "" }));
-        return hiringApi.review(jobId).then((r) => {
-          if (!live) return;
-          setReview(r);
-          setTailored(r.tailored_jd);
-        });
-      })
-      .catch((e) => {
-        toast.error(errorMessage(e));
+        // Only once the job loaded: a bad job id gives one "not found" toast, not one per call.
+        hiringApi.review(jobId).then(
+          (r) => {
+            if (!live) return;
+            setReview(r);
+            setTailored(r.tailored_jd);
+          },
+          (e) => {
+            if (!live) return;
+            setReviewError(errorMessage(e));
+            toast.error(errorMessage(e), { id: "job-review" });
+          },
+        );
+        loadProfiles();
+      },
+      (e) => {
+        toast.error(errorMessage(e), { id: "job-review" });
         navigate("/hiring", { replace: true });
-      });
-    loadProfiles();
+      },
+    );
     return () => {
       live = false;
     };
@@ -127,7 +158,7 @@ export default function JobReview() {
     setBusy(true);
     try {
       applied(await hiringApi.applyFixes(jobId, s ? [s.id] : []));
-      toast(s ? `Applied: ${s.title}` : "Applied all fixes — reviewing again");
+      toast(s ? `Applied: ${s.title}` : "Applied the available fixes — reviewing again");
     } catch (e) {
       toast.error(errorMessage(e));
     } finally {
@@ -148,10 +179,12 @@ export default function JobReview() {
     }
   };
 
+  // Filled the same way the server fills the email it sends (company, skills, first name).
+  const company = em.company.trim() || J?.client || user?.name || "";
   const vars = (p: SuggestedProfile | null) => ({
-    candidate: p?.name ?? "Candidate",
+    candidate: p ? p.name || "there" : "Candidate",
     role: J?.role ?? "",
-    company: em.company,
+    company,
     location: J?.location ?? "",
     matched: p?.matched ?? [],
     from_name: em.from_name,
@@ -161,8 +194,15 @@ export default function JobReview() {
     if (!sendTo) return;
     setBusy(true);
     try {
-      await hiringApi.email(jobId, { key: sendTo.key, subject: fillTemplate(em.subject, vars(sendTo)), body: em.body, from_name: em.from_name, reply_to: em.reply_to });
-      toast(`Email sent to ${sendTo.name} · added to your candidate pool as Contacted`);
+      const out = await hiringApi.email(jobId, {
+        key: sendTo.key,
+        subject: em.subject,
+        body: em.body,
+        from_name: em.from_name,
+        reply_to: em.reply_to,
+        company,
+      });
+      toast(emailResultMessage(sendTo.name, out));
       setProfiles((all) => all.map((p) => (p.key === sendTo.key ? { ...p, contacted: true } : p)));
       setSendTo(null);
       hiringApi.get(jobId).then(setJ, () => undefined);
@@ -176,22 +216,24 @@ export default function JobReview() {
   if (!J) return <p className="muted">Loading…</p>;
 
   const sug = review?.suggestions ?? [];
+  const canFix = fixable(sug);
+  const emailOk = canEmail(J);
   const words = review?.words ?? wordCount(J.jd_text);
   const q = review?.quality ?? J.quality ?? 0;
   const best = profiles[0];
   const shown = profiles.filter((p) => p.fit >= threshold);
   const preview = profiles.find((p) => p.email) ?? null;
 
-  let body: ReactNode = <p className="muted">Reviewing the JD…</p>;
+  let body: ReactNode = <p className="muted">{reviewError ?? "Reviewing the JD…"}</p>;
   if (review && tab === "ai") {
     body = (
       <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1.5fr) minmax(0,1fr)", gap: 20 }} className="rvw">
         <div>
           <div className="row between">
             <b style={{ color: "#fff" }}>How to improve this JD</b>
-            {sug.length > 0 && (
+            {canFix.length > 0 && (
               <button type="button" className="btn cyan sm" disabled={busy} onClick={() => void fix(null)}>
-                ✨ Fix all ({sug.length})
+                ✨ Fix all ({canFix.length})
               </button>
             )}
           </div>
@@ -205,9 +247,11 @@ export default function JobReview() {
                       <span className={`badge ${SEV_BADGE[s.severity]}`}>{SEV_LABEL[s.severity]}</span>
                       <b style={{ color: "#fff" }}>{s.title}</b>
                     </div>
-                    <button type="button" className="btn sec sm" disabled={busy} onClick={() => void fix(s)}>
-                      Apply fix
-                    </button>
+                    {s.fixes.length > 0 && (
+                      <button type="button" className="btn sec sm" disabled={busy} onClick={() => void fix(s)}>
+                        Apply fix
+                      </button>
+                    )}
                   </div>
                   <p className="small muted" style={{ margin: "6px 0" }}>
                     {s.desc}
@@ -315,7 +359,7 @@ export default function JobReview() {
             </div>
             <div className="fld">
               <label className="lbl" htmlFor="em-fe">
-                From email (replies go here)
+                Reply-to email (replies go here)
               </label>
               <input className="inp" id="em-fe" value={em.reply_to} placeholder="you@company.com" onChange={(e) => setEmail({ reply_to: e.target.value })} />
             </div>
@@ -341,12 +385,13 @@ export default function JobReview() {
           <p className="xs muted" style={{ margin: 0 }}>
             Placeholders: {EMAIL_PLACEHOLDERS.join(" ")}
           </p>
+          {emailMode === "log" && <div className="amberbox small">{LOG_MODE_NOTE}: emails you send here are not delivered.</div>}
         </div>
         <div>
-          <b style={{ color: "#fff" }}>Preview for {preview?.name ?? "a candidate"}</b>
+          <b style={{ color: "#fff" }}>Preview for {preview ? profileName(preview, blind) : "a candidate"}</b>
           <div className="entry small" style={{ marginTop: 10, lineHeight: 1.7 }}>
             <div>
-              <span className="muted">From:</span> {em.from_name} &lt;{em.reply_to}&gt;
+              <span className="muted">From:</span> {em.from_name} · <span className="muted">Reply-to:</span> {em.reply_to}
             </div>
             <div>
               <span className="muted">To:</span> {preview?.email ?? "—"}
@@ -415,7 +460,8 @@ export default function JobReview() {
           <div>
             <b style={{ color: "#fff" }}>🏢 Your candidates and suggested profiles ({profiles.length})</b>
             <p className="xs muted" style={{ margin: "2px 0 0" }}>
-              Platform resumes, your imported resumes and public profiles, scored against this JD. Sending an email adds the person to your candidate pool.
+              TechParity resumes whose owners opted in to employers, plus your own candidate pool, scored against this JD with the Talent Match engine. Sending an
+              email adds the person to your candidate pool.
             </p>
           </div>
           <div className="row" style={{ gap: 6 }}>
@@ -432,7 +478,7 @@ export default function JobReview() {
               <FitRingPv value={c.fit} />
               <div style={{ minWidth: 0 }}>
                 <div className="row" style={{ gap: 6 }}>
-                  <b style={{ color: "#fff" }}>{c.name}</b>
+                  <b style={{ color: "#fff" }}>{profileName(c, blind)}</b>
                   {c === best && <span className="badge b-good">★ Best match</span>}
                   <span className="badge">{c.source === "platform" ? "Platform" : "Your pool"}</span>
                   {c.contacted && <span className="badge b-cyan">✓ Contacted · in your pool</span>}
@@ -463,10 +509,12 @@ export default function JobReview() {
                     <Link className="btn sec sm" to={`/hire/candidates?job=${J.id}`}>
                       View in pool
                     </Link>
-                  ) : (
+                  ) : emailOk ? (
                     <button type="button" className="btn cyan sm" onClick={() => setSendTo(c)}>
                       ➤ Send email
                     </button>
+                  ) : (
+                    <span className="xs muted">{J.status === "Completed" ? "Job completed" : "Job expired"}</span>
                   )
                 ) : (
                   <span className="xs muted">No public email</span>
@@ -491,7 +539,7 @@ export default function JobReview() {
           <span className="badge b-cyan">Employer</span>
           {J.client && <span className="small muted">🏢 {J.client}</span>}
           <span className="small muted">📍 {J.location}</span>
-          <span className={`badge ${STATUS_CLASS[J.status] ?? ""}`}>{J.status || "Draft"}</span>
+          <span className={`badge ${STATUS_CLASS[jobStatusLabel(J)] ?? ""}`}>{jobStatusLabel(J)}</span>
           {J.expiry_date && <span className="small muted">Expires {fmtD(J.expiry_date)}</span>}
           {J.years ? <span className="small muted">{J.years}+ yrs</span> : null}
           <span className="small muted">
@@ -548,7 +596,7 @@ export default function JobReview() {
           <div style={{ fontSize: 20 }}>👥</div>
           <b style={{ color: "#fff" }}>{profiles.filter((c) => c.fit >= 80).length} strong match (80%+)</b>
           <div className="xs muted">
-            {profiles.length} suggested{best ? ` · best: ${best.name} ${best.fit}%` : ""} →
+            {profiles.length} suggested{best ? ` · best: ${profileName(best, blind)} ${best.fit}%` : ""} →
           </div>
         </a>
       </div>
@@ -579,17 +627,19 @@ export default function JobReview() {
       <Modal open={!!sendTo} onClose={() => setSendTo(null)}>
         {sendTo && (
           <>
-            <h3>Send email to {sendTo.name}?</h3>
+            <h3>Send email to {profileName(sendTo, blind)}?</h3>
             <p className="cd">
-              From {em.from_name} &lt;{em.reply_to}&gt; · To {sendTo.email}
+              From {em.from_name} · Reply-to {em.reply_to} · To {sendTo.email}
             </p>
+            {emailMode === "log" && <div className="amberbox small">{LOG_MODE_NOTE}: it won't reach {profileName(sendTo, blind)}.</div>}
             <div className="entry small" style={{ marginTop: 10, whiteSpace: "pre-wrap", lineHeight: 1.7 }}>
               <b>{fillTemplate(em.subject, vars(sendTo))}</b>
               {"\n\n"}
               {fillTemplate(em.body, vars(sendTo))}
             </div>
             <div className="cyanbox" style={{ marginTop: 12 }}>
-              After sending, {sendTo.name} is added to your candidate pool for this job with status <b>Contacted</b>.
+              After sending, this person is in your candidate pool. Someone new is added for this job as <b>Contacted</b>; someone already in your pool keeps their
+              status and job.
             </div>
             <div className="row end" style={{ marginTop: 14 }}>
               <button type="button" className="btn out" onClick={() => setSendTo(null)}>

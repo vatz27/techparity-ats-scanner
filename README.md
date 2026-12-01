@@ -29,6 +29,7 @@ To run the two halves separately:
 
 ```bash
 cd backend && python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+ENV=dev .venv/bin/alembic upgrade head
 ENV=dev SECRET_KEY=change-me .venv/bin/uvicorn app.main:app --reload --port 8000
 
 cd frontend && npm install && npm run dev
@@ -267,7 +268,7 @@ in a dev `ENV` only), or point `GOOGLE_DISCOVERY_URL` at a fake OpenID provider.
 | GET | `/api/auth/providers` (`providers`: `id`, `name`, `login_url` of each configured provider; `dev_login`) | anyone |
 | GET | `/api/auth/{provider}/login?next=/path` (302 to the provider; `next` must be a same-site path, default `/dashboard`) | anyone |
 | GET | `/api/auth/{provider}/callback` (302 to `next`, or `/profile?welcome=1` for a new account, with the session cookie; or `/login?error=<code>`) | the provider |
-| POST | `/api/auth/dev/login` (`email`, optional `name`; 204 with the session cookie. 404 unless `DEV_LOGIN=true` in dev) | anyone, dev only |
+| POST | `/api/auth/dev/login` (`email`, optional `name`; 200 `{created}` with the session cookie, `created` true for a new account. 404 unless `DEV_LOGIN=true` in dev) | anyone, dev only |
 | GET | `/api/health` (engine in use, `demo_mode`) | anyone |
 | GET | `/api/audits` (your own audits only) | signed in |
 | POST | `/api/audits` (scan as v1.0; counts against `DAILY_SCAN_QUOTA`; optional `file_check` from the upload, for Resume health) | signed in |
@@ -277,7 +278,6 @@ in a dev `ENV` only), or point `GOOGLE_DISCOVERY_URL` at a fake OpenID provider.
 | GET | `/api/audits/{id}/versions/{label}/cover-letter` (draft from the saved scan: quotes only resume lines that prove a met or equivalent requirement, never a missing one, a No answer or a Truth Guard flag; no scan, no quota) | owner |
 | PUT | `/api/audits/{id}/answers` (Skill Check-in answers: yes, some or no per requirement; no new version) | owner |
 | POST | `/api/triage/scan` (one JD against `resume_text` or `audit_id` + `version_label`; saves nothing; `DAILY_TRIAGE_QUOTA`) | signed in |
-| GET | `/api/kb?q=&category=` | signed in |
 | POST | `/api/files/text` (multipart `file`; counts against `DAILY_UPLOAD_QUOTA`; returns the text and the file's layout checks as `file_check`) | signed in |
 | GET / PATCH | `/api/admin/users`, `/api/admin/users/{id}` (PATCH can't change the email once a Google sign-in is linked: 409) | admin |
 | POST | `/api/admin/users` (invite by email, no password; linked at their first Google sign-in) | admin |
@@ -324,10 +324,33 @@ cd frontend && npm run typecheck && npm test && npm run build
 | `DAILY_UPLOAD_QUOTA` | `40` | per user per UTC day |
 | `DAILY_TRIAGE_QUOTA` | `60` | per user per UTC day, one per job description |
 | `MAX_VERSIONS_PER_AUDIT` | `50` | then the API asks you to start a new audit |
+| `AI_CACHE_MAX_AGE_DAYS` | `30` | the daily cleanup deletes cached Claude results older than this |
+| `CLEANUP_INTERVAL_HOURS` | `24` | how often the API runs the cleanup (expired sessions and talent resumes, old Claude results); `0` turns it off, e.g. to run `python -m app.cleanup` from cron instead |
+
+## Database schema (Alembic)
+
+The schema is built and changed only by the migrations in `backend/migrations` (Alembic). The API never changes it:
+at startup it checks the database is at the newest migration and refuses to start otherwise. So upgrading is a deploy
+step, run before the new code starts:
+
+```bash
+cd backend
+sqlite3 techparity.db ".backup techparity-$(date +%Y%m%d-%H%M).db"   # or pg_dump: always back up first
+.venv/bin/alembic upgrade head
+```
+
+`dev.sh` and `e2e/run_e2e.sh` run `alembic upgrade head` themselves. To change the schema, edit `app/models.py`, then
+`alembic revision -m "what changes"` and write the upgrade (`--autogenerate` drafts it; read it before trusting it).
+On SQLite the migrations run in batch mode with foreign keys off (dropping a parent table would otherwise cascade);
+`PRAGMA foreign_key_check` must be clean afterwards. The tests build their schema with `create_all` for speed and
+`tests/test_migrations.py` checks the migrations build the same one.
+
+The API connects to SQLite with `PRAGMA foreign_keys=ON` (so `ON DELETE CASCADE` / `SET NULL` really run),
+`journal_mode=WAL` and a 5 s `busy_timeout`. With WAL, copy the database with `sqlite3 … ".backup …"`, not `cp`.
 
 ## Before production
 
-- Replace `create_all` with Alembic migrations. Until then, startup only adds new nullable columns (`add_new_columns`).
+- Run `alembic upgrade head` (after a backup) as a deploy step before starting the new API; see Database schema.
 - Serve `frontend/dist` and the API behind one origin with HTTPS.
 - Behind a reverse proxy, run uvicorn with `--proxy-headers --forwarded-allow-ips=<proxy ip>`. Otherwise every
   request appears to come from the proxy and the per-IP sign-in limit applies to everyone at once.

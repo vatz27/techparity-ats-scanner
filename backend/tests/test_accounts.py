@@ -4,9 +4,8 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select
 
-from app import app_settings
 from app.db import SessionLocal
-from app.models import User, UserIdentity, UserSession, find_user_by_email
+from app.models import UserIdentity, UserSession, find_user_by_email
 from app.seed import RESUME_V1, SAMPLE_JD
 from tests.conftest import headers_for
 
@@ -60,7 +59,7 @@ class TestAdminInvite:
         invite(client, admin_headers, name="Added Person", password="ignored-now")
         with SessionLocal() as db:
             user = find_user_by_email(db, "new@example.com")
-            assert (user.name, user.password_hash) == ("Added Person", "")
+            assert user.name == "Added Person"
             assert not db.scalar(select(func.count(UserSession.id)).where(UserSession.user_id == user.id))
 
     def test_trial_length_follows_the_setting(self, client, admin_headers):
@@ -224,27 +223,6 @@ class TestTrialExpiry:
         assert scan(client, user_headers).status_code == 201
         self.expire("alex.engineer@example.com")
         assert scan(client, admin_headers).status_code == 201
-
-    def test_bootstrap_backfills_expiry(self, client):
-        # ADMIN_EMAILS is applied at a verified Google sign-in now, not at startup (see the SSO tests).
-        with SessionLocal() as db:
-            sarah = find_user_by_email(db, "sarah@cyber.io")
-            sarah.expiry_date = None
-            db.commit()
-            app_settings.bootstrap_accounts(db)
-            sarah = db.get(User, sarah.id)
-            assert not sarah.is_admin
-            assert sarah.expires_at == (sarah.created_at.replace(tzinfo=UTC) + timedelta(days=7))
-
-    def test_no_end_date_set_by_an_admin_survives_a_restart(self, client, admin_headers):
-        with SessionLocal() as db:
-            app_settings.bootstrap_accounts(db)  # the first startup's one-time backfill
-        sarah = users_by_name(client, admin_headers)["Sarah Chen"]
-        response = client.patch(f"/api/admin/users/{sarah['id']}", json={"expiry_date": None}, headers=admin_headers)
-        assert response.json()["expiry_date"] is None
-        with SessionLocal() as db:
-            app_settings.bootstrap_accounts(db)  # a restart
-            assert find_user_by_email(db, "sarah@cyber.io").expiry_date is None
 
 
 class TestHelpBot:

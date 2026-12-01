@@ -28,11 +28,6 @@ def _hash(raw_token: str) -> str:
     return hashlib.sha256(raw_token.encode()).hexdigest()
 
 
-def _aware(value: datetime) -> datetime:
-    # SQLite drops the timezone on read; stored times are UTC.
-    return value if value.tzinfo else value.replace(tzinfo=UTC)
-
-
 def _ttl() -> timedelta:
     return timedelta(hours=settings.session_ttl_hours)
 
@@ -97,11 +92,11 @@ def session_user(db: Session, raw_token: str | None) -> User | None:
     if row is None:
         return None
     now = datetime.now(UTC)
-    if _aware(row.expires_at) <= now:
+    if row.expires_at <= now:
         db.delete(row)
         db.commit()
         return None
-    if now - _aware(row.last_seen_at) >= LAST_SEEN_INTERVAL:
+    if now - row.last_seen_at >= LAST_SEEN_INTERVAL:
         row.last_seen_at = now
         db.commit()
     return row.user

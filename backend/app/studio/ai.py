@@ -74,8 +74,12 @@ class _Letter(BaseModel):
 def improve(kind: str, data: dict, index: int | None) -> dict:
     """{before, after, mode}. Raises ValueError for a bad experience index."""
     if kind == "summary":
-        out = _call(SYSTEM, f"Rewrite the professional summary (35–90 words, 2–4 sentences) for this resume. Career "
-                            f"level: {infer_level(data)}.\n\nResume JSON:\n{_resume_json(data)}", _Summary)  # fmt: skip
+        out = _call(
+            SYSTEM,
+            f"Rewrite the professional summary (35–90 words, 2–4 sentences) for this resume. Career "
+            f"level: {infer_level(data)}.\n\nResume JSON:\n{_resume_json(data)}",
+            _Summary,
+        )
         after = out.summary if out else rules.improve_summary(data)
         return {"before": plain(data.get("summary")), "after": after, "mode": "claude" if out else "rules"}
 
@@ -87,18 +91,25 @@ def improve(kind: str, data: dict, index: int | None) -> dict:
         before = lines_of(entry.get("bullets"))
         if not before:
             raise ValueError("Add a bullet to this experience first")
-        out = _call(SYSTEM, f"Improve these resume bullets for the role '{plain(entry.get('role'))}' at "
-                            f"'{plain(entry.get('company'))}'. Return the same number of bullets in the same order."
-                            "\n\nBullets:\n" + "\n".join(f"- {b}" for b in before), _Bullets)  # fmt: skip
+        out = _call(
+            SYSTEM,
+            f"Improve these resume bullets for the role '{plain(entry.get('role'))}' at "
+            f"'{plain(entry.get('company'))}'. Return the same number of bullets in the same order."
+            "\n\nBullets:\n" + "\n".join(f"- {b}" for b in before),
+            _Bullets,
+        )
         ok = out is not None and len(out.bullets) == len(before)
         after = out.bullets if ok else [rules.improve_bullet(b) for b in before]
         return {"before": before, "after": after, "mode": "claude" if ok else "rules"}
 
     if kind == "skills":
         have = {s.lower() for s in lines_of(data.get("skills"))}
-        out = _call(SYSTEM, "Suggest up to 8 additional skills this person very likely has, judging only from their "
-                            "experience, projects and education. Do not repeat existing skills.\n\nResume JSON:\n"
-                            + _resume_json(data), _Skills)  # fmt: skip
+        out = _call(
+            SYSTEM,
+            "Suggest up to 8 additional skills this person very likely has, judging only from their "
+            "experience, projects and education. Do not repeat existing skills.\n\nResume JSON:\n" + _resume_json(data),
+            _Skills,
+        )
         suggested = out.skills if out else rules.suggest_skills(data)
         after = [s for s in dict.fromkeys(plain(x).strip() for x in suggested) if s and s.lower() not in have][:8]
         return {"before": lines_of(data.get("skills")), "after": after, "mode": "claude" if out else "rules"}
@@ -183,10 +194,14 @@ class _Resume(BaseModel):
 
 def extract_resume(text: str) -> tuple[dict, str]:
     """Structured resume data from resume text: (data, "claude" | "rules")."""
-    out = _call("You convert resumes into structured JSON accurately. Dates are YYYY-MM or YYYY, empty if unknown.",
-                "Extract this resume into the JSON structure. Copy the person's own wording; do not add anything "
-                "that is not in the text. Use empty strings or empty lists for missing fields.\n\n<resume>\n"
-                + text[:60000] + "\n</resume>", _Resume)  # fmt: skip
+    out = _call(
+        "You convert resumes into structured JSON accurately. Dates are YYYY-MM or YYYY, empty if unknown.",
+        "Extract this resume into the JSON structure. Copy the person's own wording; do not add anything "
+        "that is not in the text. Use empty strings or empty lists for missing fields.\n\n<resume>\n"
+        + text[:60000]
+        + "\n</resume>",
+        _Resume,
+    )
     if out is not None:
         data = rules.blank_data()
         data.update(out.model_dump())
@@ -199,9 +214,13 @@ def extract_resume(text: str) -> tuple[dict, str]:
 
 
 def cover_letter(data: dict, company: str, role: str) -> dict:
-    out = _call(SYSTEM, f"Write a concise cover letter (180–260 words) for the role '{role or 'the open role'}' at "
-                        f"'{company or '[Company]'}' using only facts from this resume. Plain text, no markdown."
-                        f"\n\n{_resume_json(data)}", _Letter)  # fmt: skip
+    out = _call(
+        SYSTEM,
+        f"Write a concise cover letter (180–260 words) for the role '{role or 'the open role'}' at "
+        f"'{company or '[Company]'}' using only facts from this resume. Plain text, no markdown."
+        f"\n\n{_resume_json(data)}",
+        _Letter,
+    )
     if out is not None and out.text.strip():
         return {"text": out.text.strip(), "mode": "claude"}
     return {"text": rules.cover_letter(data, company, role), "mode": "rules"}

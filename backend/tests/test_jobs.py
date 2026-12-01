@@ -7,24 +7,49 @@ from tests.test_resumes import DATA, create, employer_only
 
 HIMALAYAS = {
     "jobs": [
-        {"title": "Senior Backend Engineer (Python)", "companyName": "Globex", "companyLogo": "https://x/logo.png",
-         "locationRestrictions": ["India"], "applicationLink": "https://himalayas.app/jobs/1",
-         "pubDate": 1764460800, "minSalary": 50000, "maxSalary": 70000, "currency": "USD",
-         "categories": ["Engineering"], "seniority": ["Senior"],
-         "description": "<p>Build services in Python with Kafka, PostgreSQL, Docker and Kubernetes. 5+ years.</p>"},
-        {"title": "Python Developer", "companyName": "Evil", "applicationLink": "javascript:alert(1)",
-         "locationRestrictions": [], "description": "Python"},
+        {
+            "title": "Senior Backend Engineer (Python)",
+            "companyName": "Globex",
+            "companyLogo": "https://x/logo.png",
+            "locationRestrictions": ["India"],
+            "applicationLink": "https://himalayas.app/jobs/1",
+            "pubDate": 1764460800,
+            "minSalary": 50000,
+            "maxSalary": 70000,
+            "currency": "USD",
+            "categories": ["Engineering"],
+            "seniority": ["Senior"],
+            "description": "<p>Build services in Python with Kafka, PostgreSQL, Docker and Kubernetes. 5+ years.</p>",
+        },
+        {
+            "title": "Python Developer",
+            "companyName": "Evil",
+            "applicationLink": "javascript:alert(1)",
+            "locationRestrictions": [],
+            "description": "Python",
+        },
     ]
-}  # fmt: skip
+}
 REMOTIVE = {
     "jobs": [
-        {"title": "Python Data Engineer", "company_name": "Initech", "candidate_required_location": "Worldwide",
-         "url": "https://remotive.com/jobs/2", "publication_date": "2026-11-20T10:00:00",
-         "tags": ["python", "spark"], "description": "Python, Spark and Airflow on AWS."},
-        {"title": "Account Manager", "company_name": "Sales Co", "candidate_required_location": "Worldwide",
-         "url": "https://remotive.com/jobs/3", "description": "Sell things."},
+        {
+            "title": "Python Data Engineer",
+            "company_name": "Initech",
+            "candidate_required_location": "Worldwide",
+            "url": "https://remotive.com/jobs/2",
+            "publication_date": "2026-11-20T10:00:00",
+            "tags": ["python", "spark"],
+            "description": "Python, Spark and Airflow on AWS.",
+        },
+        {
+            "title": "Account Manager",
+            "company_name": "Sales Co",
+            "candidate_required_location": "Worldwide",
+            "url": "https://remotive.com/jobs/3",
+            "description": "Sell things.",
+        },
     ]
-}  # fmt: skip
+}
 
 
 @pytest.fixture
@@ -66,8 +91,22 @@ class TestSearch:
         assert sources["Himalayas"]["ok"] is True and sources["Himalayas"]["count"] == 2
         assert {link["name"] for link in out["links"]} >= {"LinkedIn Jobs", "Indeed", "Naukri"}
         job = next(j for j in out["jobs"] if j["source"] == "Himalayas")
-        assert set(job) >= {"id", "source", "title", "company", "location", "remote", "url", "posted_at", "salary",
-                            "tags", "level", "snippet", "logo", "fit"}  # fmt: skip
+        assert set(job) >= {
+            "id",
+            "source",
+            "title",
+            "company",
+            "location",
+            "remote",
+            "url",
+            "posted_at",
+            "salary",
+            "tags",
+            "level",
+            "snippet",
+            "logo",
+            "fit",
+        }
         assert job["fit"] is None and job["salary"] == "USD 50,000–70,000" and "text" not in job
 
     def test_only_search_terms_leave_the_server(self, client, user_headers, boards):

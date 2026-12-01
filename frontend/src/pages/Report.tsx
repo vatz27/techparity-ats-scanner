@@ -36,6 +36,7 @@ import { EmptyState, PageHeader } from "@/components/Layout";
 import { LiftPlan } from "@/components/LiftPlan";
 import { NextActionCard } from "@/components/NextActionCard";
 import { ProgressCard } from "@/components/Progress";
+import { ScanLockedNote, useCanScan } from "@/components/resume/access";
 import { ReportResumeSections } from "@/components/resume/ReportSections";
 import { ResumeHealth } from "@/components/ResumeHealth";
 import { ScoreSummary } from "@/components/ScoreSummary";
@@ -94,9 +95,9 @@ const CAUSE: Record<EditSource, string> = { checkin: "Check-in", bridge: "Bridge
 // Requirement-based engines (Claude or the local semantic engine) share one report layout.
 const isAi = (m: Metrics) => m.engine === "ai" || m.engine === "semantic";
 
-function EngineNotice({ m, isLatest, onRescan, busy }: { m: Metrics; isLatest: boolean; onRescan: () => void; busy: boolean }) {
+function EngineNotice({ m, isLatest, onRescan, busy, canScan }: { m: Metrics; isLatest: boolean; onRescan: () => void; busy: boolean; canScan: boolean }) {
   const rescan = isLatest && (
-    <Button variant="secondary" size="sm" onClick={onRescan} loading={busy}>
+    <Button variant="secondary" size="sm" onClick={onRescan} loading={busy} disabled={!canScan}>
       {!busy && <RefreshCw aria-hidden />}
       Re-scan
     </Button>
@@ -461,6 +462,7 @@ export default function Report() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const user = useAuth((s) => s.user);
+  const canScan = useCanScan();
   const { byId, loadAudit, autoMerge, rescan, applyEdits, saveAnswers, deleteAudit } = useAudits();
   const audit = byId[auditId];
   const [notFound, setNotFound] = useState(false);
@@ -502,7 +504,7 @@ export default function Report() {
         body="It may have been deleted, or it belongs to another account."
         action={
           <Link to="/dashboard" className={buttonVariants()}>
-            Back to dashboard
+            Back to Application Hub
           </Link>
         }
       />
@@ -528,7 +530,7 @@ export default function Report() {
   const previous = audit.versions[audit.versions.indexOf(version) - 1];
   const m = version.metrics;
   // Set when the audit was scanned from a resume built in the resume builder.
-  const resumeId = (audit as { resume_id?: number | null }).resume_id ?? null;
+  const resumeId = audit.resume_id ?? null;
   const isLatest = version.id === latest.id;
   const genuineGaps = new Set(audit.answers.filter((a) => a.answer === "no").map((a) => a.requirement_id));
   // Auto-Merge never lists a skill the user told Check-in they haven't done (the API skips them too).
@@ -542,6 +544,14 @@ export default function Report() {
   const nextLabel = `v1.${audit.versions.length}`;
   const selectVersion = (label: string) => setParams(label === latest.label ? {} : { v: label }, { replace: true });
 
+  // A report edit is also made to the linked saved resume; the API says when part of it couldn't be placed there.
+  const warnIfResumeNotUpdated = (updated: Audit) => {
+    if (updated.resume_updated === false)
+      toast.warning("Your saved resume in the resume builder wasn't updated for this change. Make it there too before you send that resume.", {
+        id: "resume-not-updated",
+      });
+  };
+
   const runMerge = async () => {
     setBusy(true);
     try {
@@ -549,6 +559,7 @@ export default function Report() {
       const newest = updated.versions[updated.versions.length - 1]!;
       const keywords = added.length === 1 ? "1 keyword" : `${added.length} keywords`;
       toast.success(`${newest.label} saved: added ${keywords}, ${m.overall}% → ${newest.metrics.overall}%`);
+      warnIfResumeNotUpdated(updated);
       setMergeOpen(false);
       setParams({}, { replace: true });
     } catch (error) {
@@ -563,7 +574,9 @@ export default function Report() {
     try {
       const updated = await rescan(audit.id);
       const newest = updated.versions[updated.versions.length - 1]!;
-      toast.success(`${newest.label} saved: ${m.overall}% → ${newest.metrics.overall}%`);
+      // Nothing changed since the latest version: the API says so and makes no new version.
+      if (updated.notice) toast.info(updated.notice);
+      else toast.success(`${newest.label} saved: ${m.overall}% → ${newest.metrics.overall}%`);
       setParams({}, { replace: true });
     } catch (error) {
       toast.error(errorMessage(error));
@@ -579,6 +592,7 @@ export default function Report() {
       const newest = updated.versions[updated.versions.length - 1]!;
       const lines = bridges.length === 1 ? "1 line" : `${bridges.length} lines`;
       toast.success(`${newest.label} saved: reworded ${lines}, ATS ${viewsOf(m).ats} → ${viewsOf(newest.metrics).ats}`);
+      warnIfResumeNotUpdated(updated);
       setParams({}, { replace: true });
     } catch (error) {
       toast.error(errorMessage(error));
@@ -593,6 +607,7 @@ export default function Report() {
       const updated = await applyEdits(audit.id, [edit], "truthguard");
       const newest = updated.versions[updated.versions.length - 1]!;
       toast.success(`${newest.label} saved: ${edit.text ? `removed the skill from line ${edit.line + 1}` : `deleted line ${edit.line + 1}`}`);
+      warnIfResumeNotUpdated(updated);
       setParams({}, { replace: true });
     } catch (error) {
       toast.error(errorMessage(error));
@@ -612,6 +627,7 @@ export default function Report() {
         setCheckinResult({ label: newest.label, text });
         const added = bulletCount(edits);
         toast.success(`${newest.label} saved: added ${added === 1 ? "1 bullet" : `${added} bullets`}`);
+        warnIfResumeNotUpdated(updated);
         setParams({}, { replace: true });
       } else {
         toast.success(answers.length === 1 ? "Answer saved" : `${answers.length} answers saved`);
@@ -652,7 +668,7 @@ export default function Report() {
         className="no-print inline-flex items-center gap-1 text-sm text-slate-400 hover:text-white"
       >
         <ArrowLeft className="size-4" aria-hidden />
-        {isOwner ? "Dashboard" : `${audit.owner_name}'s dashboard`}
+        {isOwner ? "Application Hub" : `${audit.owner_name}'s dashboard`}
       </Link>
       {!isOwner && (
         <p role="note" className="no-print flex items-center gap-2 rounded-md border border-indigo-800 bg-indigo-950/40 px-3 py-2 text-sm text-indigo-100">
@@ -702,7 +718,7 @@ export default function Report() {
           <div className="flex flex-wrap gap-2">
             <Button
               onClick={() => setCheckinFirst("")}
-              disabled={cards.length === 0}
+              disabled={cards.length === 0 || !canScan}
               title={
                 roles.length
                   ? "Skill Check-in: answer \"Have you done this?\" and add a bullet in your own words"
@@ -715,7 +731,7 @@ export default function Report() {
             <Button
               variant="secondary"
               onClick={() => setMergeOpen(true)}
-              disabled={mergeable.length === 0}
+              disabled={mergeable.length === 0 || !canScan}
               title={mergeable.length ? "Auto-Merge: append the missing keywords and rescan" : "Auto-Merge: nothing a keyword can fix"}
             >
               <GitMerge aria-hidden />
@@ -723,6 +739,7 @@ export default function Report() {
                 ? `Add ${mergeable.length} missing ${mergeable.length === 1 ? "keyword" : "keywords"}`
                 : "No missing keywords"}
             </Button>
+            {!canScan && <ScanLockedNote className="basis-full text-right text-sm text-slate-400 [&_a]:font-semibold [&_a]:text-indigo-300" />}
           </div>
         ) : (
           <p className="rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-300">
@@ -776,7 +793,7 @@ export default function Report() {
             mergeableCount={mergeable.length}
             onCheckin={(first) => setCheckinFirst(first)}
             onMerge={() => setMergeOpen(true)}
-            busy={busy}
+            busy={busy || !canScan}
           />
         )}
         {m.experience && (
@@ -785,7 +802,7 @@ export default function Report() {
           </div>
         )}
         <AtsBreakdown ats={m.ats} />
-        <EngineNotice m={m} isLatest={isLatest} onRescan={runRescan} busy={busy} />
+        <EngineNotice m={m} isLatest={isLatest} onRescan={runRescan} busy={busy} canScan={canScan} />
       </section>
 
       {m.lift && (
@@ -794,7 +811,9 @@ export default function Report() {
             m={m}
             saidNo={genuineGaps}
             checkinIds={new Set(cards.map((c) => c.id))}
-            onCheckIn={cards.length ? setCheckinFirst : undefined}
+            onCheckIn={cards.length && canScan ? setCheckinFirst : undefined}
+            resumeId={resumeId}
+            onShowEvidence={(requirement) => showInMap({ requirement })}
           />
         </section>
       )}
@@ -894,7 +913,7 @@ export default function Report() {
         <History audit={audit} current={version} onSelect={selectVersion} />
       </section>
 
-      {resumeId && <ReportResumeSections resumeId={resumeId} jdText={version.jd_text} jdTitle={audit.title} versionLabel={version.label} />}
+      {resumeId && <ReportResumeSections resumeId={resumeId} jdText={version.jd_text} jdTitle={audit.title} />}
 
       {checkinFirst !== null && cards.length > 0 && (
         <CheckIn

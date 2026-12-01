@@ -11,6 +11,7 @@ import { useAuth } from "@/store/auth";
 import { useMode } from "@/store/mode";
 
 export const WRONG_SIDE_MESSAGE = "That page isn't available for this account";
+export const ADMIN_ONLY_MESSAGE = "That page is for administrators only";
 
 /** Shown while the first /api/auth/me is in flight, so nobody sees Login flash before their session is found. */
 export function SessionPending() {
@@ -35,12 +36,21 @@ export function RequireAuth({ children }: { children: ReactNode }) {
 export function RequireAdmin({ children }: { children: ReactNode }) {
   const status = useAuth((s) => s.status);
   const user = useAuth((s) => s.user);
-  const mode = useMode((s) => s.mode);
   const location = useLocation();
   if (status === "unknown") return <SessionPending />;
   if (status === "signed_out" || !user) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
-  if (user.role !== "admin") return <Navigate to={homeFor(user, mode)} replace state={{ blocked: true }} />;
+  if (user.role !== "admin") return <AdminOnly />;
   return <>{children}</>;
+}
+
+/** Sends a signed-in non-admin who opened an /admin page (or the SRS) to their own home, with a toast. */
+function AdminOnly() {
+  const user = useAuth((s) => s.user);
+  const mode = useMode((s) => s.mode);
+  useEffect(() => {
+    toast.error(ADMIN_ONLY_MESSAGE, { id: "admin-only" });
+  }, []);
+  return <Navigate to={homeFor(user, mode)} replace />;
 }
 
 /** Sends a signed-in user who opened the other side's page to their own home, with a toast. */
@@ -68,12 +78,8 @@ export function RequireSeeker({ children }: { children: ReactNode }) {
   return <RequireSide side="seeker">{children}</RequireSide>;
 }
 
-/** Employer pages (Hiring dashboard, jobs, Talent Match, pool): `is_recruiter` or admin. */
-export function RequireEmployer({ children }: { children: ReactNode }) {
-  return <RequireSide side="employer">{children}</RequireSide>;
-}
-
-/** Talent Match for non-employers: shows what it is and how to get it. Routes use RequireEmployer; kept for reuse. */
+/** Employer pages (Hiring dashboard, jobs, Talent Match, pool): `is_recruiter` or admin. Anyone else sees what the
+ * employer side is and how to get it, instead of a bounce. */
 export function RequireRecruiter({ children }: { children: ReactNode }) {
   const status = useAuth((s) => s.status);
   const user = useAuth((s) => s.user);
@@ -96,15 +102,16 @@ export function RecruiterUpsell() {
         <Briefcase className="size-6" aria-hidden />
       </span>
       <h1 id="recruiter-upsell-heading" className="text-xl font-bold text-white">
-        Talent Match is for employer accounts
+        This page is for employer accounts
       </h1>
       <p className="text-sm text-slate-300">
-        Upload resumes you received for a role and rank them against one job description. Every score links to the
-        resume line behind it, names stay hidden by default, and nobody is rejected automatically.
+        Employers open jobs, review their job descriptions, and rank the resumes they received against one job with
+        Talent Match. Every score links to the resume line behind it, Talent Match hides names by default, and nobody
+        is rejected automatically.
       </p>
       <p className="text-sm text-slate-400">Ask the administrator to turn on employer access for your account.</p>
       <div className="flex flex-wrap justify-center gap-2">
-        <Link to="/profile#membership" className={buttonVariants({ size: "sm" })}>
+        <Link to="/profile?plans=employer#membership" className={buttonVariants({ size: "sm" })}>
           See the employer plan
         </Link>
         <Link to={homeFor(user, mode)} className={buttonVariants({ variant: "ghost", size: "sm" })}>
@@ -124,7 +131,8 @@ export function GuestOnly({ children }: { children: ReactNode }) {
   if (status === "unknown") return <SessionPending />;
   if (status === "signed_in" && user) {
     const from = (location.state as { from?: string } | null)?.from ?? new URLSearchParams(location.search).get("next");
-    return <Navigate to={from ? safeNext(from) : homeFor(user, mode)} replace />;
+    const home = homeFor(user, mode);
+    return <Navigate to={from ? safeNext(from, home) : home} replace />;
   }
   return <>{children}</>;
 }

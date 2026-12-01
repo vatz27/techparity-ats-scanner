@@ -60,7 +60,16 @@ class TestTriageScan:
         assert result["verdict"] == "Apply now"
         assert result["why"].startswith("Apply now:")
         assert result["must_total"] >= 2 and result["missing_must"] == []
-        expected = {"total": 6.9, "relevant": 6.9, "required": 3, "verdict": "exceeds", "short_by": 0, "label": None}
+        expected = {
+            "total": 6.9,
+            "relevant": 6.9,
+            "required": 3,
+            "verdict": "exceeds",
+            "short_by": 0,
+            "label": None,
+            "have": None,
+            "term": None,
+        }
         assert result["years"] == expected
         assert row_counts() == before
 

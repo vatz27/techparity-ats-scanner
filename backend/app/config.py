@@ -60,6 +60,11 @@ class Settings:
     help_questions_per_minute: int = int(os.getenv("HELP_QUESTIONS_PER_MINUTE", "20"))
     # How long a sign-in cookie lasts (default 7 days). Sessions are server-side rows, see app/sessions.py.
     session_ttl_hours: int = int(os.getenv("SESSION_TTL_HOURS", "168"))
+    # Daily cleanup (app/cleanup.py): expired sessions and talent resumes, and Claude results older than
+    # AI_CACHE_MAX_AGE_DAYS (they hold quotes from resumes). CLEANUP_INTERVAL_HOURS=0 turns the in-process run off,
+    # e.g. when cron runs `python -m app.cleanup` instead.
+    ai_cache_max_age_days: int = int(os.getenv("AI_CACHE_MAX_AGE_DAYS", "30"))
+    cleanup_interval_hours: float = float(os.getenv("CLEANUP_INTERVAL_HOURS", "24"))
     # Where people open the web app (scheme + host, no path). Sign-in providers redirect back to
     # {public_base_url}/api/auth/{provider}/callback, so register exactly that URL with each provider.
     public_base_url: str = os.getenv("PUBLIC_BASE_URL", "http://localhost:5173").strip().rstrip("/")

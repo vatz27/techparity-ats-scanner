@@ -7,8 +7,8 @@ import { SkillYearsTable } from "@/components/SkillYearsTable";
 import { Button } from "@/components/ui/button";
 import { Badge, Label, Progress, Skeleton, Textarea } from "@/components/ui/primitives";
 import { errorMessage } from "@/lib/api";
-import { LABEL_TONE, STATUSES, STATUS_LABEL, candidateName, employerLabel, fitBand, isRevealed } from "@/lib/talent";
-import type { CandidateDetail, CandidateStatus, MatchCandidate } from "@/lib/talentTypes";
+import { LABEL_TONE, STATUSES, STATUS_LABEL, candidateName, displayName, employerLabel, fitBand, isRevealed } from "@/lib/talent";
+import type { CandidateDetail, CandidateStatus, MatchCandidate, PoolResume } from "@/lib/talentTypes";
 
 import { FitRing } from "./FitRing";
 import { SkillChips } from "./SkillChips";
@@ -32,9 +32,11 @@ function ScoreLine({ label, value }: { label: string; value: number }) {
   );
 }
 
-/** Right-side sheet (full screen on phones) built on the native <dialog>, like ui/dialog. */
+/** Right-side sheet (full screen on phones) built on the native <dialog>, like ui/dialog.
+ * With `resume` and no `candidate` (the candidate pool, no match run), it shows only status and notes. */
 export function CandidateDrawer({
   candidate: c,
+  resume = null,
   detail,
   error,
   blind,
@@ -42,6 +44,7 @@ export function CandidateDrawer({
   onUpdate,
 }: {
   candidate: MatchCandidate | null;
+  resume?: PoolResume | null;
   detail: CandidateDetail | null;
   error: string | null;
   blind: boolean;
@@ -56,7 +59,8 @@ export function CandidateDrawer({
   const [savingNotes, setSavingNotes] = useState(false);
   const [savingStatus, setSavingStatus] = useState(false);
   const [showText, setShowText] = useState(false);
-  const open = c !== null;
+  const pr = c ? null : resume;
+  const open = c !== null || pr !== null;
 
   useEffect(() => {
     const dialog = ref.current;
@@ -65,18 +69,21 @@ export function CandidateDrawer({
     if (!open && dialog.open) dialog.close();
   }, [open]);
 
+  const saved = detail?.resume ?? pr;
   useEffect(() => {
-    setNotes(detail?.resume.notes ?? "");
-  }, [detail?.resume.id, detail?.resume.notes]);
+    setNotes(saved?.notes ?? "");
+  }, [saved?.id, saved?.notes]);
 
   useEffect(() => setShowText(false), [c?.resume_id]);
 
-  const id = c?.resume_id;
-  const name = c ? candidateName(c, blind) : "";
+  const id = c?.resume_id ?? pr?.id;
+  const status = c?.status ?? pr?.status ?? "new";
+  const name = c ? candidateName(c, blind) : pr ? displayName(pr, blind) : "";
   const label = c ? employerLabel(c.verdict, c.overall) : "Low";
-  const hidden = c ? !isRevealed(c.status, blind) : false;
+  const hidden = c || pr ? !isRevealed(status, blind) : false;
+  const email = c?.email ?? pr?.email;
   const exp = detail?.metrics.experience;
-  const notesDirty = detail ? notes !== (detail.resume.notes ?? "") : false;
+  const notesDirty = saved ? notes !== (saved.notes ?? "") : false;
 
   const saveStatus = async (status: CandidateStatus) => {
     if (id === undefined) return;
@@ -104,47 +111,14 @@ export function CandidateDrawer({
     }
   };
 
-  return (
-    <dialog
-      ref={ref}
-      aria-labelledby={titleId}
-      onClose={onClose}
-      onClick={(event) => event.target === ref.current && onClose()}
-      className={
-        "fixed inset-y-0 left-auto right-0 m-0 h-dvh max-h-none w-full max-w-none border-0 border-l border-border bg-slate-900 p-0 " +
-        "text-slate-100 shadow-2xl backdrop:bg-black/60 backdrop:backdrop-blur-sm sm:w-[min(600px,100vw)]"
-      }
-    >
-      {c && (
-        <div className="flex h-full flex-col">
-          <header className="flex items-start gap-3 border-b border-border p-4 sm:p-5">
-            <FitRing value={c.overall} size={64} />
-            <div className="min-w-0 flex-1 space-y-1">
-              <h2 id={titleId} className="flex items-center gap-2 truncate text-lg font-semibold text-white">
-                {name}
-                {hidden && <EyeOff className="size-4 text-slate-500" aria-label="Name hidden (blind mode)" />}
-              </h2>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Badge tone={LABEL_TONE[label]}>{label} match</Badge>
-                <Badge>{c.origin}</Badge>
-                <Badge>{DOMAIN_TEXT[c.domain_fit]}</Badge>
-              </div>
-              <p className="text-sm text-slate-300">{c.why}</p>
-              {!hidden && c.email && <p className="text-xs text-slate-400">{c.email}</p>}
-            </div>
-            <Button variant="ghost" size="icon" aria-label="Close" onClick={onClose}>
-              <X />
-            </Button>
-          </header>
-
-          <div className="flex-1 space-y-6 overflow-y-auto p-4 sm:p-5">
+  const statusAndNotes = () => (
             <section className="grid gap-4 sm:grid-cols-2" aria-label="Status and notes">
               <div className="space-y-1.5">
                 <Label htmlFor={statusId}>Status</Label>
                 <select
                   id={statusId}
                   className="h-10 w-full rounded-md border border-input bg-slate-950/70 px-3 text-sm text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  value={c.status}
+                  value={status}
                   disabled={savingStatus}
                   onChange={(e) => void saveStatus(e.target.value as CandidateStatus)}
                 >
@@ -163,8 +137,8 @@ export function CandidateDrawer({
                   rows={3}
                   className="min-h-[80px] font-sans text-sm"
                   maxLength={5000}
-                  placeholder={detail ? "Only you can see these notes" : "Loading…"}
-                  disabled={!detail}
+                  placeholder={saved ? "Only you can see these notes" : "Loading…"}
+                  disabled={!saved}
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                 />
@@ -173,6 +147,65 @@ export function CandidateDrawer({
                 </Button>
               </div>
             </section>
+  );
+
+  return (
+    <dialog
+      ref={ref}
+      aria-labelledby={titleId}
+      onClose={onClose}
+      onClick={(event) => event.target === ref.current && onClose()}
+      className={
+        "fixed inset-y-0 left-auto right-0 m-0 h-dvh max-h-none w-full max-w-none border-0 border-l border-border bg-slate-900 p-0 " +
+        "text-slate-100 shadow-2xl backdrop:bg-black/60 backdrop:backdrop-blur-sm sm:w-[min(600px,100vw)]"
+      }
+    >
+      {pr && (
+        <div className="flex h-full flex-col">
+          <header className="flex items-start gap-3 border-b border-border p-4 sm:p-5">
+            <div className="min-w-0 flex-1 space-y-1">
+              <h2 id={titleId} className="flex items-center gap-2 truncate text-lg font-semibold text-white">
+                {name}
+                {hidden && <EyeOff className="size-4 text-slate-500" aria-label="Name hidden (blind mode)" />}
+              </h2>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Badge>{pr.origin}</Badge>
+                {pr.job_role && <Badge>{pr.job_role}</Badge>}
+              </div>
+              {!hidden && email && <p className="text-xs text-slate-400">{email}</p>}
+              <p className="text-xs text-slate-500">Run Talent Match against a job description to see this person's fit.</p>
+            </div>
+            <Button variant="ghost" size="icon" aria-label="Close" onClick={onClose}>
+              <X />
+            </Button>
+          </header>
+          <div className="flex-1 space-y-6 overflow-y-auto p-4 sm:p-5">{statusAndNotes()}</div>
+        </div>
+      )}
+      {c && (
+        <div className="flex h-full flex-col">
+          <header className="flex items-start gap-3 border-b border-border p-4 sm:p-5">
+            <FitRing value={c.overall} size={64} />
+            <div className="min-w-0 flex-1 space-y-1">
+              <h2 id={titleId} className="flex items-center gap-2 truncate text-lg font-semibold text-white">
+                {name}
+                {hidden && <EyeOff className="size-4 text-slate-500" aria-label="Name hidden (blind mode)" />}
+              </h2>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Badge tone={LABEL_TONE[label]}>{label} match</Badge>
+                <Badge>{c.origin}</Badge>
+                <Badge>{DOMAIN_TEXT[c.domain_fit]}</Badge>
+              </div>
+              <p className="text-sm text-slate-300">{c.why}</p>
+              {!hidden && email && <p className="text-xs text-slate-400">{email}</p>}
+            </div>
+            <Button variant="ghost" size="icon" aria-label="Close" onClick={onClose}>
+              <X />
+            </Button>
+          </header>
+
+          <div className="flex-1 space-y-6 overflow-y-auto p-4 sm:p-5">
+            {statusAndNotes()}
 
             <section className="space-y-3" aria-labelledby={`${titleId}-score`}>
               <h3 id={`${titleId}-score`} className="text-sm font-semibold text-white">

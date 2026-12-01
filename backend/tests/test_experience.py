@@ -218,8 +218,16 @@ class TestScans:
         )
         assert response.status_code == 200, response.text
         result = response.json()
-        expected = {"total": 6.5, "relevant": 6.5, "required": 7, "verdict": "short", "short_by": 0.5, "label": None}
-        assert result["years"] == expected
+        assert result["years"] == {
+            "total": 6.5,
+            "relevant": 6.5,
+            "required": 7,
+            "verdict": "short",
+            "short_by": 0.5,
+            "label": None,
+            "have": None,
+            "term": None,
+        }
         assert result["verdict"] != "Skip"
 
 
@@ -233,9 +241,11 @@ def test_summary_falls_back_to_the_per_skill_line_when_no_overall_years():
         "verdict": None,
         "short_by": 0,
         "lines": [
-            {"label": "3+ years SQL", "required": 3, "verdict": "meets", "short_by": 0},
-            {"label": "5+ years Java", "required": 5, "verdict": "short", "short_by": 1.5},
+            {"label": "3+ years SQL", "term": "SQL", "have": 3.5, "required": 3, "verdict": "meets", "short_by": 0},
+            {"label": "5+ years Java", "term": "Java", "have": 3.5, "required": 5, "verdict": "short", "short_by": 1.5},
         ],
     }
     s = experience_summary({"experience": block})
     assert (s["required"], s["verdict"], s["short_by"], s["label"]) == (5, "short", 1.5, "5+ years Java")
+    # The summarised skill's own years and name, so the Triage chip never pairs them with the overall 4.0.
+    assert (s["have"], s["term"], s["relevant"]) == (3.5, "Java", 4.0)

@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { createBrowserRouter, Navigate, RouterProvider } from "react-router-dom";
 import { Toaster } from "sonner";
 
-import { GuestOnly, RequireAdmin, RequireAuth, RequireEmployer, RequireSeeker } from "@/components/guards";
+import { GuestOnly, RequireAdmin, RequireAuth, RequireRecruiter, RequireSeeker } from "@/components/guards";
 import { Layout } from "@/components/Layout";
 import { Skeleton } from "@/components/ui/primitives";
 import Home from "@/pages/Home";
@@ -29,12 +29,23 @@ const ResumeReview = lazy(() => import("@/pages/ResumeReview"));
 const HiringDashboard = lazy(() => import("@/pages/HiringDashboard"));
 const JobOpening = lazy(() => import("@/pages/JobOpening"));
 const JobReview = lazy(() => import("@/pages/JobReview"));
+const Openings = lazy(() => import("@/pages/Openings"));
+const Opening = lazy(() => import("@/pages/Opening"));
 
 const page = (node: ReactNode) => <Suspense fallback={<Skeleton className="h-96 w-full" />}>{node}</Suspense>;
 const authed = (node: ReactNode) => <RequireAuth>{page(node)}</RequireAuth>;
 const admin = (node: ReactNode) => <RequireAdmin>{page(node)}</RequireAdmin>;
 const seeker = (node: ReactNode) => <RequireSeeker>{page(node)}</RequireSeeker>;
-const employer = (node: ReactNode) => <RequireEmployer>{page(node)}</RequireEmployer>;
+const employer = (node: ReactNode) => <RequireRecruiter>{page(node)}</RequireRecruiter>;
+
+// React Router v7 behaviour now, which also silences its upgrade warnings in the console.
+const ROUTER_FUTURE = {
+  v7_relativeSplatPath: true,
+  v7_fetcherPersist: true,
+  v7_normalizeFormMethod: true,
+  v7_partialHydration: true,
+  v7_skipActionErrorRevalidation: true,
+} as const;
 
 const router = createBrowserRouter([
   {
@@ -55,6 +66,8 @@ const router = createBrowserRouter([
       { path: "/audits/new", element: seeker(<NewAudit />) },
       { path: "/audits/:id", element: seeker(<Report />) },
       { path: "/triage", element: seeker(<Triage />) },
+      { path: "/openings", element: seeker(<Openings />) },
+      { path: "/openings/:id", element: seeker(<Opening />) },
       { path: "/tech-search", element: authed(<TechSearch />) },
       // Employer side
       { path: "/hiring", element: employer(<HiringDashboard />) },
@@ -70,7 +83,7 @@ const router = createBrowserRouter([
       { path: "*", element: <NotFound /> },
     ],
   },
-]);
+], { future: ROUTER_FUTURE });
 
 export default function App() {
   const refreshMe = useAuth((s) => s.refreshMe);
@@ -86,7 +99,7 @@ export default function App() {
 
   return (
     <>
-      <RouterProvider router={router} />
+      <RouterProvider router={router} future={{ v7_startTransition: true }} />
       <Toaster theme="dark" richColors position="top-right" closeButton />
     </>
   );

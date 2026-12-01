@@ -119,7 +119,6 @@ export function TemplateSection({
   recs,
   readiness,
   level,
-  versionLabel,
   onChange,
   onBrowse,
   onPdf,
@@ -129,7 +128,6 @@ export function TemplateSection({
   recs: TemplateRecommendation[];
   readiness: number;
   level: string;
-  versionLabel: string;
   onChange: OnChange;
   onBrowse: () => void;
   onPdf: () => void;
@@ -142,7 +140,7 @@ export function TemplateSection({
         <div>
           <h2 className="ch">Template & PDF</h2>
           <p className="cd">
-            Apply a design to resume {versionLabel}. Changing the template never changes your scores; ATS-safe designs keep the keyword view readable.
+            Apply a design to your saved resume. Changing the template never changes your scores; ATS-safe designs keep the keyword view readable.
           </p>
         </div>
         <div className="row">
@@ -191,7 +189,7 @@ export function TemplateSection({
             <span className="muted">
               Template: <b style={{ color: "#fff" }}>{t.name}</b> · ATS {t.ats}
             </span>
-            <span className="muted">{versionLabel}</span>
+            <span className="muted">Your saved resume</span>
           </div>
           <Thumb data={data} templateId={t.id} accent={choice.accent} font={choice.font} label={`Resume preview in ${t.name}`} />
         </div>

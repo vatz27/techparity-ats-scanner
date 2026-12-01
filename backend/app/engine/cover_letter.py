@@ -185,7 +185,8 @@ def _evidence(row: _Row, quotable: dict[int, str], used: set[int], banned: set[s
 def _role(metrics: dict, title: str, jd_text: str) -> str:
     """The JD's own title when it has one (the scan's, else a short first line), else the audit's title."""
     found = jd_title((metrics.get("domain") or {}).get("role_title") or "", "")
-    if found:
+    # A scan that took the JD's first sentence as the title ("We are looking for ...") falls through to the audit's.
+    if found and len(found.split()) <= MAX_TITLE_WORDS and not found.endswith((".", ":")):
         return found
     first = next((line.strip() for line in jd_text.splitlines() if line.strip()), "")
     if first and len(first.split()) <= MAX_TITLE_WORDS and not first.endswith((".", ":")) and jd_title(first, ""):

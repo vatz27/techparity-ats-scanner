@@ -1,6 +1,7 @@
 // Resume data helpers: blank and sample content, plain-text rendering and the local completeness / ATS checks.
 // Ported from Profiletemplate (web/app/lib/resume.ts and api/app/engine/python_engine.py).
 
+import { atsResumeBlocks } from "./export";
 import type { AtsReport, Experience, ImproveKind, ImproveOut, Project, ResumeData } from "./resumeTypes";
 
 export const DOMAINS = [
@@ -256,13 +257,15 @@ export function toPlainText(d: ResumeData): string {
 
   if (!isBlank(d.summary)) section("SUMMARY", [stripTags(d.summary)]);
 
-  const exp = d.experience.filter((e) => e.role.trim() || e.company.trim());
+  // A role with bullets or dates but no title or company (a half-parsed import) still reaches the scan.
+  const exp = d.experience.filter((e) => e.role.trim() || e.company.trim() || lines(e.bullets).length || range(e));
   section(
     "EXPERIENCE",
     exp.flatMap((e, i) => {
       const dates = range(e).replace(" – ", " - ");
-      const head = [e.role.trim(), e.company.trim()].filter(Boolean).join(", ") + (dates ? ` (${dates})` : "");
-      const block = [head, ...(e.location.trim() ? [e.location.trim()] : []), ...lines(e.bullets).map((b) => `• ${b}`)];
+      const name = [e.role.trim(), e.company.trim()].filter(Boolean).join(", ");
+      const head = name && dates ? `${name} (${dates})` : name || dates;
+      const block = [...(head ? [head] : []), ...(e.location.trim() ? [e.location.trim()] : []), ...lines(e.bullets).map((b) => `• ${b}`)];
       return i < exp.length - 1 ? [...block, ""] : block;
     }),
   );
@@ -494,3 +497,81 @@ export function applyImprove(kind: ImproveKind, data: ResumeData, out: ImproveOu
   if (before.join("\n") === after.join("\n")) return null;
   return { title: "Fix spelling & rewrite bullets", before, after, next };
 }
+
+// ---------------------------------------------------------------- saved resume text into the builder, locally
+
+const EMAIL = /[\w.+-]+@[\w-]+\.[\w.-]+/;
+const PHONE = /\+?\d[\d ().-]{6,}\d/;
+const DATES = /\s*\(([^)]*)\)\s*$/;
+const INLINE_LIST = /^(skills|technical skills|tech stack|languages)\s*:\s*(.+)$/i;
+
+function contactInto(p: ResumeData["personal"], line: string): boolean {
+  const parts = line.split(/\s*[|·•]\s*/).filter(Boolean);
+  if (!parts.some((x) => EMAIL.test(x) || PHONE.test(x) || /linkedin|github|https?:|www\./i.test(x))) return false;
+  for (const x of parts) {
+    if (EMAIL.test(x)) p.email ||= x.match(EMAIL)![0];
+    else if (/linkedin/i.test(x)) p.linkedin ||= x;
+    else if (/github/i.test(x)) p.github ||= x;
+    else if (/https?:|www\./i.test(x)) p.website ||= x;
+    else if (PHONE.test(x)) p.phone ||= x;
+    else p.location ||= x;
+  }
+  return true;
+}
+
+/** "Role, Company (2020-01 - Present)" as a role; dates and company are optional. */
+function roleOf(head: string): Experience {
+  const dates = DATES.exec(head);
+  const [start = "", end = ""] = dates ? dates[1]!.split(/\s+[-–]\s+/) : [];
+  const [role = "", ...company] = head.replace(DATES, "").split(/,\s+|\s+\|\s+|\s+at\s+/);
+  const current = /present|current|now/i.test(end);
+  return { ...blankExperience(), role: role.trim(), company: company.join(", ").trim(), start: start.trim(), end: current ? "" : end.trim(), current };
+}
+
+function bodyInto(d: ResumeData, section: string, text: string, bullet: boolean) {
+  const lastRole = d.experience[d.experience.length - 1];
+  const lastProject = d.projects[d.projects.length - 1];
+  if (section === "Summary") d.summary = [d.summary, text].filter(Boolean).join(" ");
+  else if (section === "Experience" && bullet && lastRole) lastRole.bullets.push(text);
+  else if (section === "Experience" && lastRole && !lastRole.bullets.length && !lastRole.location) lastRole.location = text;
+  else if (section === "Experience") d.experience.push(bullet ? { ...blankExperience(), bullets: [text] } : roleOf(text));
+  else if (section === "Projects" && bullet && lastProject) lastProject.responsibilities.push(text);
+  else if (section === "Projects") d.projects.push({ ...blankProject(), name: text });
+  else if (section === "Education") {
+    const [degree = "", ...school] = text.replace(DATES, "").split(/,\s+/);
+    d.education.push({ ...blankEducation(), degree, school: school.join(", ") });
+  } else if (section === "Certifications") d.certifications.push({ ...blankCertification(), name: text });
+  else if (/skills/i.test(section)) d.skills = uniqueMerge(d.skills, splitList(text));
+  else if (section === "Languages") d.languages = uniqueMerge(d.languages, splitList(text));
+  else d.achievements.push(text);
+}
+
+/**
+ * A resume's plain text (a saved audit version) as builder data, read here in the browser: no AI and no API call,
+ * so it works when the trial has ended. Every line lands somewhere; the builder lets the person tidy it.
+ */
+export function textToResumeData(text: string): ResumeData {
+  const d = blankData();
+  let section: string | null = null;
+  for (const block of atsResumeBlocks(text)) {
+    if (block.kind === "blank") continue;
+    if (block.kind === "title") d.personal.name ||= block.text;
+    else if (block.kind === "heading") section = block.text;
+    else {
+      const inline = block.kind === "text" ? INLINE_LIST.exec(block.text) : null;
+      if (inline) bodyInto(d, /lang/i.test(inline[1]!) ? "Languages" : "Skills", inline[2]!, false);
+      else if (section) bodyInto(d, section, block.text, block.kind === "bullet");
+      else if (!contactInto(d.personal, block.text)) {
+        if (d.personal.headline) d.summary = [d.summary, block.text].filter(Boolean).join(" ");
+        else d.personal.headline = block.text;
+      }
+    }
+  }
+  return d;
+}
+
+/** Audits with no builder resume behind them; the others are already listed as that resume. */
+export const unlinkedAudits = <T extends { resume_id?: number | null }>(audits: T[]): T[] => audits.filter((a) => !a.resume_id);
+
+// Jobs marked as applied live in their own module, so the auth store can clear them without loading this one.
+export { appliedKey, clearSeekerStorage, readApplied, writeApplied } from "./appliedJobs";

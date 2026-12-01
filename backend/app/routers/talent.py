@@ -17,20 +17,20 @@ from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile, 
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from app.cleanup import purge_expired_talent
 from app.config import settings
 from app.db import DbSession
-from app.engine import jd_quality
+from app.engine.experience import experience_summary
 from app.engine.verdict import missing_musts, requirement_label, verdict
 from app.limits import TalentMatchUser, TalentUser
-from app.models import TalentResume, User, utcnow
+from app.models import HiringJob, TalentResume, User, clear_profile_stats, utcnow
 from app.parsing import UnreadableFile, UnsupportedFile, extract_text
-from app.scanner import run_scan
 from app.security import RecruiterUser
+from app.studio import fit
+from app.studio import hiring as hiring_studio
 from app.talent_schemas import (
     CandidateDetail,
     DetailIn,
-    JdIn,
-    JdReview,
     MatchCandidate,
     MatchIn,
     MatchOut,
@@ -40,11 +40,6 @@ from app.talent_schemas import (
     UploadOut,
     UploadResult,
 )
-
-try:  # agent A's years engine; until it lands, years are summarised here from the resume and the JD
-    from app.engine.experience import experience_summary
-except ImportError:  # pragma: no cover - depends on the experience engine being present
-    experience_summary = None
 
 log = logging.getLogger(__name__)
 
@@ -61,9 +56,9 @@ _NOT_A_NAME = re.compile(r"\b(resume|résumé|curriculum vitae|cv|profile|summar
 
 
 def _purge_expired(db: Session) -> None:
-    """Retention: resumes past expires_at are deleted on any pool access."""
-    db.execute(delete(TalentResume).where(TalentResume.expires_at < utcnow()))
-    db.commit()
+    """Retention: resumes past expires_at are deleted on any pool access, as well as by the daily cleanup."""
+    if purge_expired_talent(db):
+        db.commit()
 
 
 def _pool(db: Session, owner: User) -> list[TalentResume]:
@@ -136,6 +131,8 @@ def add_resume(db: Session, owner: User, *, file_name: str, origin: str, text: s
     row.total_years = total_years(text)
     row.consent_at = now
     row.expires_at = now + timedelta(days=settings.talent_retention_days)
+    # A new or changed resume in the pool changes who Suggested profiles would rank.
+    clear_profile_stats(db, {owner.id})
     db.flush()
     return row, updated
 
@@ -153,12 +150,8 @@ def _pool_out(rows: list[TalentResume]) -> PoolOut:
 
 
 @router.get("/pool", response_model=PoolOut)
-def pool(user: RecruiterUser, db: DbSession, job_id: int | None = None) -> PoolOut:
-    """The whole pool, or with `job_id` only the people contacted for that hiring job."""
-    rows = _pool(db, user)
-    if job_id is not None:
-        rows = [row for row in rows if row.job_id == job_id]
-    return _pool_out(rows)
+def pool(user: RecruiterUser, db: DbSession) -> PoolOut:
+    return _pool_out(_pool(db, user))
 
 
 @router.post("/pool/upload", response_model=UploadOut)
@@ -168,9 +161,16 @@ def upload(
     files: Annotated[list[UploadFile], File()],
     origin: Annotated[str, Form(max_length=80)] = "",
     consent: Annotated[str, Form()] = "",
+    job_id: Annotated[int | None, Form()] = None,
 ) -> UploadOut:
     """A plain def, so PDF and DOCX parsing runs in the threadpool. Per-file problems are reported in `results`;
-    when no file at all could be added, the request fails with the first file's status (413, 415 or 422)."""
+    when no file at all could be added, the request fails with the first file's status (413, 415 or 422).
+
+    With `job_id` (uploading from a job's candidate page), new people are linked to that job; someone already linked
+    to another job stays linked to it."""
+    job = db.get(HiringJob, job_id) if job_id is not None else None
+    if job_id is not None and (job is None or job.owner_id != user.id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Job not found")
     if consent.strip().lower() != "true":
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -211,6 +211,8 @@ def upload(
             first_error = first_error or (code, f"{name}: {error}")
             continue
         row, was_update = add_resume(db, user, file_name=name, origin=origin, text=text)
+        if job is not None and row.job_id is None:
+            row.job_id = job.id
         if was_update:
             updated += 1
         else:
@@ -238,6 +240,7 @@ def update_resume(resume_id: int, body: PoolPatch, user: RecruiterUser, db: DbSe
 @router.delete("/pool/{resume_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_resume(resume_id: int, user: RecruiterUser, db: DbSession) -> Response:
     db.delete(_get_resume(db, user, resume_id))
+    clear_profile_stats(db, {user.id})
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -245,6 +248,7 @@ def delete_resume(resume_id: int, user: RecruiterUser, db: DbSession) -> Respons
 @router.delete("/pool", status_code=status.HTTP_204_NO_CONTENT)
 def delete_pool(user: RecruiterUser, db: DbSession) -> Response:
     db.execute(delete(TalentResume).where(TalentResume.owner_id == user.id))
+    clear_profile_stats(db, {user.id})
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -253,13 +257,11 @@ def delete_pool(user: RecruiterUser, db: DbSession) -> Response:
 
 
 def _scan(jd_text: str, resume_text: str) -> dict:
-    metrics = run_scan(None, jd_text, resume_text, engine="semantic")
-    if metrics["engine"] != "semantic":
+    try:
+        return fit.match_scan(jd_text, resume_text)
+    except fit.EngineNotReady as exc:
         # The rule-engine fallback has no must-haves or domain fit, so a ranking from it would mislead.
-        raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE, detail="The local scan engine isn't ready. Try again in a minute"
-        )
-    return metrics
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
 
 
 def _short_label(bullet: dict) -> str:
@@ -281,26 +283,23 @@ def _years_verdict(have: float, need: float | None) -> tuple[str | None, float]:
 
 
 def years_summary(metrics: dict, resume_years: float, required: int | None) -> dict:
-    if experience_summary is not None:
-        try:
-            summary = experience_summary(metrics)
-        except Exception:
-            log.exception("experience_summary failed; summarising years from the resume")
-            summary = None
-        if summary:
-            return dict(summary)
-    exp = metrics.get("experience")
-    if exp:
-        return {
-            "total": exp["total_years"],
-            "relevant": exp["relevant_years"],
-            "required": exp["required_years"],
-            "verdict": exp["verdict"],
-            "short_by": exp["short_by"],
-        }
+    """The scan's years block; without one (the years match failed), the resume's own total against the JD."""
+    summary = experience_summary(metrics)
+    if summary:
+        return dict(summary)
     verdict_, short_by = _years_verdict(resume_years, required)
-    return {"total": resume_years, "relevant": resume_years, "required": required, "verdict": verdict_,
-            "short_by": short_by}  # fmt: skip
+    return {
+        "total": resume_years,
+        "relevant": resume_years,
+        "required": required,
+        "verdict": verdict_,
+        "short_by": short_by,
+    }
+
+
+def _years_asked(years: dict) -> str:
+    """ "6+ years C#" when the JD states years per skill, else "6+ years"."""
+    return years.get("label") or f"{years['required']:g}+ years"
 
 
 def _why(must_met: int, must_total: int, missing: list[str], recruiter: int, years: dict) -> str:
@@ -313,22 +312,29 @@ def _why(must_met: int, must_total: int, missing: list[str], recruiter: int, yea
     else:
         why = f"No must-haves stated; recruiter view {recruiter}"
     if years.get("verdict") == "short" and years.get("required") is not None:
-        why += f"; {years['short_by']:g}y short of {years['required']:g}y"
+        why += f"; {years['short_by']:g}y short of {_years_asked(years)}"
     return why
 
 
-def candidate(row: TalentResume, metrics: dict, required_years: int | None) -> MatchCandidate:
-    views = metrics["views"]
+def evidence(metrics: dict) -> tuple[list[str], list[tuple[str, str]], list[str]]:
+    """(matched requirements, (resume tool, requirement) equivalents, missing must-haves) from one scan."""
     bullets = metrics["bullets"]
     matched = list(dict.fromkeys(requirement_label(b) for b in bullets if b.get("ai_status") == "met"))
-    equivalent = list(
+    equivalents = list(
         dict.fromkeys(
-            f"{b['resume_equivalent']} ≈ {requirement_label(b)}"
+            (b["resume_equivalent"], requirement_label(b))
             for b in bullets
             if b.get("ai_status") == "equivalent" and b.get("resume_equivalent")
         )
     )
     missing = list(dict.fromkeys(_short_label(b) for b in missing_musts(metrics)))
+    return matched, equivalents, missing
+
+
+def candidate(row: TalentResume, metrics: dict, required_years: int | None) -> MatchCandidate:
+    views = metrics["views"]
+    matched, equivalents, missing = evidence(metrics)
+    equivalent = [f"{tool} ≈ {need}" for tool, need in equivalents]
     years = years_summary(metrics, row.total_years, required_years)
     flags = [f["message"] for f in (metrics.get("credibility") or {}).get("flags", [])]
     return MatchCandidate(
@@ -382,22 +388,21 @@ def match(body: MatchIn, user: TalentMatchUser, db: DbSession) -> MatchOut:
         wanted = set(body.resume_ids)
         rows = [r for r in rows if r.id in wanted]
     rows = rows[: settings.talent_max_pool]
-    review = jd_quality.review(body.jd_text, body.title)
+    # The same reviewer as the Hiring Hub, so a job's JD gets the same suggestions in both places.
+    review = hiring_studio.shared_review(body.jd_text, body.title, body.location or "")
     title, required_years = _jd_facts(body.jd_text, body.title, review)
     candidates: list[MatchCandidate] = []
     skipped = 0
     must_total = None
     for row in rows:
         try:
-            metrics = run_scan(None, body.jd_text, row.resume_text, engine="semantic")
+            metrics = fit.match_scan(body.jd_text, row.resume_text)
+        except fit.EngineNotReady as exc:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
         except Exception:
             log.exception("Talent Match could not score resume %s", row.id)
             skipped += 1
             continue
-        if metrics["engine"] != "semantic":
-            raise HTTPException(
-                status.HTTP_503_SERVICE_UNAVAILABLE, detail="The local scan engine isn't ready. Try again in a minute"
-            )
         try:
             item = candidate(row, metrics, required_years)
         except Exception:
@@ -426,8 +431,3 @@ def detail(resume_id: int, body: DetailIn, user: TalentUser, db: DbSession) -> C
     row = _get_resume(db, user, resume_id)
     metrics = _scan(body.jd_text, row.resume_text)
     return CandidateDetail(resume=PoolResume.model_validate(row), resume_text=row.resume_text, metrics=metrics)
-
-
-@router.post("/jd-review", response_model=JdReview)
-def jd_review(body: JdIn, _: TalentUser) -> JdReview:
-    return JdReview.model_validate(jd_quality.review(body.jd_text, body.title))

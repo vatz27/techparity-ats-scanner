@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { LoginView, signInErrorMessage, type LoginViewProps } from "./Login";
+import { LoginView, devLanding, requestedNext, signInErrorMessage, type LoginViewProps } from "./Login";
 import type { AuthProviders } from "@/lib/types";
 
 const google = { id: "google", name: "Google", login_url: "/api/auth/google/login" };
@@ -76,5 +76,22 @@ describe("Login", () => {
     expect(html).toContain("Can't reach the server");
     expect(html).toContain("Try again");
     expect(html).not.toContain("Dev sign in");
+  });
+});
+
+describe("requestedNext", () => {
+  it("keeps a same-site page and is empty otherwise, so the account's own home is used (not /dashboard)", () => {
+    expect(requestedNext("/hire/candidates")).toBe("/hire/candidates");
+    expect(requestedNext(null)).toBe("");
+    expect(requestedNext(undefined)).toBe("");
+    expect(requestedNext("//evil.com")).toBe("");
+    expect(requestedNext("/login")).toBe("");
+  });
+
+  it("sends a new dev-login account to the welcome step, carrying the page it asked for", () => {
+    expect(devLanding(true, "", "/dashboard")).toBe("/profile?welcome=1");
+    expect(devLanding(true, "/triage?x=1", "/dashboard")).toBe("/profile?welcome=1&next=%2Ftriage%3Fx%3D1");
+    expect(devLanding(false, "/triage", "/dashboard")).toBe("/triage");
+    expect(devLanding(false, "", "/hiring")).toBe("/hiring");
   });
 });

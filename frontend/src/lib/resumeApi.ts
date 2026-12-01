@@ -41,8 +41,9 @@ export const resumeApi = {
   improve: (kind: ImproveKind, data: ResumeData, index?: number) =>
     request<ImproveOut>("/api/resumes/ai/improve", json("POST", { kind, data, index })),
   jdMatch: (data: ResumeData, jd: string) => request<JdMatch>("/api/resumes/ai/jd-match", json("POST", { data, jd })),
-  coverLetter: (data: ResumeData, company: string, role: string) =>
-    request<CoverLetter>("/api/resumes/ai/cover-letter", json("POST", { data, company, role })),
+  /** With resume_id, a resume that has been scanned gets its scan's evidence-based letter (the audit report's). */
+  coverLetter: (data: ResumeData, company: string, role: string, resumeId?: number) =>
+    request<CoverLetter>("/api/resumes/ai/cover-letter", json("POST", { data, company, role, resume_id: resumeId })),
 
   scan: (id: number, input: { title: string; jd_text: string }) => request<ScanOut>(`/api/resumes/${id}/scan`, json("POST", input)),
 

@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 from pydantic_core import PydanticCustomError
 
 from app.config import settings
-from app.schemas import UtcDatetime
+from app.schemas import CoverLetterClaim, UtcDatetime
 
 MAX_DATA_CHARS = 200_000
 ResumeSource = Literal["form", "upload", "paste", "linkedin", "sample", "copy"]
@@ -144,11 +144,22 @@ class JdMatchOut(BaseModel):
 class CoverIn(_HasData):
     company: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = ""
     role: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = ""
+    # With either, the letter is the evidence-based one the audit report makes (mode "evidence").
+    resume_id: int | None = None
+    jd: (
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=30, max_length=settings.max_text_chars)]
+        | None
+    ) = None
 
 
 class CoverOut(BaseModel):
     text: str
-    mode: Literal["claude", "rules"]
+    mode: Literal["claude", "rules", "evidence"]
+    # For mode "evidence": the saved scan the letter comes from (None when the JD was scanned just for the letter),
+    # and the requirements it cites.
+    audit_id: int | None = None
+    version_label: str | None = None
+    claims: list[CoverLetterClaim] = []
 
 
 class ScanIn(BaseModel):
@@ -163,3 +174,7 @@ class ScanOut(BaseModel):
     ats: int
     recruiter: int
     new_audit: bool
+    # The audit used: a resume scanned against another job gets its own audit, titled with that job.
+    audit_title: str = ""
+    # True when nothing changed since that audit's latest version, so it is returned and no scan was run.
+    unchanged: bool = False

@@ -5,10 +5,13 @@ import html
 import re
 from collections.abc import Callable
 from html.parser import HTMLParser
+from typing import Any
 
 _TAG = re.compile(r"<[^>]*>")
 _BREAK = re.compile(r"<\s*(br|/li|/p|/div|/h[1-6])\s*/?>", re.I)
 _LIST_ITEM = re.compile(r"<\s*li\b[^>]*>", re.I)
+# Opening and closing block tags: either one starts a new line (Chrome saves "text<div>line 2</div>").
+_BLOCK = re.compile(r"<\s*/?\s*(?:br|p|div|li|h[1-6]|ul|ol)\b[^>]*>", re.I)
 _BULLET = re.compile(r"^\s*(?:[-•*▪●◦·]|\d+[.)])\s+")
 
 
@@ -56,8 +59,7 @@ def html_to_text(markup: str) -> str:
     if not markup:
         return ""
     text = _LIST_ITEM.sub("\n- ", markup)
-    text = re.sub(r"<\s*br\s*/?>", "\n", text, flags=re.I)
-    text = re.sub(r"<\s*/\s*(p|div|li|h[1-6]|ul|ol)\s*>", "\n", text, flags=re.I)
+    text = _BLOCK.sub("\n", text)
     text = _TAG.sub("", text)
     text = html.unescape(text).replace("\xa0", " ")
     lines = [re.sub(r"[ \t]+", " ", line).strip() for line in text.split("\n")]
@@ -144,6 +146,13 @@ def _joined(*parts) -> str:
     return ", ".join(x for x in (plain(p).strip() for p in parts) if x)
 
 
+def _experience_head(e: dict) -> str:
+    """A role's heading line as render_text writes it: "Role, Company, Location (start - end)"."""
+    head = _joined(e.get("role"), e.get("company"), e.get("location"))
+    when = _when(e.get("start"), e.get("end"), e.get("current"))
+    return f"{head} ({when})" if head and when else head or when
+
+
 def render_text(data: dict) -> str:
     """The plain-text resume a scan reads: contact block, then one section per heading, bullets as "- " lines."""
     data = data if isinstance(data, dict) else {}
@@ -168,10 +177,9 @@ def render_text(data: dict) -> str:
     for e in data.get("experience") or []:
         if not isinstance(e, dict):
             continue
-        head = _joined(e.get("role"), e.get("company"), e.get("location"))
-        when = _when(e.get("start"), e.get("end"), e.get("current"))
-        if head or when:
-            exp.append(f"{head} ({when})" if head and when else head or when)
+        head = _experience_head(e)
+        if head:
+            exp.append(head)
         exp += [f"- {b}" for b in lines_of(e.get("bullets"))]
     section("EXPERIENCE", exp)
 
@@ -223,3 +231,132 @@ def render_text(data: dict) -> str:
     section("LANGUAGES", [", ".join(languages)] if languages else [])
     section("ACHIEVEMENTS", [f"- {a}" for a in lines_of(data.get("achievements"))])
     return "\n".join(out).strip()
+
+
+# ---------------------------------------------------------------- report edits back into the structured resume
+
+_MARKER = re.compile(r"^\s*(?:[-*•▪◦·‣●○■►➢✓–]|\d{1,2}[.)])\s+")
+_ITEM_SPLIT = re.compile(r"\s*[,;|•·]\s*")
+_LABEL = re.compile(r"^[A-Za-z][\w &+.-]{0,40}:\s*")
+
+
+def _bare(text: str) -> str:
+    return _MARKER.sub("", text).strip()
+
+
+def _key(text) -> str:
+    """A line or field compared by its words: plain text, no bullet marker, single spaces, any case."""
+    return re.sub(r"\s+", " ", _bare(plain(text))).casefold()
+
+
+def _item_key(text: str) -> str:
+    return _key(_LABEL.sub("", text.strip()))
+
+
+def _items(line: str) -> list[str]:
+    return [item for item in _ITEM_SPLIT.split(_bare(line)) if _item_key(item)]
+
+
+def _dict_list(value) -> list[dict]:
+    return [x for x in value if isinstance(x, dict)] if isinstance(value, list) else []
+
+
+def _bullet_lists(data: dict) -> list[list]:
+    """Every list of one-line strings a scanned line can come from: role bullets, project duties, achievements."""
+    lists = [e.get("bullets") for e in _dict_list(data.get("experience"))]
+    lists += [p.get("responsibilities") for p in _dict_list(data.get("projects"))]
+    lists.append(data.get("achievements"))
+    return [x for x in lists if isinstance(x, list)]
+
+
+def _field_slots(data: dict) -> list[tuple[Any, Any]]:
+    """(container, key) of every string field a scanned line can be: bullets, the summary, project descriptions."""
+    slots: list[tuple[Any, Any]] = [(lst, i) for lst in _bullet_lists(data) for i in range(len(lst))]
+    slots.append((data, "summary"))
+    slots += [(p, "desc") for p in _dict_list(data.get("projects"))]
+    return [(box, at) for box, at in slots if isinstance(box[at], str)]
+
+
+def _write(box: Any, at: Any, text: str) -> None:
+    """A rich-text field keeps its markup rules: the new text is escaped when the field holds HTML."""
+    old = box[at]
+    new = html.escape(text, quote=False) if "<" in old else text
+    if not new and isinstance(box, list):
+        del box[at]
+    else:
+        box[at] = new
+
+
+def _replace_field(data: dict, old: str, new: str) -> bool:
+    key = _key(old)
+    hits = [slot for slot in _field_slots(data) if _key(slot[0][slot[1]]) == key]
+    if len(hits) == 1:
+        _write(*hits[0], _bare(new))
+        return True
+    if hits or not key:
+        return False  # the same line twice: don't guess which one
+    # One line of a longer plain field (a pasted summary over several lines): replace it inside that field.
+    old_text = _bare(old)
+    inside = [(box, at) for box, at in _field_slots(data) if str(box[at]).count(old_text) == 1]
+    if len(inside) != 1 or "<" in inside[0][0][inside[0][1]]:
+        return False
+    box, at = inside[0]
+    box[at] = re.sub(r"\s{2,}", " ", box[at].replace(old_text, _bare(new))).strip()
+    return True
+
+
+def _replace_in_list(data: dict, old: str, new: str) -> bool:
+    """A skills line: drop the items the edit removed and add the ones it added, in the matching skills list."""
+    old_items, new_items = _items(old), _items(new)
+    new_keys, old_keys = {_item_key(x) for x in new_items}, {_item_key(x) for x in old_items}
+    removed = {_item_key(x) for x in old_items} - new_keys
+    added = [x.strip() for x in new_items if _item_key(x) not in old_keys]
+    lists = [data.get("skills"), *(p.get("skills") for p in _dict_list(data.get("projects")))]
+    for skills in (x for x in lists if isinstance(x, list)):
+        have = {_item_key(str(s)) for s in skills}
+        # The line must be this list: every removed item is in it and at least half of the line's items are.
+        if not old_items or not removed <= have or 2 * len(old_keys & have) < len(old_keys):
+            continue
+        skills[:] = [s for s in skills if _item_key(str(s)) not in removed]
+        skills += [x for x in added if _item_key(x) not in have]
+        return True
+    return False
+
+
+def _insert_after(data: dict, anchor: str, texts: list[str]) -> bool:
+    """New bullets after a bullet line, or first under a role whose heading line is the anchor."""
+    key = _key(anchor)
+    hits = [(lst, i) for lst in _bullet_lists(data) for i, b in enumerate(lst) if isinstance(b, str) and _key(b) == key]
+    new = [_bare(text) for text in texts]
+    if len(hits) == 1:
+        lst, i = hits[0]
+        lst[i + 1 : i + 1] = new
+        return True
+    if hits:
+        return False
+    roles = _dict_list(data.get("experience"))
+    heads = [e for e in roles if _key(_experience_head(e)) == key] or [
+        e for e in roles if _key(e.get("role")) and _key(e.get("role")) in key and _key(e.get("company")) in key
+    ]
+    if len(heads) != 1 or not isinstance(heads[0].get("bullets", []), list):
+        return False
+    heads[0]["bullets"] = new + list(heads[0].get("bullets") or [])
+    return True
+
+
+def apply_line_edits(data: dict, replaced: list[tuple[str, str]], inserted: list[tuple[str, list[str]]]) -> list[str]:
+    """Puts report edits made on the scanned text (a line replaced with new text, "" to delete it; bullets inserted
+    after a line) into the structured resume, in place. Returns the lines it couldn't place, which it leaves alone."""
+    missed = [anchor for anchor, texts in inserted if not _insert_after(data, anchor, texts)]
+    missed += [old for old, new in replaced if not (_replace_field(data, old, new) or _replace_in_list(data, old, new))]
+    return missed
+
+
+def add_skills(data: dict, names: list[str]) -> bool:
+    """Adds skill names (Auto-Merge) to the resume's skills list, skipping ones already there."""
+    skills = data.get("skills")
+    if not isinstance(skills, list):
+        return False
+    have = {_item_key(str(s)) for s in skills}
+    skills += [name for name in dict.fromkeys(names) if _item_key(name) not in have]
+    return True

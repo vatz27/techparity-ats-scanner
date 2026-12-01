@@ -5,10 +5,11 @@ import { toast } from "sonner";
 import { PageHeader } from "@/components/Layout";
 import { printResume } from "@/components/resume/print";
 import { isReviewTab, ReviewTabs, type ReviewTab } from "@/components/resume/ReviewTabs";
+import { ScanDialog } from "@/components/resume/ScanDialog";
 import { TemplateGallery } from "@/components/resume/TemplateGallery";
 import { useResumeAnalysis } from "@/components/resume/useResumeAnalysis";
 import { tone } from "@/components/resume/ui";
-import { ApiError, errorMessage } from "@/lib/api";
+import { api, ApiError, errorMessage } from "@/lib/api";
 import { normalize } from "@/lib/resumeData";
 import { resumeApi } from "@/lib/resumeApi";
 import type { ResumeOut, ResumePatch } from "@/lib/resumeTypes";
@@ -24,6 +25,7 @@ export default function ResumeReview() {
   const [resume, setResume] = useState<ResumeOut | null>(null);
   const [missing, setMissing] = useState(false);
   const [gallery, setGallery] = useState(false);
+  const [scan, setScan] = useState<{ prefill: { title: string; jd: string } | null } | null>(null);
 
   useEffect(() => {
     if (!Number.isInteger(resumeId)) return void setMissing(true);
@@ -45,12 +47,22 @@ export default function ResumeReview() {
     setResume({ ...next, data: normalize(next.data) });
   };
 
+  const reload = () => resumeApi.get(resumeId).then((r) => setResume({ ...r, data: normalize(r.data) }), () => undefined);
+
+  // "Scan again" starts with the last scan's job, like the Hub's.
+  const openScan = async () => {
+    const lastId = resume?.last_audit?.id;
+    const audit = lastId ? await api.getAudit(lastId).catch(() => null) : null;
+    const v = audit?.versions[audit.versions.length - 1];
+    setScan({ prefill: audit && v ? { title: audit.title, jd: v.jd_text } : null });
+  };
+
   if (missing)
     return (
       <div className="card pad" style={{ textAlign: "center" }}>
         <p className="muted">This resume doesn't exist or belongs to another account.</p>
         <Link className="btn" to="/dashboard">
-          ← Dashboard
+          ← Application Hub
         </Link>
       </div>
     );
@@ -68,7 +80,7 @@ export default function ResumeReview() {
         actions={
           <>
             <Link className="btn out" to="/dashboard">
-              ← Dashboard
+              ← Application Hub
             </Link>
             <Link className="btn sec" to={`/resumes/${resume.id}/edit`}>
               Edit
@@ -95,7 +107,22 @@ export default function ResumeReview() {
         <span>
           Best ATS template: <b style={{ color: "#fff" }}>{best.name}</b>
         </span>
-        <span>{last ? `Last scan: ${last.title} · ${last.overall}%` : "Not scanned yet"}</span>
+        <span>
+          {last ? (
+            <>
+              Last scan:{" "}
+              <Link to={`/audits/${last.id}`}>
+                {last.title} · {last.overall}%
+              </Link>
+            </>
+          ) : (
+            "Not scanned yet"
+          )}{" "}
+          ·{" "}
+          <a role="button" tabIndex={0} onClick={openScan} onKeyDown={(e) => e.key === "Enter" && void openScan()}>
+            ⚡ {last ? "Scan again" : "Scan my resume"}
+          </a>
+        </span>
       </div>
       <ReviewTabs
         resume={resume}
@@ -104,8 +131,22 @@ export default function ResumeReview() {
         onTab={(t) => setParams({ tab: t }, { replace: true })}
         onSave={save}
         onOpenGallery={() => setGallery(true)}
-        context={{ versionLabel: last?.version_label }}
       />
+      {scan && (
+        <ScanDialog
+          open
+          onClose={() => setScan(null)}
+          title={resume.title}
+          data={resume.data}
+          templateId={resume.template_id}
+          accent={resume.accent}
+          font={resume.font}
+          rescan={!!last}
+          prefill={scan.prefill}
+          ensureId={async () => resume.id}
+          onScanned={reload}
+        />
+      )}
       <TemplateGallery
         open={gallery}
         onClose={() => setGallery(false)}

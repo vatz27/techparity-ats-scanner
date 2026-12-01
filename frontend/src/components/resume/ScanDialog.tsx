@@ -10,6 +10,7 @@ import { SAMPLE_JD, SAMPLE_TITLE } from "@/lib/samples";
 import { getTemplate } from "@/lib/templates";
 import { useAudits } from "@/store/audits";
 
+import { ScanLockedNote, useCanScan } from "./access";
 import { Thumb } from "./ResumeView";
 import { CloseX, Modal, tone, toneC } from "./ui";
 
@@ -26,6 +27,8 @@ export function ScanDialog({
   prefill,
   ensureId,
   onScanned,
+  jobLink,
+  prefillNote = "Pre-filled from the last scan of this resume. Change the job if you're aiming for a different one.",
 }: {
   open: boolean;
   onClose: () => void;
@@ -40,8 +43,13 @@ export function ScanDialog({
   /** Saves the resume when needed and returns its id. */
   ensureId: () => Promise<number>;
   onScanned?: (out: ScanOut) => void;
+  /** A job board listing: its post holds the full description, which scores far better than the listing's snippet. */
+  jobLink?: { url: string; site: string };
+  /** Says where the pre-filled job came from. */
+  prefillNote?: string;
 }) {
   const navigate = useNavigate();
+  const canScan = useCanScan();
   const [jobTitle, setJobTitle] = useState("");
   const [jd, setJd] = useState("");
   const [busy, setBusy] = useState(false);
@@ -64,7 +72,7 @@ export function ScanDialog({
       const out = await resumeApi.scan(id, { title: jobTitle.trim(), jd_text: jd.trim() });
       setResult(out);
       useAudits.setState({ summariesLoaded: false });
-      toast.success(`Scan complete: ${out.overall}% overall match`);
+      toast.success(out.unchanged ? `Nothing changed since ${out.version_label}: still ${out.overall}%` : `Scan complete: ${out.overall}% overall match`);
       onScanned?.(out);
     } catch (error) {
       toast.error(errorMessage(error));
@@ -130,9 +138,18 @@ export function ScanDialog({
         value={jd}
         onChange={(e) => setJd(e.target.value)}
       />
+      {jobLink && !result && (
+        <p className="xs muted" style={{ margin: "8px 0 0" }}>
+          Job boards only share a snippet of the job. Open the{" "}
+          <a href={jobLink.url} target="_blank" rel="noopener noreferrer">
+            full job post on {jobLink.site} ↗
+          </a>{" "}
+          and paste its whole description above, so the scan sees every requirement.
+        </p>
+      )}
       {prefill?.jd && !result && (
         <p className="xs muted" style={{ margin: "8px 0 0" }}>
-          Pre-filled from the last scan of this resume. Change the job if you're aiming for a different one.
+          {prefillNote}
         </p>
       )}
       {busy && (
@@ -145,8 +162,9 @@ export function ScanDialog({
           <div className="entry" style={{ marginTop: 14, borderColor: "var(--good-bd)" }} role="status">
             <div className="row between">
               <b style={{ color: "#fff" }}>
-                ✓ Scan complete: {jobTitle}
-                {result.new_audit ? "" : ` · saved as ${result.version_label}`}
+                {result.unchanged
+                  ? `Nothing changed since ${result.version_label}: same resume and job, so no new scan ran`
+                  : `✓ Scan complete: ${jobTitle}${result.new_audit ? "" : ` · saved as ${result.version_label}`}`}
               </b>
               <span className={`badge b-${tone(result.overall)}`}>{result.overall}% overall</span>
             </div>
@@ -182,12 +200,13 @@ export function ScanDialog({
             <button type="button" className="btn out" onClick={onClose}>
               Cancel
             </button>
-            <button type="button" className="btn lg" onClick={run}>
+            <button type="button" className="btn lg" onClick={run} disabled={!canScan}>
               Run ATS scan
             </button>
           </div>
         )
       )}
+      {!canScan && !result && <ScanLockedNote className="xs muted" />}
     </Modal>
   );
 }

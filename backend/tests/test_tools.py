@@ -118,13 +118,10 @@ class TestFileText:
         assert upload(client, admin_headers, "resume.txt", b"Go and Kafka").status_code == 200
 
 
-class TestKb:
-    def test_search(self, client, user_headers):
-        body = client.get("/api/kb?q=spfx", headers=user_headers).json()
-        [term] = body["terms"]
-        assert term["name"] == "SharePoint SPFx"
-        assert "React" in term["parity"]
-        assert body["total"] > 80
+class TestHealth:
+    def test_built_in_term_list_is_no_longer_served(self, client, user_headers):
+        # Tech Search shows live web data only; the scan engine keeps its rules internally.
+        assert client.get("/api/kb?q=spfx", headers=user_headers).status_code == 404
 
     def test_health(self, client):
         body = client.get("/api/health").json()

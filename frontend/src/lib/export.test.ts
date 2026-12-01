@@ -10,6 +10,7 @@ import {
   bulletText,
   coverLetterParagraphs,
   healthTxt,
+  liftTxt,
   reportFilename,
   resumeFilename,
   sectionHeading,
@@ -280,5 +281,61 @@ describe("helpers", () => {
 
   it("maps scores to tones", () => {
     expect([scoreTone(90), scoreTone(60), scoreTone(10)]).toEqual(["good", "fair", "poor"]);
+  });
+});
+
+describe("Path to 85% in report exports", () => {
+  const lift: Metrics["lift"] = {
+    start: 70,
+    target: 85,
+    ceiling: 100,
+    projected: 86,
+    reached: true,
+    limit: null,
+    note: null,
+    steps: [
+      {
+        id: "R1",
+        label: "Kafka",
+        category: "Backend & APIs",
+        importance: "must",
+        status: "missing",
+        action: "add_evidence",
+        action_label: "Add evidence under a role",
+        detail: "If you have used Kafka, add a bullet under that role.",
+        gain: 9,
+        overall_after: 79,
+      },
+      {
+        id: "R2",
+        label: "Terraform",
+        category: "DevOps & IaC",
+        importance: "nice",
+        status: "equivalent",
+        action: "exact_word",
+        action_label: "Use the job's exact word",
+        detail: "If you have used Terraform, name it.",
+        gain: 7,
+        overall_after: 86,
+      },
+    ],
+    strengths: [],
+  };
+  const withLift = { ...version, metrics: { ...metrics, lift } };
+
+  it("adds the plan to the text and Word reports", () => {
+    const txt = buildTxtReport(audit, withLift);
+    expect(txt).toContain("PATH TO 85%");
+    expect(txt).toContain("Now 72%, target 85%. These steps take it to ~88% (estimate).");
+    expect(txt).toContain("1. Kafka (must-have) +9 -> ~81%: Add evidence under a role.");
+    const html = buildReportHtml(audit, withLift);
+    expect(html).toContain("<h2>Path to 85%</h2>");
+    expect(html).toContain("<li>Terraform (nice to have) +7 -&gt; ~88%");
+  });
+
+  it("leaves out steps answered No in Check-in, and the section for versions without a plan", () => {
+    const said = { ...audit, answers: [{ requirement_id: "R1", label: "Kafka", answer: "no" as const }] };
+    expect(buildTxtReport(said, withLift)).not.toContain("Kafka (must-have)");
+    expect(liftTxt(audit, metrics)).toEqual([]);
   });
 });

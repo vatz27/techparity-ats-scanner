@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -13,7 +13,9 @@ import { StatTile } from "@/components/talent/StatTile";
 import { ThresholdChips } from "@/components/talent/ThresholdChips";
 import { ApiError, errorMessage } from "@/lib/api";
 import { formatYears } from "@/lib/experience";
+import { textToHtml } from "@/lib/hiring";
 import { hiringApi } from "@/lib/hiringApi";
+import type { HiringJob } from "@/lib/hiringTypes";
 import { SAMPLE_JD, SAMPLE_TITLE } from "@/lib/samples";
 import {
   SORTS,
@@ -137,23 +139,78 @@ export default function TalentMatch() {
     loadPool().catch((error) => toast.error(errorMessage(error)));
   }, [loadPool]);
 
-  // /hire?job=<id>: fill the role and JD from that job opening and rank straight away (once per job).
+  const find = useCallback(
+    async (text: string, roleTitle: string, location?: string) => {
+      try {
+        await runMatch({ title: roleTitle, jd_text: text, location });
+        setEditing(false);
+        setTab("candidates");
+        setCompare([]);
+      } catch (error) {
+        const message =
+          error instanceof ApiError && error.status === 503
+            ? "The matching engine is not available right now. Try again in a minute."
+            : errorMessage(error);
+        toast.error(message, { id: "talent-match" });
+      }
+    },
+    [runMatch],
+  );
+
+  // /hire?job=<id>: fill the role and JD from that job opening (once per job), then rank it once the pool is known
+  // to have resumes: an empty pool never runs, so it never uses quota.
   const [params] = useSearchParams();
   const jobParam = Number(params.get("job"));
   const prefilled = useRef<number | null>(null);
+  const [job, setJob] = useState<HiringJob | null>(null);
+  const [autoRun, setAutoRun] = useState<HiringJob | null>(null);
+  const [savingJob, setSavingJob] = useState(false);
   useEffect(() => {
     if (!Number.isInteger(jobParam) || jobParam <= 0 || prefilled.current === jobParam) return;
     prefilled.current = jobParam;
     hiringApi.get(jobParam).then(
-      (job) => {
-        setTitle(job.role);
-        setJd(job.jd_text);
-        if (job.jd_text.trim().length >= MIN_TEXT) void find(job.jd_text, job.role);
+      (found) => {
+        setJob(found);
+        setTitle(found.role);
+        setJd(found.jd_text);
+        if (found.jd_text.trim().length >= MIN_TEXT) setAutoRun(found);
       },
       (error) => toast.error(errorMessage(error)),
     );
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- run once per job id
   }, [jobParam]);
+  useEffect(() => {
+    if (!autoRun || pool === null) return;
+    setAutoRun(null);
+    if (pool.total > 0) void find(autoRun.jd_text, autoRun.role, autoRun.location);
+  }, [autoRun, pool, find]);
+
+  const jdChanged = job !== null && jd.trim() !== job.jd_text.trim();
+  const saveToJob = async () => {
+    if (!job) return;
+    setSavingJob(true);
+    try {
+      const saved = await hiringApi.update(job.id, { jd_html: textToHtml(jd) });
+      setJob(saved);
+      setJd(saved.jd_text);
+      toast.success(`Saved the JD to "${saved.role}"`);
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setSavingJob(false);
+    }
+  };
+  const jobNote = job && (
+    <div className="row" style={{ gap: 8 }}>
+      <span className="xs muted">
+        {jdChanged ? `Your edits are used for this match only; the job "${job.role}" is unchanged until you save them to it.` : `JD from the job "${job.role}".`}
+      </span>
+      {jdChanged && (
+        <button type="button" className="btn sec sm" disabled={savingJob || jd.trim().length < MIN_TEXT} onClick={() => void saveToJob()}>
+          Save to job
+        </button>
+      )}
+    </div>
+  );
 
   const poolEmpty = pool !== null && pool.total === 0;
   const trimmed = jd.trim();
@@ -166,20 +223,7 @@ export default function TalentMatch() {
           ? "Add resumes to your candidate pool first"
           : null;
 
-  const find = async (text = jd, roleTitle = title) => {
-    try {
-      await runMatch({ title: roleTitle, jd_text: text });
-      setEditing(false);
-      setTab("candidates");
-      setCompare([]);
-    } catch (error) {
-      const message =
-        error instanceof ApiError && error.status === 503
-          ? "The matching engine is not available right now. Try again in a minute."
-          : errorMessage(error);
-      toast.error(message, { id: "talent-match" });
-    }
-  };
+  const rerun = (text = jd) => void find(text, title, job?.location);
 
   const addedAt = useMemo(() => Object.fromEntries((pool?.resumes ?? []).map((r) => [r.id, r.created_at])), [pool]);
   const candidates = result?.candidates ?? [];
@@ -243,6 +287,7 @@ export default function TalentMatch() {
           <div>
             <h2 className="ch">1. The role</h2>
             <p className="cd">Paste the job description. It is used for this match only.</p>
+            {jobNote}
           </div>
           <div className="fld">
             <label className="lbl" htmlFor={titleId}>
@@ -281,7 +326,7 @@ export default function TalentMatch() {
             </div>
           )}
           <div className="row">
-            <button type="button" className="btn cyan lg" disabled={!!problem || matching} onClick={() => void find()}>
+            <button type="button" className="btn cyan lg" disabled={!!problem || matching} onClick={() => rerun()}>
               {matching ? "Ranking…" : "🔍 Find matching candidates"}
             </button>
             {result && (
@@ -449,10 +494,11 @@ export default function TalentMatch() {
           {tab === "suggestions" && (
             <div className="card pad" role="tabpanel">
               <JdSuggestions review={result.review} jdText={jd} onChange={setJd} />
+              {jobNote && <div style={{ marginTop: 14 }}>{jobNote}</div>}
               {jd !== lastJd?.jd_text && (
                 <div className="row" style={{ marginTop: 14 }}>
                   <span className="xs muted">The JD changed. Re-rank to see how candidates fit the fixed version.</span>
-                  <button type="button" className="btn sm" disabled={!!problem || matching} onClick={() => void find()}>
+                  <button type="button" className="btn sm" disabled={!!problem || matching} onClick={() => rerun()}>
                     Re-rank with fixed JD
                   </button>
                   <button type="button" className="btn ghost sm" onClick={() => setEditing(true)}>
@@ -478,7 +524,7 @@ export default function TalentMatch() {
                   disabled={result.review.tailored_jd.trim().length < MIN_TEXT || matching}
                   onClick={() => {
                     setJd(result.review.tailored_jd);
-                    void find(result.review.tailored_jd);
+                    rerun(result.review.tailored_jd);
                   }}
                 >
                   Use it and re-rank

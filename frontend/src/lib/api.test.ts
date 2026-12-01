@@ -33,7 +33,12 @@ describe("api requests", () => {
     expect(new Headers(init?.headers).has("Authorization")).toBe(false);
   });
 
-  it("posts the dev login and the logout, both answered with 204", async () => {
+  it("reads the dev login's created flag", async () => {
+    stubFetch(() => reply(200, { created: true }));
+    await expect(api.devLogin("a@b.io", "Asha")).resolves.toEqual({ created: true });
+  });
+
+  it("posts the dev login and the logout, both answered with 204 by an older server", async () => {
     const fetchMock = stubFetch(() => new Response(null, { status: 204 }));
     await expect(api.devLogin("a@b.io", "Asha")).resolves.toBeUndefined();
     await api.logout();

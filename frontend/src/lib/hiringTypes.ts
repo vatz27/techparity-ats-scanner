@@ -24,8 +24,16 @@ export interface HiringJob {
   quality: number | null;
   /** pool rows linked to this job */
   candidates: number;
-  /** profiles at 80%+ from the last scoring; may be 0 */
-  strong: number;
+  /** shown to job seekers (Job openings) while Open and unexpired */
+  posted: boolean;
+  /** job seekers see the company name; off: "Confidential company" */
+  show_company: boolean;
+  /** job seekers who applied through Job openings */
+  applicants: number;
+  /** profiles scored at the last Suggested profiles run; null before the first run */
+  ranked: number | null;
+  /** profiles at 80%+ from the last Suggested profiles run; null before the first run */
+  strong: number | null;
   /** best fit % from the last scoring; null before scoring */
   best_fit: number | null;
   updated_at: string;
@@ -41,11 +49,15 @@ export interface HiringJobInput {
   years?: number | null;
   skills?: string | null;
   jd_html: string;
+  /** set after "Enhance with AI" */
+  enhanced?: boolean;
+  posted?: boolean;
+  show_company?: boolean;
 }
 
 export interface EnhanceOut {
   jd_html: string;
-  mode: string;
+  mode: "claude" | "rules";
 }
 
 export type Severity = "high" | "med" | "low";
@@ -107,6 +119,8 @@ export interface SuggestedProfile {
 
 export interface ProfilesOut {
   profiles: SuggestedProfile[];
+  /** "log": SMTP isn't set up on the server, so outreach email is only written to the server log */
+  email_mode: "smtp" | "log";
 }
 
 export interface EmailInput {
@@ -115,6 +129,8 @@ export interface EmailInput {
   body: string;
   from_name: string;
   reply_to: string;
+  /** {company}; empty: the job's client, else the employer's name */
+  company: string;
 }
 
 export interface EmailOut {

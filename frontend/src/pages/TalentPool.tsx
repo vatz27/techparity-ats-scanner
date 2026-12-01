@@ -4,7 +4,9 @@ import { toast } from "sonner";
 
 import { PageHeader } from "@/components/Layout";
 import { Modal } from "@/components/pv";
+import { CandidateDrawer } from "@/components/talent/CandidateDrawer";
 import { errorMessage } from "@/lib/api";
+import { hiringApi } from "@/lib/hiringApi";
 import { formatYears } from "@/lib/experience";
 import { STATUS_LABEL, daysUntil, displayName, isRevealed } from "@/lib/talent";
 import { MAX_UPLOAD_FILES, ORIGINS, UPLOAD_ACCEPT } from "@/lib/talentApi";
@@ -16,7 +18,7 @@ const EXT = /\.(pdf|docx|txt|md)$/i;
 
 /** Port of the preview's V.cands: upload resumes and manage the private candidate pool. */
 export default function TalentPool() {
-  const { pool, loadPool, upload, removeResume, removeAll, blind, setBlind } = useTalent();
+  const { pool, loadPool, upload, updateResume, removeResume, removeAll, blind, setBlind } = useTalent();
   const [files, setFiles] = useState<File[]>([]);
   const [origin, setOrigin] = useState<string>("Applicant");
   const [consent, setConsent] = useState(false);
@@ -24,6 +26,8 @@ export default function TalentPool() {
   const [lastUpload, setLastUpload] = useState<UploadOut | null>(null);
   const [confirmAll, setConfirmAll] = useState(false);
   const [confirmOne, setConfirmOne] = useState<PoolResume | null>(null);
+  const [openId, setOpenId] = useState<number | null>(null);
+  const [jobName, setJobName] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [params, setParams] = useSearchParams();
   const jobFilter = Number(params.get("job")) || null;
@@ -31,6 +35,20 @@ export default function TalentPool() {
   useEffect(() => {
     loadPool().catch((e) => toast.error(errorMessage(e)));
   }, [loadPool]);
+
+  // Name the job from the jobs API, so the banner never falls back to "job #2".
+  useEffect(() => {
+    setJobName(null);
+    if (!jobFilter) return;
+    let live = true;
+    hiringApi.get(jobFilter).then(
+      (j) => live && setJobName(j.role),
+      () => live && setJobName("a job that no longer exists"),
+    );
+    return () => {
+      live = false;
+    };
+  }, [jobFilter]);
 
   const add = (list: FileList | null | undefined) => {
     if (!list) return;
@@ -47,7 +65,7 @@ export default function TalentPool() {
   const submit = async () => {
     setUploading(true);
     try {
-      const out = await upload(files, origin, consent);
+      const out = await upload(files, origin, consent, jobFilter);
       setLastUpload(out);
       setFiles([]);
       toast(`${out.added} added, ${out.updated} updated`);
@@ -60,7 +78,8 @@ export default function TalentPool() {
 
   const all = pool?.resumes ?? [];
   const rows = jobFilter ? all.filter((r) => r.job_id === jobFilter) : all;
-  const jobRole = all.find((r) => r.job_id === jobFilter)?.job_role ?? `job #${jobFilter}`;
+  const jobRole = jobName ?? all.find((r) => r.job_id === jobFilter)?.job_role ?? "this job";
+  const opened = all.find((r) => r.id === openId) ?? null;
   const byOrigin = pool ? Object.entries(pool.by_origin).map(([o, n]) => `${o} ${n}`).join(" · ") : "";
 
   return (
@@ -77,7 +96,9 @@ export default function TalentPool() {
       <div className="g2" style={{ gridTemplateColumns: "minmax(0,1fr) minmax(0,1.6fr)", alignItems: "start" }}>
         <div className="card pad">
           <h2 className="ch">Add resumes</h2>
-          <p className="cd">Resumes with the same email replace the earlier copy.</p>
+          <p className="cd">
+            Resumes with the same email replace the earlier copy.{jobFilter ? ` New people are linked to ${jobRole}.` : ""}
+          </p>
           <label
             className="drop"
             style={{ marginTop: 12 }}
@@ -181,11 +202,22 @@ export default function TalentPool() {
                   return (
                     <tr key={c.id}>
                       <td>
-                        <b style={{ color: "#fff" }}>{displayName(c, blind)}</b>
+                        <button
+                          type="button"
+                          onClick={() => setOpenId(c.id)}
+                          aria-label={`Open ${displayName(c, blind)}: status and notes`}
+                          style={{ background: "none", border: "none", padding: 0, cursor: "pointer", textAlign: "left" }}
+                        >
+                          <b style={{ color: "#fff" }}>{displayName(c, blind)}</b>
+                        </button>
                         {isRevealed(c.status, blind) && c.email && <div className="xs muted">{c.email}</div>}
                         {c.status === "contacted" && c.job_id ? (
                           <div className="xs" style={{ color: "var(--cy300)" }}>
                             Emailed from JD review
+                          </div>
+                        ) : c.status === "applied" ? (
+                          <div className="xs" style={{ color: "var(--cy300)" }}>
+                            Applied through Job openings
                           </div>
                         ) : (
                           <div className="xs muted">{c.file_name}</div>
@@ -218,6 +250,16 @@ export default function TalentPool() {
           </div>
         </div>
       </div>
+
+      <CandidateDrawer
+        candidate={null}
+        resume={opened}
+        detail={null}
+        error={null}
+        blind={blind}
+        onClose={() => setOpenId(null)}
+        onUpdate={(id, patch) => updateResume(id, patch)}
+      />
 
       <Modal open={confirmAll} onClose={() => setConfirmAll(false)}>
         <h3>Delete every resume?</h3>

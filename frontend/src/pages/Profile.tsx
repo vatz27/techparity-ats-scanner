@@ -10,10 +10,12 @@ import { CountryCodeSelect } from "@/components/PhoneFields";
 import { Button } from "@/components/ui/button";
 import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Label } from "@/components/ui/primitives";
 import { ACCESS_LABEL, ACCESS_TONE, daysLeft, phoneText } from "@/lib/account";
-import { errorMessage } from "@/lib/api";
+import { errorMessage, safeNext } from "@/lib/api";
+import { homeFor } from "@/lib/sides";
 import type { ProfileInput, User } from "@/lib/types";
 import { formatDate } from "@/lib/utils";
 import { useAuth } from "@/store/auth";
+import { useMode } from "@/store/mode";
 
 export interface ProfileForm {
   name: string;
@@ -113,10 +115,10 @@ export function WelcomeCard({ user, saving, onSave, onSkip }: WelcomeCardProps) 
     <Card className="mx-auto max-w-2xl bg-slate-900/70">
       <CardHeader className="items-center gap-3 text-center">
         <Avatar user={user} size="lg" />
-        <CardTitle className="flex items-center gap-2 text-2xl font-bold">
+        <h1 className="flex items-center gap-2 text-2xl font-bold text-white">
           <Sparkles className="size-5 text-indigo-300" aria-hidden />
           Welcome, {firstName}
-        </CardTitle>
+        </h1>
         <CardDescription>
           Your account is ready, with a free trial. Tell us the role you're aiming for and every audit is read against it.
         </CardDescription>
@@ -145,7 +147,7 @@ export function WelcomeCard({ user, saving, onSave, onSkip }: WelcomeCardProps) 
               Skip for now
             </Button>
             <Button type="submit" loading={saving}>
-              Save and start my first audit
+              Save and continue
             </Button>
           </div>
         </form>
@@ -154,9 +156,18 @@ export function WelcomeCard({ user, saving, onSave, onSkip }: WelcomeCardProps) 
   );
 }
 
+/** Where the welcome card goes next: the page the user was heading to before sign-in, else their side's home. */
+export function welcomeNext(search: string, home: string): string {
+  const next = new URLSearchParams(search).get("next");
+  return next ? safeNext(next, home) : home;
+}
+
 function Welcome({ user }: { user: User }) {
   const updateMe = useAuth((s) => s.updateMe);
+  const mode = useMode((s) => s.mode);
   const navigate = useNavigate();
+  const location = useLocation();
+  const target = welcomeNext(location.search, homeFor(user, mode));
   const [saving, setSaving] = useState(false);
 
   const save = async (form: ProfileForm) => {
@@ -169,7 +180,7 @@ function Welcome({ user }: { user: User }) {
     try {
       await updateMe(profilePayload(form));
       toast.success("Profile saved");
-      navigate("/audits/new", { replace: true });
+      navigate(target, { replace: true });
     } catch (error) {
       toast.error(errorMessage(error));
       setSaving(false);
@@ -178,7 +189,7 @@ function Welcome({ user }: { user: User }) {
 
   return (
     <div className="py-4">
-      <WelcomeCard user={user} saving={saving} onSave={save} onSkip={() => navigate("/dashboard", { replace: true })} />
+      <WelcomeCard user={user} saving={saving} onSave={save} onSkip={() => navigate(target, { replace: true })} />
     </div>
   );
 }
@@ -198,10 +209,6 @@ export default function Profile() {
   useEffect(() => {
     if (user) setForm(profileForm(user));
   }, [user]);
-
-  useEffect(() => {
-    if (location.hash === "#membership") document.getElementById("membership")?.scrollIntoView({ behavior: "smooth" });
-  }, [location.hash]);
 
   if (!user) return null;
   if (welcome) return <Welcome user={user} />;

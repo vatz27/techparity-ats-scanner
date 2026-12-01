@@ -26,9 +26,10 @@ from app.hiring_schemas import (
     ReviewOut,
     TailoredIn,
 )
-from app.models import HiringJob, TalentResume, User, utcnow
+from app.limits import HiringUser
+from app.models import HiringJob, JobApplication, TalentResume, User, utcnow
 from app.security import EmployerUser
-from app.studio import hiring, mailer
+from app.studio import fit, hiring, mailer
 from app.studio.fit import ResumeIndex
 from app.studio.text import render_text, sanitize_html
 
@@ -55,7 +56,17 @@ def _candidate_counts(db: Session, owner: User) -> dict[int, int]:
     return dict(db.execute(query).all())
 
 
-def _out(job: HiringJob, candidates: int) -> HiringJobOut:
+def _applicant_counts(db: Session, owner: User) -> dict[int, int]:
+    query = (
+        select(JobApplication.job_id, func.count(JobApplication.id))
+        .join(HiringJob, JobApplication.job_id == HiringJob.id)
+        .where(HiringJob.owner_id == owner.id)
+        .group_by(JobApplication.job_id)
+    )
+    return dict(db.execute(query).all())
+
+
+def _out(job: HiringJob, candidates: int, applicants: int) -> HiringJobOut:
     return HiringJobOut(
         id=job.id,
         role=job.role,
@@ -72,6 +83,9 @@ def _out(job: HiringJob, candidates: int) -> HiringJobOut:
         enhanced=bool(job.enhanced),
         quality=job.quality,
         candidates=candidates,
+        posted=bool(job.posted),
+        show_company=bool(job.show_company),
+        applicants=applicants,
         ranked=job.ranked,
         strong=job.strong,
         best_fit=job.best_fit,
@@ -80,12 +94,19 @@ def _out(job: HiringJob, candidates: int) -> HiringJobOut:
 
 
 def _job_out(db: Session, owner: User, job: HiringJob) -> HiringJobOut:
-    return _out(job, _candidate_counts(db, owner).get(job.id, 0))
+    return _out(job, _candidate_counts(db, owner).get(job.id, 0), _applicant_counts(db, owner).get(job.id, 0))
+
+
+def _store_jd(job: HiringJob, jd_html: str) -> None:
+    """Saves the JD and its plain text. A changed text makes the last Suggested profiles numbers stale."""
+    jd_text = hiring.jd_text_of(jd_html)
+    if jd_text != job.jd_text:
+        job.forget_profile_stats()
+    job.jd_html, job.jd_text = jd_html, jd_text
 
 
 def _set_jd(job: HiringJob, jd_html: str) -> None:
-    job.jd_html = sanitize_html(jd_html)
-    job.jd_text = hiring.jd_text_of(job.jd_html)
+    _store_jd(job, sanitize_html(jd_html))
 
 
 def _needs_jd(job: HiringJob) -> None:
@@ -111,12 +132,12 @@ def _review(db: Session, job: HiringJob) -> dict:
 def jobs(user: EmployerUser, db: DbSession) -> list[HiringJobOut]:
     query = select(HiringJob).where(HiringJob.owner_id == user.id)
     rows = db.scalars(query.order_by(HiringJob.updated_at.desc(), HiringJob.id.desc()))
-    counts = _candidate_counts(db, user)
-    return [_out(job, counts.get(job.id, 0)) for job in rows]
+    counts, applicants = _candidate_counts(db, user), _applicant_counts(db, user)
+    return [_out(job, counts.get(job.id, 0), applicants.get(job.id, 0)) for job in rows]
 
 
 @router.post("/jobs", response_model=HiringJobOut, status_code=status.HTTP_201_CREATED)
-def create_job(body: HiringJobIn, user: EmployerUser, db: DbSession) -> HiringJobOut:
+def create_job(body: HiringJobIn, user: HiringUser, db: DbSession) -> HiringJobOut:
     now = utcnow()
     job = HiringJob(
         owner_id=user.id,
@@ -129,13 +150,15 @@ def create_job(body: HiringJobIn, user: EmployerUser, db: DbSession) -> HiringJo
         years=body.years,
         skills=body.skills or None,
         enhanced=bool(body.enhanced),
+        posted=body.posted,
+        show_company=body.show_company,
         created_at=now,
         updated_at=now,
     )
     _set_jd(job, body.jd_html)
     db.add(job)
     db.commit()
-    return _out(job, 0)
+    return _out(job, 0, 0)
 
 
 @router.get("/jobs/{job_id}", response_model=HiringJobOut)
@@ -156,8 +179,9 @@ def update_job(job_id: int, body: HiringJobPatch, user: EmployerUser, db: DbSess
     for field in ("expiry_date", "years"):
         if field in changes:
             setattr(job, field, changes[field])
-    if changes.get("enhanced") is not None:
-        job.enhanced = changes["enhanced"]
+    for field in ("enhanced", "posted", "show_company"):
+        if changes.get(field) is not None:
+            setattr(job, field, changes[field])
     if changes.get("jd_html") is not None:
         _set_jd(job, changes["jd_html"])
     job.updated_at = utcnow()
@@ -179,35 +203,33 @@ def delete_job(job_id: int, user: EmployerUser, db: DbSession) -> Response:
 
 
 @router.post("/enhance", response_model=EnhanceOut)
-def enhance(body: EnhanceIn, _: EmployerUser) -> EnhanceOut:
+def enhance(body: EnhanceIn, _: HiringUser) -> EnhanceOut:
     skills = [s.strip() for s in (body.skills or "").split(",") if s.strip()]
     jd_html, mode = hiring.enhance(body.role, body.location or "", sanitize_html(body.jd_html), skills, body.years)
     return EnhanceOut(jd_html=jd_html, mode=mode)
 
 
 @router.post("/jobs/{job_id}/review", response_model=ReviewOut)
-def review(job_id: int, user: EmployerUser, db: DbSession) -> dict:
+def review(job_id: int, user: HiringUser, db: DbSession) -> dict:
     return _review(db, _get_job(db, user, job_id))
 
 
 @router.post("/jobs/{job_id}/apply-fixes", response_model=JobAndReview)
-def apply_fixes(job_id: int, body: FixesIn, user: EmployerUser, db: DbSession) -> JobAndReview:
+def apply_fixes(job_id: int, body: FixesIn, user: HiringUser, db: DbSession) -> JobAndReview:
     job = _get_job(db, user, job_id)
     _needs_jd(job)
     current = hiring.review(job)
     text = hiring.apply_fixes(job.jd_text, current["suggestions"], body.ids)
-    job.jd_html = hiring.html_of(text)
-    job.jd_text = hiring.jd_text_of(job.jd_html)
+    _store_jd(job, hiring.html_of(text))
     job.updated_at = utcnow()
     result = _review(db, job)
     return JobAndReview(job=_job_out(db, user, job), review=result)
 
 
 @router.post("/jobs/{job_id}/use-tailored", response_model=JobAndReview)
-def use_tailored(job_id: int, body: TailoredIn, user: EmployerUser, db: DbSession) -> JobAndReview:
+def use_tailored(job_id: int, body: TailoredIn, user: HiringUser, db: DbSession) -> JobAndReview:
     job = _get_job(db, user, job_id)
-    job.jd_html = hiring.html_of(body.text)
-    job.jd_text = hiring.jd_text_of(job.jd_html)
+    _store_jd(job, hiring.html_of(body.text))
     job.updated_at = utcnow()
     result = _review(db, job)
     return JobAndReview(job=_job_out(db, user, job), review=result)
@@ -217,11 +239,15 @@ def use_tailored(job_id: int, body: TailoredIn, user: EmployerUser, db: DbSessio
 
 
 @router.get("/jobs/{job_id}/profiles", response_model=ProfilesOut)
-def profiles(job_id: int, user: EmployerUser, db: DbSession) -> ProfilesOut:
+def profiles(job_id: int, user: HiringUser, db: DbSession) -> ProfilesOut:
     """A plain def: scoring every resume is CPU work for the threadpool."""
     job = _get_job(db, user, job_id)
     _needs_jd(job)
-    return ProfilesOut(profiles=hiring.score_profiles(db, user, job))
+    try:
+        found = hiring.score_profiles(db, user, job)
+    except fit.EngineNotReady as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+    return ProfilesOut(profiles=found, email_mode=mailer.mode())
 
 
 def _first_name(name: str) -> str:
@@ -229,10 +255,14 @@ def _first_name(name: str) -> str:
 
 
 @router.post("/jobs/{job_id}/email", response_model=EmailOut)
-def email(job_id: int, body: EmailIn, user: EmployerUser, db: DbSession) -> EmailOut:
-    """Emails one suggested profile, then adds or updates them in this employer's pool as "contacted" for this job."""
+def email(job_id: int, body: EmailIn, user: HiringUser, db: DbSession) -> EmailOut:
+    """Emails one suggested profile, then adds them to this employer's pool. A new person is "contacted" for this
+    job; someone already in the pool keeps a later status, and stays linked to the job they were first linked to."""
     job = _get_job(db, user, job_id)
-    profile = hiring.find_profile(db, user, job, body.key)
+    try:
+        profile = hiring.find_profile(db, user, job, body.key)
+    except fit.EngineNotReady as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
     if profile is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Profile not found")
     to = (profile["email"] or "").strip().lower()
@@ -245,9 +275,9 @@ def email(job_id: int, body: EmailIn, user: EmployerUser, db: DbSession) -> Emai
         "first_name": _first_name(profile["name"]),
         "candidate": profile["name"] or "there",
         "role": job.role,
-        "company": job.client or user.name,
+        "company": body.company or job.client or user.name,
         "location": job.location,
-        "matched_skills": ", ".join(profile["matched"][:6]) or job.role,
+        "matched_skills": hiring.matched_skills(profile["matched"], job.role),
         "from_name": body.from_name or user.name,
     }
     subject = " ".join(hiring.fill(body.subject, values).split())  # one line: no header injection
@@ -272,13 +302,16 @@ def email(job_id: int, body: EmailIn, user: EmployerUser, db: DbSession) -> Emai
             origin="TechParity",
             resume_text=resume_text,
             total_years=round(float(ResumeIndex(resume.data).years), 1),
+            status="new",
             notes="",
             consent_at=now,
             created_at=now,
             expires_at=now + timedelta(days=settings.talent_retention_days),
         )
         db.add(row)
-    row.job_id = job.id
-    row.status = "contacted"
+    if row.job_id is None:
+        row.job_id = job.id
+    if row.status == "new":
+        row.status = "contacted"
     db.commit()
     return EmailOut(sent=True, mode=mode, pool_id=row.id)

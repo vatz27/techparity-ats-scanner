@@ -15,6 +15,7 @@ import {
   sortCandidates,
   thresholdCounts,
   toTalentCsv,
+  yearsAsked,
 } from "./talent";
 import type { JdSuggestion, MatchCandidate } from "./talentTypes";
 
@@ -182,5 +183,13 @@ describe("daysUntil", () => {
     const now = Date.parse("2026-11-28T00:00:00Z");
     expect(daysUntil("2026-12-01T12:00:00Z", now)).toBe(4);
     expect(daysUntil("2026-01-01T00:00:00Z", now)).toBe(0);
+  });
+});
+
+describe("yearsAsked", () => {
+  it("names the requirement, so a row never reads 6y short of 6y", () => {
+    expect(yearsAsked({ required: 6, label: "6+ years C#" })).toBe("6+ years C#");
+    expect(yearsAsked({ required: 6 })).toBe("6+ years");
+    expect(yearsAsked({ required: null })).toBe("–");
   });
 });

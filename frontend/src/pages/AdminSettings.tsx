@@ -38,7 +38,7 @@ export default function AdminSettings() {
     <form onSubmit={save} className="space-y-6">
       <PageHeader
         title="Settings"
-        description="Application configuration. Changes apply to new registrations and the plans shown to users."
+        description="Application configuration. Changes apply to new accounts (first sign-in or invite) and the plans shown to users."
         actions={
           <Button type="submit" loading={saving}>
             Save settings
@@ -52,14 +52,14 @@ export default function AdminSettings() {
               <Settings2 className="size-4 text-indigo-300" aria-hidden />
               Accounts
             </CardTitle>
-            <CardDescription>Defaults for new registrations.</CardDescription>
+            <CardDescription>Defaults for new accounts (first sign-in or invite).</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="space-y-1.5">
               <Label htmlFor="s-trial">Default expiry (free trial length, days)</Label>
               <Input id="s-trial" type="number" min={1} max={365} required value={values.trial_days} onChange={(e) => set({ trial_days: Number(e.target.value) })} />
               <p className="text-xs text-slate-400">
-                A new account's expiry date is its registration date + {values.trial_days} days. Existing accounts keep theirs;
+                A new account's expiry date is the day it is created (first sign-in or invite) + {values.trial_days} days. Existing accounts keep theirs;
                 change one in User management.
               </p>
             </div>

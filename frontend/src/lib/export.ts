@@ -2,6 +2,8 @@
 // Resume exporters: any version, edits included, as plain .txt or as an ATS-safe .docx; what changed since v1.0.
 // Cover letter: the edited draft as .txt or .docx.
 
+import { liftView } from "@/components/LiftPlan";
+
 import { buildDocx, DOCX_TYPE, type DocxParagraph } from "./docx";
 import { bulletId, bulletStatus, engineName, resumeLines, viewsOf } from "./evidence";
 import { interviewTxt } from "./interview";
@@ -93,6 +95,33 @@ function wordingRisk(m: Metrics): string[] {
   return m.bullets.filter((b, i) => risk.has(bulletId(b, i))).map((b) => b.terms[0]?.name ?? b.text);
 }
 
+/** Path to 85% as the report shows it (steps the user said No to in Check-in left out); null without a plan. */
+function liftLines(audit: Audit, m: Metrics): { head: string; steps: string[] } | null {
+  const view = liftView(m, new Set(audit.answers.filter((a) => a.answer === "no").map((a) => a.requirement_id)));
+  if (!view) return null;
+  const head = view.already
+    ? `Now ${view.now}%, already at the ${view.target}% target.`
+    : `Now ${view.now}%, target ${view.target}%. ${view.steps.length ? `These steps take it to ~${view.projected}% (estimate).` : "No wording fix left moves the score."}`;
+  const steps = view.steps.map(
+    (step, i) => `${i + 1}. ${step.label} (${step.importance === "must" ? "must-have" : "nice to have"}) +${step.gain} -> ~${step.projected}%: ${step.action_label}. ${step.detail}`,
+  );
+  return { head, steps };
+}
+
+export function liftTxt(audit: Audit, m: Metrics): string[] {
+  const lift = liftLines(audit, m);
+  if (!lift || !m.lift) return [];
+  return [`PATH TO ${m.lift.target}%`, `  ${lift.head}`, ...(m.lift.note ? [`  ${m.lift.note}`] : []), ...lift.steps.map((line) => `  ${line}`), ""];
+}
+
+function liftHtml(audit: Audit, m: Metrics, e: (value: string) => string): string {
+  const lift = liftLines(audit, m);
+  if (!lift || !m.lift) return "";
+  return `<h2>Path to ${m.lift.target}%</h2><p>${e(lift.head)}</p>${m.lift.note ? `<p class="muted">${e(m.lift.note)}</p>` : ""}${
+    lift.steps.length ? `<ol>${lift.steps.map((line) => `<li>${e(line.replace(/^\d+\. /, ""))}</li>`).join("")}</ol>` : ""
+  }`;
+}
+
 export function buildTxtReport(audit: Audit, version: AuditVersion): string {
   const m = version.metrics;
   const risk = wordingRisk(m);
@@ -110,6 +139,7 @@ export function buildTxtReport(audit: Audit, version: AuditVersion): string {
     "SCORES",
     ...scoreRows(m).map(([label, value]) => `  ${label.padEnd(20)}${value}`),
     "",
+    ...liftTxt(audit, m),
     ...progressTxt(audit, version),
     `WORDING RISK: YOU MEET THESE BUT A KEYWORD ATS CAN'T SEE THEM (${risk.length})`,
     ...risk.map((name) => `  ! ${name}`),
@@ -174,6 +204,7 @@ export function buildReportHtml(audit: Audit, version: AuditVersion): string {
   <table><tr>${scores.map(([label]) => `<th>${label}</th>`).join("")}</tr>
   <tr>${scores.map(([, value]) => `<td class="score">${value}</td>`).join("")}</tr></table>
   ${m.domain?.explanation ? `<p class="muted">${e(m.domain.explanation)}</p>` : ""}
+  ${liftHtml(audit, m, e)}
   ${progressHtml(audit, version, e)}
   <h2>Wording risk: you meet these but a keyword ATS can't see them (${risk.length})</h2>
   ${risk.length ? `<ul>${risk.map((name) => `<li>${e(name)}</li>`).join("")}</ul>` : "<p class=muted>None</p>"}

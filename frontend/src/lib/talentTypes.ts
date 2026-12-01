@@ -2,7 +2,7 @@
 import type { ExperienceMatch, YearsSummary } from "./experience";
 import type { Metrics } from "./types";
 
-export type CandidateStatus = "new" | "shortlisted" | "contacted" | "interviewing" | "rejected" | "hired";
+export type CandidateStatus = "new" | "applied" | "shortlisted" | "contacted" | "interviewing" | "rejected" | "hired";
 
 export interface PoolResume {
   id: number;
