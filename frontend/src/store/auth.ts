@@ -4,6 +4,7 @@ import { create } from "zustand";
 import { ApiError, api, registerAuthHooks } from "@/lib/api";
 import type { AdminUser, AdminUserCreate, AdminUserInput, ProfileInput, User } from "@/lib/types";
 import { useAudits } from "@/store/audits";
+import { useTalent } from "@/store/talent";
 
 /** unknown until the first GET /api/auth/me answers; route guards wait on it so a signed-in user never sees Login. */
 export type AuthStatus = "unknown" | "signed_in" | "signed_out";
@@ -48,7 +49,10 @@ export const useAuth = create<AuthState>()((set, get) => ({
   refreshMe: async () => {
     try {
       const user = await api.me();
-      if (get().user && get().user?.id !== user.id) useAudits.getState().reset();
+      if (get().user && get().user?.id !== user.id) {
+        useAudits.getState().reset();
+        useTalent.getState().reset();
+      }
       set({ user, status: "signed_in" });
     } catch (error) {
       if (isSignedOut(error)) get().clearSession();
@@ -61,6 +65,7 @@ export const useAuth = create<AuthState>()((set, get) => ({
   devLogin: async (email, name) => {
     await api.devLogin(email, name);
     useAudits.getState().reset();
+    useTalent.getState().reset();
     const user = await api.me();
     set({ user, status: "signed_in" });
     return user;
@@ -78,6 +83,7 @@ export const useAuth = create<AuthState>()((set, get) => ({
 
   clearSession: () => {
     useAudits.getState().reset();
+    useTalent.getState().reset();
     set({ user: null, status: "signed_out", users: [] });
   },
 

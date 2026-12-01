@@ -1,0 +1,279 @@
+"""Talent Match (/api/talent): the recruiter's own resume pool, ranked against one JD by the local semantic engine."""
+
+import io
+from dataclasses import replace
+from datetime import timedelta
+
+from docx import Document
+from sqlalchemy import select
+
+from app.config import settings
+from app.db import SessionLocal
+from app.engine.verdict import VERDICTS
+from app.models import TalentResume, User, utcnow
+from app.seed import DEMO_CANDIDATES
+from tests.conftest import headers_for
+
+JD = """Senior Java Developer
+Requirements
+- 5+ years of experience building Java services
+- Spring Boot microservices and REST APIs
+- Event streaming with Kafka
+- Deploy to Kubernetes
+Location: Remote"""
+
+RESUME = """Asha Rao
+Platform Engineer | asha.rao@example.com
+
+EXPERIENCE
+Acme Cloud, Platform Engineer, 2018 - 2024
+- Ran Kubernetes clusters for 12 teams and cut deploy time by 40%
+- Wrote Terraform modules for every AWS account"""
+
+
+def upload(client, headers, *files, consent="true", origin="Referral"):
+    data = {"origin": origin}
+    if consent is not None:
+        data["consent"] = consent
+    return client.post("/api/talent/pool/upload", data=data, files=[("files", f) for f in files], headers=headers)
+
+
+def txt(name="asha.txt", text=RESUME):
+    return (name, text.encode(), "text/plain")
+
+
+def docx_file(name="ben.docx"):
+    doc = Document()
+    for line in ("Ben Okoro", "Java Developer | ben.okoro@example.com", "EXPERIENCE",
+                 "Java Developer, Litware (2019 - Present)", "- Built Spring Boot services on Kafka"):  # fmt: skip
+        doc.add_paragraph(line)
+    buffer = io.BytesIO()
+    doc.save(buffer)
+    return (name, buffer.getvalue(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+
+
+def user_id(email: str) -> int:
+    with SessionLocal() as db:
+        return db.scalar(select(User.id).where(User.email == email))
+
+
+def make_recruiter(client, admin_headers, email="sarah@cyber.io") -> dict:
+    response = client.patch(f"/api/admin/users/{user_id(email)}", json={"is_recruiter": True}, headers=admin_headers)
+    assert response.status_code == 200, response.text
+    return headers_for(email)
+
+
+def pool(client, headers) -> dict:
+    response = client.get("/api/talent/pool", headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+class TestAccess:
+    def test_standard_user_is_403(self, client, user_headers):
+        assert client.get("/api/talent/pool", headers=user_headers).status_code == 403
+        assert upload(client, user_headers, txt()).status_code == 403
+        assert client.post("/api/talent/match", json={"jd_text": JD}, headers=user_headers).status_code == 403
+
+    def test_needs_sign_in(self, client):
+        assert client.get("/api/talent/pool").status_code == 401
+
+    def test_admin_sets_is_recruiter(self, client, admin_headers, user_headers):
+        assert client.get("/api/auth/me", headers=user_headers).json()["is_recruiter"] is False
+        assert client.get("/api/auth/me", headers=admin_headers).json()["is_recruiter"] is True  # admins count
+        headers = make_recruiter(client, admin_headers)
+        assert client.get("/api/auth/me", headers=headers).json()["is_recruiter"] is True
+        assert pool(client, headers)["total"] == 0
+        sid = user_id("sarah@cyber.io")
+        off = client.patch(f"/api/admin/users/{sid}", json={"is_recruiter": False}, headers=admin_headers)
+        assert off.json()["is_recruiter"] is False
+        assert client.get("/api/talent/pool", headers=headers).status_code == 403
+
+    def test_admin_creates_a_recruiter(self, client, admin_headers):
+        body = {"name": "Rita Recruiter", "email": "rita@example.com", "is_recruiter": True}
+        response = client.post("/api/admin/users", json=body, headers=admin_headers)
+        assert response.status_code == 201 and response.json()["is_recruiter"] is True
+
+    def test_recruiters_never_see_each_others_pool(self, client, admin_headers):
+        sarah = make_recruiter(client, admin_headers)
+        mine = pool(client, admin_headers)["resumes"]
+        assert len(mine) == len(DEMO_CANDIDATES) and pool(client, sarah)["resumes"] == []
+        other = mine[0]["id"]
+        assert client.patch(f"/api/talent/pool/{other}", json={"status": "hired"}, headers=sarah).status_code == 404
+        assert client.delete(f"/api/talent/pool/{other}", headers=sarah).status_code == 404
+        detail = client.post(f"/api/talent/candidates/{other}/detail", json={"jd_text": JD}, headers=sarah)
+        assert detail.status_code == 404
+        match = client.post("/api/talent/match", json={"jd_text": JD, "resume_ids": [other]}, headers=sarah)
+        assert match.status_code == 200 and match.json()["candidates"] == []
+        # Same email in two pools: two separate rows, never merged across owners.
+        assert upload(client, sarah, txt(name="m.txt", text=DEMO_CANDIDATES[1][1])).json()["added"] == 1
+        assert client.delete("/api/talent/pool", headers=sarah).status_code == 204
+        assert pool(client, admin_headers)["total"] == len(DEMO_CANDIDATES)
+
+    def test_expired_trial_is_402(self, client, admin_headers):
+        sarah = make_recruiter(client, admin_headers)
+        with SessionLocal() as db:
+            db.get(User, user_id("sarah@cyber.io")).expiry_date = utcnow() - timedelta(days=1)
+            db.commit()
+        assert upload(client, sarah, txt()).status_code == 402
+        assert client.post("/api/talent/match", json={"jd_text": JD}, headers=sarah).status_code == 402
+        assert client.get("/api/talent/pool", headers=sarah).status_code == 200  # reading still works
+
+
+class TestUpload:
+    def test_txt_and_docx(self, client, admin_headers):
+        response = upload(client, admin_headers, txt(), docx_file())
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert (body["added"], body["updated"]) == (2, 0)
+        assert all(r["ok"] and r["id"] for r in body["results"])
+        rows = {r["email"]: r for r in pool(client, admin_headers)["resumes"]}
+        asha, ben = rows["asha.rao@example.com"], rows["ben.okoro@example.com"]
+        assert (asha["name"], asha["origin"], asha["status"], asha["notes"]) == ("Asha Rao", "Referral", "new", "")
+        assert ben["name"] == "Ben Okoro" and ben["file_name"] == "ben.docx"
+        assert asha["total_years"] > 5
+        data = pool(client, admin_headers)
+        assert data["retention_days"] == settings.talent_retention_days
+        assert data["by_origin"] == {"Demo": len(DEMO_CANDIDATES), "Referral": 2}
+
+    def test_same_email_updates_instead_of_duplicating(self, client, admin_headers):
+        first = upload(client, admin_headers, txt()).json()["results"][0]
+        client.patch(f"/api/talent/pool/{first['id']}", json={"status": "shortlisted"}, headers=admin_headers)
+        again = upload(client, admin_headers, txt(name="asha-v2.txt", text=RESUME + "\n- Led on-call")).json()
+        assert (again["added"], again["updated"]) == (0, 1)
+        assert again["results"][0] == {**again["results"][0], "id": first["id"], "updated": True}
+        rows = [r for r in pool(client, admin_headers)["resumes"] if r["email"] == "asha.rao@example.com"]
+        assert len(rows) == 1 and rows[0]["file_name"] == "asha-v2.txt" and rows[0]["status"] == "shortlisted"
+
+    def test_consent_is_required(self, client, admin_headers):
+        assert upload(client, admin_headers, txt(), consent=None).status_code == 422
+        assert upload(client, admin_headers, txt(), consent="false").status_code == 422
+        assert pool(client, admin_headers)["total"] == len(DEMO_CANDIDATES)
+
+    def test_oversize_is_413(self, client, admin_headers, monkeypatch):
+        monkeypatch.setattr("app.routers.talent.settings", replace(settings, max_upload_bytes=100))
+        assert upload(client, admin_headers, txt()).status_code == 413
+
+    def test_unsupported_is_415_and_bad_files_are_reported_per_file(self, client, admin_headers):
+        assert upload(client, admin_headers, ("x.exe", b"MZ", "application/octet-stream")).status_code == 415
+        mixed = upload(client, admin_headers, txt(), ("x.exe", b"MZ", "application/octet-stream"))
+        assert mixed.status_code == 200
+        assert [r["ok"] for r in mixed.json()["results"]] == [True, False]
+
+    def test_at_most_20_files(self, client, admin_headers):
+        files = [txt(name=f"{i}.txt", text=RESUME.replace("asha.rao", f"a{i}")) for i in range(21)]
+        assert upload(client, admin_headers, *files).status_code == 422
+
+
+class TestPool:
+    def test_patch_status_and_notes(self, client, admin_headers):
+        rid = pool(client, admin_headers)["resumes"][0]["id"]
+        response = client.patch(
+            f"/api/talent/pool/{rid}",
+            json={"status": "interviewing", "notes": "Strong on Kafka"},
+            headers=admin_headers,
+        )
+        assert response.status_code == 200
+        assert (response.json()["status"], response.json()["notes"]) == ("interviewing", "Strong on Kafka")
+        assert (
+            client.patch(f"/api/talent/pool/{rid}", json={"status": "skip"}, headers=admin_headers).status_code == 422
+        )
+
+    def test_delete_one_and_all(self, client, admin_headers):
+        rid = pool(client, admin_headers)["resumes"][0]["id"]
+        assert client.delete(f"/api/talent/pool/{rid}", headers=admin_headers).status_code == 204
+        assert pool(client, admin_headers)["total"] == len(DEMO_CANDIDATES) - 1
+        assert client.delete(f"/api/talent/pool/{rid}", headers=admin_headers).status_code == 404
+        assert client.delete("/api/talent/pool", headers=admin_headers).status_code == 204
+        assert pool(client, admin_headers)["total"] == 0
+
+    def test_expired_resumes_are_purged_on_access(self, client, admin_headers):
+        rid = pool(client, admin_headers)["resumes"][0]["id"]
+        with SessionLocal() as db:
+            db.get(TalentResume, rid).expires_at = utcnow() - timedelta(minutes=1)
+            db.commit()
+        assert rid not in {r["id"] for r in pool(client, admin_headers)["resumes"]}
+        with SessionLocal() as db:
+            assert db.get(TalentResume, rid) is None
+
+    def test_retention_window(self, client, admin_headers):
+        resume = pool(client, admin_headers)["resumes"][0]
+        from datetime import datetime
+
+        created = datetime.fromisoformat(resume["created_at"])
+        expires = datetime.fromisoformat(resume["expires_at"])
+        assert abs((expires - created) - timedelta(days=settings.talent_retention_days)) < timedelta(minutes=1)
+
+
+class TestMatch:
+    def test_ranks_everyone_and_explains(self, client, admin_headers):
+        response = client.post("/api/talent/match", json={"jd_text": JD}, headers=admin_headers)
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["skipped"] == 0
+        assert body["jd"]["title"] == "Senior Java Developer" and body["jd"]["years_required"] == 5
+        assert body["jd"]["must_total"] >= 3
+        assert body["review"]["quality"] > 0 and "suggestions" in body["review"]
+        candidates = body["candidates"]
+        assert len(candidates) == len(DEMO_CANDIDATES)  # nobody is filtered out
+        order = [(VERDICTS.index(c["verdict"]), -c["recruiter"], -c["ats"]) for c in candidates]
+        assert order == sorted(order)
+        top = candidates[0]
+        assert top["email"] == "marco.silva@example.com" and top["origin"] == "Demo"
+        assert set(top) >= {"years", "matched", "equivalent", "missing_must", "why", "flags", "domain_fit"}
+        assert set(top["years"]) == {"total", "relevant", "required", "verdict", "short_by", "label"}
+        assert top["why"].startswith(f"{top['must_met']}/{top['must_total']} must-haves")
+        assert any("≈" in e for c in candidates for e in c["equivalent"])  # OpenShift for Kubernetes, at least
+        for c in candidates:
+            if c["missing_must"]:
+                assert "missing" in c["why"]
+
+    def test_resume_ids_limit_the_run(self, client, admin_headers):
+        ids = [r["id"] for r in pool(client, admin_headers)["resumes"]][:2]
+        body = client.post("/api/talent/match", json={"jd_text": JD, "resume_ids": ids}, headers=admin_headers).json()
+        assert sorted(c["resume_id"] for c in body["candidates"]) == sorted(ids)
+
+    def test_daily_quota_counts_runs(self, client, admin_headers, monkeypatch):
+        monkeypatch.setattr("app.limits.settings", replace(settings, daily_talent_quota=1))
+        ids = [pool(client, admin_headers)["resumes"][0]["id"]]
+        assert (
+            client.post("/api/talent/match", json={"jd_text": JD, "resume_ids": ids}, headers=admin_headers).status_code
+            == 200
+        )
+        response = client.post("/api/talent/match", json={"jd_text": JD, "resume_ids": ids}, headers=admin_headers)
+        assert response.status_code == 429 and "Retry-After" in response.headers
+        # JD review and the pool don't count.
+        assert client.post("/api/talent/jd-review", json={"jd_text": JD}, headers=admin_headers).status_code == 200
+
+    def test_rule_engine_fallback_is_refused(self, client, admin_headers, monkeypatch):
+        def broken(*_):
+            raise RuntimeError("model download failed")
+
+        monkeypatch.setattr("app.scanner.semantic_scan", broken)
+        assert client.post("/api/talent/match", json={"jd_text": JD}, headers=admin_headers).status_code == 503
+        rid = pool(client, admin_headers)["resumes"][0]["id"]
+        detail = client.post(f"/api/talent/candidates/{rid}/detail", json={"jd_text": JD}, headers=admin_headers)
+        assert detail.status_code == 503
+
+    def test_candidate_detail(self, client, admin_headers):
+        resume = pool(client, admin_headers)["resumes"][0]
+        response = client.post(
+            f"/api/talent/candidates/{resume['id']}/detail", json={"jd_text": JD}, headers=admin_headers
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["resume"]["id"] == resume["id"] and body["resume_text"]
+        assert body["metrics"]["engine"] == "semantic" and body["metrics"]["bullets"]
+
+    def test_jd_review_shape(self, client, admin_headers):
+        response = client.post(
+            "/api/talent/jd-review",
+            json={"jd_text": JD + "\n- Culture fit and young team", "title": "Java Dev"},
+            headers=admin_headers,
+        )
+        assert response.status_code == 200
+        body = response.json()
+        assert set(body) == {"title", "level", "years_required", "skills", "quality", "suggestions", "strengths",
+                             "tailored_jd"}  # fmt: skip
+        assert "inclusive" in {s["id"] for s in body["suggestions"]}
+        assert "Kafka" in body["skills"]

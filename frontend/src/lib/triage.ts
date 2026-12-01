@@ -1,7 +1,20 @@
 // Apply-or-Skip Triage: run many job descriptions against one resume, rank them and find the gaps they share.
 // Kept apart from the page so it can be tested without a DOM. Results live only in the page's state.
 
+import { formatYears, verdictText, type YearsSummary } from "./experience";
 import type { TriageResult, TriageVerdict } from "./types";
+
+/** The years summary the backend adds to a Triage result; absent on older servers. */
+export const yearsOf = (r: TriageResult): YearsSummary | null =>
+  (r as TriageResult & { years?: YearsSummary | null }).years ?? null;
+
+/** "6.5 / 7+ yrs · 0.5y short", "8 yrs" when the job states no years; null without a years summary. */
+export function yearsChip(y: YearsSummary | null): string | null {
+  if (!y) return null;
+  const have = formatYears(y.relevant).replace(/y$/, "");
+  if (y.required === null) return `${have} yrs`;
+  return `${have} / ${y.required}+ yrs · ${verdictText(y.verdict, y.short_by)}`;
+}
 
 export const MAX_JOBS = 20;
 /** Scans in flight at once, so results fill in row by row without queueing a whole batch on the server. */
@@ -58,11 +71,29 @@ const csvCell = (value: string | number) => {
 
 const CSV_HEADER = ["Job", "Verdict", "Why", "Recruiter view", "ATS view", "Must-haves met", "Must-haves", "Domain fit", "Missing must-haves", "Wording risks"];
 
+const YEARS_HEADER = ["Relevant years", "Years asked", "Years verdict"];
+
+/** Years columns are added only when some result carries a years summary. */
 export function toCsv(rows: { title: string; result: TriageResult }[]): string {
-  const lines = rows.map(({ title, result: r }) =>
-    [title, r.verdict, r.why, r.recruiter, r.ats, r.must_met, r.must_total, r.domain_fit, r.missing_must.join("; "), r.wording_risk_count]
-      .map(csvCell)
-      .join(","),
-  );
-  return [CSV_HEADER.join(","), ...lines].join("\n");
+  const withYears = rows.some(({ result }) => yearsOf(result));
+  const lines = rows.map(({ title, result: r }) => {
+    const cells: (string | number)[] = [
+      title,
+      r.verdict,
+      r.why,
+      r.recruiter,
+      r.ats,
+      r.must_met,
+      r.must_total,
+      r.domain_fit,
+      r.missing_must.join("; "),
+      r.wording_risk_count,
+    ];
+    if (withYears) {
+      const y = yearsOf(r);
+      cells.push(y ? y.relevant : "", y?.required ?? "", y && y.required !== null ? verdictText(y.verdict, y.short_by) : "");
+    }
+    return cells.map(csvCell).join(",");
+  });
+  return [[...CSV_HEADER, ...(withYears ? YEARS_HEADER : [])].join(","), ...lines].join("\n");
 }

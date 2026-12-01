@@ -1,0 +1,496 @@
+// Resume data helpers: blank and sample content, plain-text rendering and the local completeness / ATS checks.
+// Ported from Profiletemplate (web/app/lib/resume.ts and api/app/engine/python_engine.py).
+
+import type { AtsReport, Experience, ImproveKind, ImproveOut, Project, ResumeData } from "./resumeTypes";
+
+export const DOMAINS = [
+  "Technology",
+  "Engineering",
+  "Finance",
+  "Healthcare",
+  "Creative & Design",
+  "Sales & Marketing",
+  "HR & Operations",
+  "Academic",
+  "Legal & Consulting",
+  "Education",
+] as const;
+export const LEVELS = ["Fresher", "Experienced", "Manager", "Director & Executive"] as const;
+
+export const BUILDER_STEPS = [
+  "Personal info",
+  "Summary",
+  "Experience",
+  "Education",
+  "Skills",
+  "Projects",
+  "Certs & languages",
+  "Review & done",
+] as const;
+
+/** Plain text from the small rich-text subset (b/i/u/lists) imported resumes may contain. */
+export function stripTags(html: string | null | undefined): string {
+  if (!html) return "";
+  if (!/[<&]/.test(html)) return html;
+  return html
+    .replace(/<\s*(br|\/li|\/p|\/div)\s*\/?>/gi, " ")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, "&")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+}
+
+export const isBlank = (text: string | null | undefined) => !stripTags(text ?? "").trim();
+
+/** A list (or newline-separated string) as trimmed, non-empty plain lines. */
+export const lines = (value: unknown): string[] =>
+  (Array.isArray(value) ? value : typeof value === "string" ? value.split("\n") : [])
+    .map((x) => stripTags(String(x ?? "")).trim())
+    .filter(Boolean);
+
+/** Comma- or newline-separated text as a de-duplicated list. */
+export function splitList(text: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of text.split(/[,\n]/)) {
+    const item = raw.trim();
+    if (item && !seen.has(item.toLowerCase())) {
+      seen.add(item.toLowerCase());
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+export function uniqueMerge(base: string[], extra: string[]): string[] {
+  return splitList([...base, ...extra].join("\n"));
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** "2020-04" -> "Apr 2020"; "2020" stays "2020". */
+export function ym(value?: string): string {
+  if (!value) return "";
+  const [y, m] = value.split("-");
+  return m ? `${MONTHS[Number(m) - 1] ?? ""} ${y}`.trim() : (y ?? "");
+}
+
+export function range(e: { start?: string; end?: string; current?: boolean }): string {
+  const end = e.current || /present/i.test(e.end ?? "") ? "Present" : ym(e.end);
+  return `${ym(e.start)}${e.start && end ? " – " : ""}${end}`;
+}
+
+export const blankExperience = (): Experience => ({ role: "", company: "", location: "", start: "", end: "", current: false, bullets: [] });
+export const blankEducation = () => ({ degree: "", school: "", start: "", end: "", score: "" });
+export const blankProject = (): Project => ({
+  name: "",
+  link: "",
+  desc: "",
+  role: "",
+  start: "",
+  end: "",
+  current: false,
+  responsibilities: [],
+  skills: [],
+});
+export const blankCertification = () => ({ name: "", issuer: "", year: "" });
+
+export function blankData(personal: Partial<ResumeData["personal"]> = {}): ResumeData {
+  return {
+    domain: "Technology",
+    level: "",
+    personal: { name: "", headline: "", email: "", phone: "", location: "", website: "", linkedin: "", github: "", ...personal },
+    summary: "",
+    experience: [],
+    education: [],
+    skills: [],
+    projects: [],
+    certifications: [],
+    languages: [],
+    achievements: [],
+    skillRatings: {},
+    showSkillRatings: false,
+  };
+}
+
+const str = (v: unknown) => (typeof v === "string" ? v : v === null || v === undefined ? "" : String(v));
+const arr = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
+
+/** Fills every missing field, so data from the API or an import is always safe to render and edit. */
+export function normalize(input: Partial<ResumeData> | null | undefined): ResumeData {
+  const d = (input ?? {}) as Partial<ResumeData> & Record<string, unknown>;
+  const base = blankData();
+  const p = (d.personal ?? {}) as Partial<ResumeData["personal"]>;
+  return {
+    domain: str(d.domain) || base.domain,
+    level: str(d.level),
+    personal: {
+      name: str(p.name),
+      headline: str(p.headline),
+      email: str(p.email),
+      phone: str(p.phone),
+      location: str(p.location),
+      website: str(p.website),
+      linkedin: str(p.linkedin),
+      github: str(p.github),
+    },
+    summary: str(d.summary),
+    experience: arr<Partial<Experience>>(d.experience).map((e) => ({
+      ...blankExperience(),
+      role: str(e.role),
+      company: str(e.company),
+      location: str(e.location),
+      start: str(e.start),
+      end: str(e.end),
+      current: !!e.current,
+      bullets: lines(e.bullets),
+    })),
+    education: arr<Partial<ReturnType<typeof blankEducation>>>(d.education).map((e) => ({
+      degree: str(e.degree),
+      school: str(e.school),
+      start: str(e.start),
+      end: str(e.end),
+      score: str(e.score),
+    })),
+    skills: lines(d.skills),
+    projects: arr<Partial<Project>>(d.projects).map((x) => ({
+      ...blankProject(),
+      name: str(x.name),
+      link: str(x.link),
+      desc: str(x.desc),
+      role: str(x.role),
+      start: str(x.start),
+      end: str(x.end),
+      current: !!x.current,
+      responsibilities: lines(x.responsibilities),
+      skills: lines(x.skills),
+    })),
+    certifications: arr<Partial<ReturnType<typeof blankCertification>>>(d.certifications).map((c) => ({
+      name: str(c.name),
+      issuer: str(c.issuer),
+      year: str(c.year),
+    })),
+    languages: lines(d.languages),
+    achievements: lines(d.achievements),
+    skillRatings: d.skillRatings && typeof d.skillRatings === "object" ? d.skillRatings : {},
+    showSkillRatings: !!d.showSkillRatings,
+  };
+}
+
+/** The existing TechParity sample (lib/samples.ts) as structured resume data. */
+export function sampleData(): ResumeData {
+  return normalize({
+    domain: "Technology",
+    level: "Experienced",
+    personal: {
+      name: "Priya Raman",
+      headline: "Senior Build & Release Engineer",
+      email: "priya.raman@example.com",
+      phone: "+91 98765 43210",
+      location: "Bengaluru, India",
+      website: "",
+      linkedin: "linkedin.com/in/priya-raman-example",
+      github: "",
+    },
+    summary:
+      "Build and release engineer with 10 years in CI/CD, cloud migration and platform operations. Runs Jenkins and OpenShift for 40 services, led a team of 4 and owns a 99.95% uptime SLA. Moving into DevOps leadership on AWS and Kubernetes.",
+    experience: [
+      {
+        role: "Build & Release Lead",
+        company: "Fabrikam Retail",
+        location: "Bengaluru",
+        start: "2020",
+        end: "",
+        current: true,
+        bullets: [
+          "Maintained Jenkins pipelines for 40 services across 3 enviroments",
+          "Led the Azure migration, cutting hosting costs by 35%",
+          "Ran containers on OpenShift, provisioned with ARM templates",
+          "Worked on Python tooling for release automation",
+          "Led a team of 4 engineers and owned a 99.95% uptime SLA",
+        ],
+      },
+      {
+        role: "Systems Engineer",
+        company: "Litware",
+        location: "Chennai",
+        start: "2016",
+        end: "2020",
+        current: false,
+        bullets: ["Responsible for Active Directory and Splunk for 2,000 users", "Helped with patching of Windows servers"],
+      },
+    ],
+    education: [{ degree: "B.E. Computer Science", school: "Anna University", start: "2012", end: "2016", score: "8.1 CGPA" }],
+    skills: ["Jenkins", "Azure DevOps", "OpenShift", "Python", "PowerShell", "Splunk"],
+    certifications: [{ name: "Microsoft Certified: Azure Administrator", issuer: "Microsoft", year: "2022" }],
+    languages: ["English", "Tamil"],
+  });
+}
+
+/** Default resume title: "Name – Headline" (or "– Resume"). */
+export function defaultTitle(d: ResumeData, fallbackName = ""): string {
+  const name = d.personal.name.trim() || fallbackName.trim() || "My";
+  return `${name} – ${d.personal.headline.trim() || "Resume"}`;
+}
+
+/** The resume as plain text, one line per item: what New Audit and the scanner read. */
+export function toPlainText(d: ResumeData): string {
+  const p = d.personal;
+  const out: string[] = [];
+  const push = (...xs: string[]) => out.push(...xs);
+  if (p.name.trim()) push(p.name.trim());
+  if (p.headline.trim()) push(p.headline.trim());
+  const contact = [p.email, p.phone, p.location, p.linkedin, p.github, p.website].map((x) => x.trim()).filter(Boolean);
+  if (contact.length) push(contact.join(" · "));
+
+  const section = (title: string, body: string[]) => {
+    if (!body.length) return;
+    if (out.length) push("");
+    push(title, ...body);
+  };
+
+  if (!isBlank(d.summary)) section("SUMMARY", [stripTags(d.summary)]);
+
+  const exp = d.experience.filter((e) => e.role.trim() || e.company.trim());
+  section(
+    "EXPERIENCE",
+    exp.flatMap((e, i) => {
+      const dates = range(e).replace(" – ", " - ");
+      const head = [e.role.trim(), e.company.trim()].filter(Boolean).join(", ") + (dates ? ` (${dates})` : "");
+      const block = [head, ...(e.location.trim() ? [e.location.trim()] : []), ...lines(e.bullets).map((b) => `• ${b}`)];
+      return i < exp.length - 1 ? [...block, ""] : block;
+    }),
+  );
+
+  const edu = d.education.filter((e) => e.degree.trim() || e.school.trim());
+  section(
+    "EDUCATION",
+    edu.map((e) => {
+      const years = [e.start, e.end].filter(Boolean).join(" - ");
+      return [e.degree.trim(), e.school.trim()].filter(Boolean).join(", ") + (years ? ` (${years})` : "") + (e.score ? ` · ${e.score}` : "");
+    }),
+  );
+
+  const skills = lines(d.skills);
+  if (skills.length) {
+    if (out.length) push("");
+    push(`SKILLS: ${skills.join(", ")}`);
+  }
+
+  const projects = d.projects.filter((x) => x.name.trim());
+  section(
+    "PROJECTS",
+    projects.flatMap((x) => [
+      [x.name.trim(), x.role.trim()].filter(Boolean).join(" – ") + (x.link ? ` (${x.link})` : ""),
+      ...(isBlank(x.desc) ? [] : [stripTags(x.desc)]),
+      ...lines(x.responsibilities).map((b) => `• ${b}`),
+      ...(lines(x.skills).length ? [`Skills used: ${lines(x.skills).join(", ")}`] : []),
+    ]),
+  );
+
+  section(
+    "CERTIFICATIONS",
+    d.certifications.filter((c) => c.name.trim()).map((c) => c.name.trim() + ([c.issuer, c.year].some(Boolean) ? ` (${[c.issuer, c.year].filter(Boolean).join(", ")})` : "")),
+  );
+
+  const langs = lines(d.languages);
+  if (langs.length) {
+    if (out.length) push("");
+    push(`LANGUAGES: ${langs.join(", ")}`);
+  }
+  section("ACHIEVEMENTS", lines(d.achievements).map((a) => `• ${a}`));
+  return out.join("\n");
+}
+
+/** Share (0-100) of the ten resume parts that are filled in. Same rule as the backend's completeness. */
+export function completeness(d: ResumeData): number {
+  const p = d.personal;
+  const parts = [
+    p.name.trim(),
+    p.email.trim(),
+    p.phone.trim(),
+    p.headline.trim(),
+    stripTags(d.summary).trim(),
+    d.experience.length || (d.level === "Fresher" && d.projects.length),
+    d.education.length,
+    lines(d.skills).length >= 5,
+    d.projects.length || d.certifications.length,
+    lines(d.languages).length,
+  ];
+  return Math.round((parts.filter(Boolean).length / parts.length) * 100);
+}
+
+/** Whether a builder step has the minimum it needs (drives the green dots in the step list). */
+export function stepDone(d: ResumeData, step: number): boolean {
+  const p = d.personal;
+  switch (step) {
+    case 0:
+      return !!(p.name.trim() && p.email.trim() && p.phone.trim() && p.location.trim());
+    case 1:
+      return wordCount(d.summary) >= 35;
+    case 2:
+      return d.experience.some((e) => (e.role.trim() || e.company.trim()) && lines(e.bullets).length > 0);
+    case 3:
+      return d.education.some((e) => e.degree.trim() || e.school.trim());
+    case 4:
+      return lines(d.skills).length >= 5;
+    case 5:
+      return d.projects.some((x) => x.name.trim());
+    case 6:
+      return d.certifications.some((c) => c.name.trim()) || lines(d.languages).length > 0;
+    default:
+      return false;
+  }
+}
+
+export const wordCount = (text: string) => stripTags(text).split(/\s+/).filter(Boolean).length;
+
+const TYPOS = new Set([
+  "experiance",
+  "managment",
+  "developement",
+  "recieve",
+  "acheive",
+  "acheived",
+  "sucessfully",
+  "succesful",
+  "teh",
+  "responsiblity",
+  "seperate",
+  "occured",
+  "enviroment",
+  "enviroments",
+  "comunication",
+  "knowlege",
+  "proffesional",
+  "buisness",
+  "begining",
+  "accomodate",
+  "maintainance",
+]);
+
+const STRONG_VERBS = new Set(
+  (
+    "achieved architected automated built championed contributed created cut delivered designed developed directed drove engineered " +
+    "established expanded generated grew implemented improved increased introduced launched led managed mentored negotiated optimized " +
+    "optimised orchestrated owned pioneered reduced redesigned scaled secured spearheaded streamlined trained transformed won accelerated " +
+    "boosted coordinated conducted analyzed analysed authored published taught supervised resolved closed migrated modernised modernized " +
+    "integrated deployed configured administered partnered upgraded refactored standardised standardized enabled replaced tested wrote " +
+    "maintained supported collaborated documented provided planned organised organized prepared handled"
+  ).split(" "),
+);
+
+const firstWord = (text: string) => (text.match(/[A-Za-z']+/)?.[0] ?? "").toLowerCase();
+
+/** Words in the resume's prose that are common misspellings. */
+export function typos(d: ResumeData): string[] {
+  const texts = [
+    d.summary,
+    ...d.experience.flatMap((e) => [e.role, e.company, ...e.bullets]),
+    ...d.projects.flatMap((x) => [x.name, x.desc, x.role, ...x.responsibilities]),
+    ...d.achievements,
+  ];
+  return texts.flatMap((t) => (stripTags(t).match(/[A-Za-z']+/g) ?? []).filter((w) => TYPOS.has(w.toLowerCase())));
+}
+
+/**
+ * ATS readiness of the resume itself (no job description), the same ten weighted checks as the backend's analyze.
+ * Used while the API answer is on its way, or when it can't be reached.
+ */
+export function localAts(d: ResumeData): AtsReport {
+  const p = d.personal;
+  const bullets = d.experience.flatMap((e) => lines(e.bullets));
+  const quantified = bullets.filter((b) => /\d/.test(b));
+  const strong = bullets.filter((b) => STRONG_VERBS.has(firstWord(b)));
+  const words = wordCount(d.summary);
+  const skills = lines(d.skills);
+  const found = typos(d);
+  const fresher = d.level === "Fresher";
+  const checks: [string, boolean, number, string][] = [
+    ["contact", [p.name, p.email, p.phone, p.location].every((x) => x.trim()), 10, "Contact details complete (name, email, phone, location)"],
+    ["linkedin", !!p.linkedin.trim(), 5, "LinkedIn URL included"],
+    ["summary", words >= 35 && words <= 110, 12, `Summary is 35–110 words (now ${words})`],
+    ["experience", d.experience.length > 0 || (fresher && d.projects.length > 0), 12, "At least one work experience (or projects for freshers)"],
+    ["bullets_count", d.experience.length > 0 && d.experience.every((e) => lines(e.bullets).length >= 3), 10, "Every role has 3+ bullet points"],
+    ["quantified", bullets.length > 0 && quantified.length / bullets.length >= 0.6, 14, `60%+ bullets show measurable impact (${quantified.length}/${bullets.length})`],
+    ["verbs", bullets.length > 0 && strong.length === bullets.length, 12, `Bullets start with strong action verbs (${strong.length}/${bullets.length})`],
+    ["spelling", found.length === 0, 10, found.length ? `${found.length} spelling issue${found.length === 1 ? "" : "s"} found` : "No spelling issues found"],
+    ["skills", skills.length >= 8, 8, `8+ relevant skills listed (now ${skills.length})`],
+    ["education", d.education.length > 0, 7, "Education included"],
+  ];
+  const score = checks.reduce((sum, [, ok, w]) => sum + (ok ? w : 0), 0);
+  return {
+    score,
+    grade: readinessGrade(score),
+    checks: checks.map(([id, ok, weight, label]) => ({ id, ok, weight, label })),
+    stats: { bullets: bullets.length, quantified: quantified.length, strong: strong.length, typos: found, summary_words: words, skills: skills.length },
+  };
+}
+
+export function readinessGrade(score: number): string {
+  return score >= 80 ? "Strong — ready to send" : score >= 60 ? "Good — a few fixes will help" : "Needs work — apply the suggestions";
+}
+
+export function readinessColor(score: number): string {
+  return score >= 80 ? "#34d399" : score >= 60 ? "#fbbf24" : "#fb7185";
+}
+
+export interface ImproveDiff {
+  title: string;
+  before: string[];
+  after: string[];
+  /** The resume with the suggestion applied. */
+  next: ResumeData;
+}
+
+const asLines = (v: unknown): string[] => (typeof v === "string" ? [stripTags(v)].filter(Boolean) : lines(v));
+const isResume = (v: unknown): v is Partial<ResumeData> => !!v && typeof v === "object" && !Array.isArray(v);
+const allBullets = (d: ResumeData) => d.experience.flatMap((e) => lines(e.bullets));
+
+/**
+ * Turns an /ai/improve answer into a before/after diff and the resume it would produce.
+ * `after` is a string (summary), a list (bullets, skills) or a whole resume (fix_all); unknown shapes give null.
+ */
+export function applyImprove(kind: ImproveKind, data: ResumeData, out: ImproveOut, index?: number): ImproveDiff | null {
+  if (kind === "summary") {
+    const after = typeof out.after === "string" ? out.after : isResume(out.after) ? str(out.after.summary) : "";
+    if (!after.trim()) return null;
+    return { title: "Professional summary", before: asLines(data.summary), after: [stripTags(after)], next: { ...data, summary: after } };
+  }
+  if (kind === "skills") {
+    const extra = isResume(out.after) ? lines(out.after.skills) : asLines(out.after);
+    const next = uniqueMerge(data.skills, extra);
+    if (next.length === data.skills.length) return null;
+    return { title: "Suggested skills (keep only the ones you have)", before: lines(data.skills), after: next, next: { ...data, skills: next } };
+  }
+  if (kind === "bullets" && index !== undefined && data.experience[index]) {
+    const target = data.experience[index] as Experience;
+    const after = isResume(out.after) ? lines(normalize(out.after).experience[index]?.bullets) : asLines(out.after);
+    if (!after.length) return null;
+    const experience = data.experience.map((e, i) => (i === index ? { ...e, bullets: after } : e));
+    return { title: `Improve bullets · ${target.role || target.company || "this role"}`, before: lines(target.bullets), after, next: { ...data, experience } };
+  }
+  // fix_all (and "bullets" for every role): a whole resume, or every bullet in order.
+  let next: ResumeData;
+  if (isResume(out.after)) {
+    const fixed = normalize({ ...data, ...out.after, personal: { ...data.personal, ...(out.after.personal ?? {}) } });
+    next = fixed;
+  } else {
+    const flat = asLines(out.after);
+    if (!flat.length) return null;
+    let k = 0;
+    next = {
+      ...data,
+      experience: data.experience.map((e) => ({ ...e, bullets: lines(e.bullets).map((b) => flat[k++] ?? b) })),
+    };
+  }
+  const before = [...(isBlank(data.summary) ? [] : [stripTags(data.summary)]), ...allBullets(data)];
+  const after = [...(isBlank(next.summary) ? [] : [stripTags(next.summary)]), ...allBullets(next)];
+  if (before.join("\n") === after.join("\n")) return null;
+  return { title: "Fix spelling & rewrite bullets", before, after, next };
+}

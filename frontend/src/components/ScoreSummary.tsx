@@ -1,10 +1,10 @@
-import { EyeOff, TrendingDown, TrendingUp } from "lucide-react";
+import { EyeOff, Lock, TrendingDown, TrendingUp } from "lucide-react";
 
 import { ScoreGauge } from "@/components/ScoreGauge";
 import { Badge, Card, Progress } from "@/components/ui/primitives";
 import { viewsOf } from "@/lib/evidence";
 import { signed } from "@/lib/progress";
-import type { AuditVersion } from "@/lib/types";
+import type { AuditVersion, Metrics } from "@/lib/types";
 import { cn, scoreTone, toneHex, toneLabel, toneText } from "@/lib/utils";
 
 function Stat({ label, value, pct }: { label: string; value: string; pct: number }) {
@@ -18,6 +18,14 @@ function Stat({ label, value, pct }: { label: string; value: string; pct: number
       <Progress value={pct} color={toneHex[tone]} label={`${label} ${value}`} />
     </div>
   );
+}
+
+/** Why the overall score is held down by a cap, in plain words; null when no cap applies. */
+export function capReason(m: Metrics): string | null {
+  if (m.evidence_cap != null) return `Capped at ${m.evidence_cap}%: no dated roles back up the skills`;
+  const d = m.domain;
+  if (d && d.fit !== "same" && m.overall <= d.cap) return `Capped at ${d.cap}%: ${d.fit} field (${d.resume_domain} vs ${d.jd_domain})`;
+  return null;
 }
 
 /**
@@ -40,13 +48,22 @@ export function ScoreSummary({
   const tone = scoreTone(m.overall);
   const change = first && first.id !== version.id ? m.overall - first.metrics.overall : null;
   const mustPct = views.must_total ? Math.round((100 * views.must_met) / views.must_total) : 100;
+  const cap = capReason(m);
   const risk = m.wording_risk; // missing on versions scanned before the evidence map
   return (
     <Card className="grid gap-8 p-6 md:grid-cols-2 xl:grid-cols-[1fr_auto_auto_1.2fr] xl:items-center">
       <div className="space-y-2">
         <p className="text-sm font-medium text-slate-400">Overall match</p>
         <p className={cn("text-6xl font-extrabold leading-none tracking-tight tabular-nums", toneText[tone])}>{m.overall}%</p>
-        <Badge tone={tone}>{toneLabel[tone]}</Badge>
+        <div className="flex flex-wrap gap-2">
+          <Badge tone={tone}>{toneLabel[tone]}</Badge>
+          {cap && (
+            <Badge tone="fair" title={m.domain?.explanation ?? "The overall score can't go above this until the cause is fixed"}>
+              <Lock className="size-3" aria-hidden />
+              {cap}
+            </Badge>
+          )}
+        </div>
         <p className="text-sm text-slate-300">
           ATS view {views.ats}% · Recruiter view {views.recruiter}%
         </p>

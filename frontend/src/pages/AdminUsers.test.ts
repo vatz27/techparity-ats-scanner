@@ -27,6 +27,8 @@ describe("invite by email", () => {
       is_active: true,
       is_admin: false,
       is_member: false,
+      is_recruiter: false,
+      is_job_seeker: true,
     });
     expect(payload).not.toHaveProperty("password");
     expect(payload).not.toHaveProperty("name");

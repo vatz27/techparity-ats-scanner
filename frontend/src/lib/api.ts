@@ -61,7 +61,7 @@ function detailOf(body: unknown, fallback: string): string {
 
 // The session is the httpOnly tp_session cookie the API sets; the browser sends it on these same-origin calls, and no
 // script can read it. There is no token here and no Authorization header.
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body && !(init.body instanceof FormData)) headers.set("Content-Type", "application/json");
 
@@ -86,7 +86,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return body as T;
 }
 
-const json = (method: string, data?: unknown): RequestInit => ({
+export const json = (method: string, data?: unknown): RequestInit => ({
   method,
   body: data === undefined ? undefined : JSON.stringify(data),
 });

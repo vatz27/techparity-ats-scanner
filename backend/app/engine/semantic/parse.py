@@ -14,7 +14,8 @@ MIN_RESIDUAL_WORDS = 3
 
 _BULLET = re.compile(r"^\s*(?:[-*•▪◦·‣>]|\d+[.)])\s*")
 _SENTENCE_END = re.compile(r"(?<=[.;])\s+")
-_YEARS = re.compile(r"(\d{1,2})\s*\+?\s*(?:years?|yrs?)\b", re.I)
+# "5+ years", "3-5 years" (group 1 is the lower bound of a range), "minimum 4 yrs".
+_YEARS = re.compile(r"(?:(\d{1,2})\s*(?:-|–|—|to)\s*)?(\d{1,2})\s*\+?\s*(?:years?|yrs?)\b", re.I)
 _ACRONYM = re.compile(r"(?<![A-Za-z0-9])([A-Z][A-Z0-9]{1,6}(?:-[A-Z0-9]{1,4})?)(?![A-Za-z0-9])")
 _LONG_FORM = re.compile(r"([A-Z][A-Za-z]+(?:[ -][A-Za-z][a-z]+){1,5})\s*\(([A-Z][A-Z0-9-]{1,8})\)")
 _DEGREE = re.compile(
@@ -96,6 +97,14 @@ _SECTION_HEADING = re.compile(
     re.I,
 )
 WORK_SECTIONS = {"experience", "projects"}
+# A role title or heading that marks an internship rather than a job.
+INTERN = re.compile(r"\b(?:intern(?:ship)?s?|trainee|apprentice(?:ship)?|co-?op|placement)\b", re.I)
+
+
+def required_years(text: str) -> int | None:
+    """The years a JD line asks for: "5+ years" -> 5, "3-5 years" -> 3 (the lower bound), else None."""
+    found = _YEARS.search(text)
+    return int(found.group(1) or found.group(2)) if found else None
 
 
 @dataclass
@@ -317,7 +326,7 @@ def parse_jd(jd_text: str) -> ParsedJd:
             kind = _line_kind(line)
             add(
                 JdRequirement(
-                    "", line, _label(line), kind, importance, [], "line", years=int(years.group(1)) if years else None
+                    "", line, _label(line), kind, importance, [], "line", years=required_years(line) if years else None
                 )
             )
 
@@ -334,6 +343,10 @@ class Role:
     line: int
     title: str
     end_line: int
+    # Months (year * 12 + month) of the role's dates, the end clamped to today; kind is job, intern or project.
+    start: int | None = None
+    end: int | None = None
+    kind: str = "job"
 
 
 @dataclass
@@ -440,14 +453,18 @@ def _experience_years(lines: list[str], sections: list[str], today: date) -> flo
     return float(max((int(n) for n in _STATED_YEARS.findall("\n".join(lines))), default=0))
 
 
-def _roles(lines: list[str], sections: list[str]) -> list[Role]:
+def _roles(lines: list[str], sections: list[str], today: date | None = None) -> list[Role]:
     """A dated line in a work section starts a role, which runs until the next dated line or heading.
 
     A line holding only dates ("Jan 2020 - Present") takes its title from the line above, which then belongs to it.
+    Its kind is "project" under a projects heading, "intern" when its title or heading says so, else "job".
     """
+    today = today or date.today()
+    now = today.year * 12 + today.month
     counted = _work_sections(sections)
     roles: list[Role] = []
     in_role = False
+    heading = ""
     seen: list[int] = []  # non-empty lines so far
     for index, (raw, section) in enumerate(zip(lines, sections, strict=True)):
         line = _clean(raw)
@@ -455,13 +472,19 @@ def _roles(lines: list[str], sections: list[str]) -> list[Role]:
             continue
         if _heading(raw):
             in_role = False
+            heading = line
         elif _role_dates(raw, section, counted):
             title = _SINCE.sub(" ", _RANGE.sub(" ", line)).strip(" ,|()[]-–—·:")
             if not title and seen and not _heading(lines[seen[-1]]):
                 title = _clean(lines[seen[-1]])
                 if in_role and roles[-1].end_line == seen[-1] != roles[-1].line:
                     roles[-1].end_line = seen[-2]
-            roles.append(Role(index, title or line, index))
+            spans = _date_spans(line, today)
+            title = title or line
+            kind = "project" if section == "projects" else "intern" if INTERN.search(f"{title} {heading}") else "job"
+            start = min((s for s, _ in spans), default=None)
+            end = min(now, max(e for _, e in spans)) if spans else None
+            roles.append(Role(index, title, index, start, end, kind))
             in_role = True
         elif in_role:
             roles[-1].end_line = index
@@ -494,7 +517,7 @@ def parse_resume(resume_text: str, today: date | None = None) -> ParsedResume:
         _experience_years(lines, sections, today or date.today()),
         degree_units,
         unit_sections=[sections[index] for index in first_line.values()],
-        roles=_roles(lines, sections),
+        roles=_roles(lines, sections, today),
         skills_lines=[
             index
             for index, (line, section) in enumerate(zip(lines, sections, strict=True))

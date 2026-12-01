@@ -12,13 +12,15 @@ Domain fit maps the JD and the resume to their closest O*NET occupations. Scorin
 
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import date
 
 import numpy as np
 
 from app.engine import bridge, onet, truth
 from app.engine.assess import KIND_LABEL, build_metrics, keyword_pattern
 from app.engine.categories import requirement_category
+from app.engine.experience import experience_match, reason_for, role_terms, status_for
 from app.engine.scan import PARITY, find_terms
 from app.engine.semantic.embedder import MODEL_NAME, embed
 from app.engine.semantic.glossary import expand, meaning
@@ -34,7 +36,6 @@ from app.engine.semantic.parse import (
 from app.engine.techkb import same_family
 
 ENGINE_VERSION = "semantic-1"
-YEARS_TOLERANCE = 0.25
 MAX_EVIDENCE_CHARS = 220
 MAX_RECOMMENDATIONS = 6
 DOMAIN_CHARS = 1500
@@ -66,11 +67,6 @@ _CLAUSE_BREAK = re.compile(r"[,;.]|\bbut\b", re.I)
 _NEGATED_NOUN = re.compile(r"[\s-]+(?:downtime|outages?|issues|incidents|errors)\b", re.I)
 # A separator between the items of a skills list.
 _LIST_ITEM = re.compile(r"\s*[,;|•·]")
-_YEARS_PHRASE = re.compile(
-    r"\b(?:experience required|required experience|minimum|at least|\d{1,2}\s*\+?\s*(?:years?|yrs?)(?:\s+of)?|"
-    r"experience|in a|in an|in)\b",
-    re.I,
-)
 
 
 @dataclass
@@ -86,8 +82,8 @@ class Context:
     # their thresholds. Its earlier runs of items are rows too, so appending to the list never lowers a requirement.
     match_vectors: np.ndarray
     match_units: list[int]
-    # Units a years-of-experience requirement may cite: lines of dated roles (else anything but a skills list).
-    years_units: set[int]
+    # metrics["experience"]; its lines decide the years rows.
+    experience: dict = field(default_factory=dict)
 
 
 def _evidence(text: str) -> str:
@@ -158,17 +154,6 @@ def _match_texts(cv: ParsedResume) -> tuple[list[str], list[int]]:
         texts.append(unit)
         owners.append(index)
     return texts, owners
-
-
-def _years_units(cv: ParsedResume) -> set[int]:
-    """Units on the lines of dated roles; with no dated role, every unit outside a skills list."""
-    if cv.roles:
-        return {
-            index
-            for index, line in enumerate(cv.unit_lines)
-            if any(role.line <= line <= role.end_line for role in cv.roles)
-        }
-    return {index for index, section in enumerate(cv.unit_sections) if section != "skills"}
 
 
 def _result(status: str, evidence: str | None, reason: str, equivalent: str = "", literal: str | None = None) -> dict:
@@ -289,38 +274,34 @@ def _assess_acronym(ctx: Context, req: JdRequirement) -> dict:
     return _literal(ctx, req, req.keywords) or _semantic_term(ctx, req)
 
 
-def _field_of(requirement: str) -> str:
-    """The area a years requirement is about: "2+ years in hospital operations" -> "hospital operations"."""
-    text = _YEARS_PHRASE.sub(" ", requirement)
-    return re.sub(r"\s+", " ", text).strip(" :,.-") or requirement
+def _role_unit(ctx: Context, line: int | None) -> str | None:
+    """The resume unit on a line, for pointing a years row at the role that earns it."""
+    if line is None:
+        return None
+    return next((u for u, i in zip(ctx.cv.units, ctx.cv.unit_lines, strict=True) if i == line), None)
 
 
-def _years_evidence(ctx: Context, req: JdRequirement) -> tuple[bool, str | None]:
-    """Whether the dated roles are in the requirement's area, and the role line that shows it. Years are shown by
-    dated roles, so only their lines can be the evidence, never a skills list: a role line naming a technology the
-    requirement names ("3+ years ... in Java" and "Built REST APIs in Java"), else the closest by meaning to the
-    field alone ("2 years of experience" wording would otherwise match any resume)."""
-    named = [spelling for hit in find_terms(req.text).values() for spelling in hit.term.spellings]
-    named += [found for _, found, _ in onet.find_tools(req.text)]
-    patterns = [keyword_pattern(spelling) for spelling in named]
-    for index in sorted(ctx.years_units):
-        if any(p.search(ctx.cv.units[index]) for p in patterns):
-            return True, ctx.cv.units[index]
-    score, unit = _best(ctx, _field_of(req.text), units=ctx.years_units)
-    return score >= T.relevant, unit
+def _years_evidence(ctx: Context, years: dict) -> str | None:
+    """The latest role behind a years line: a role naming the skill, else the latest relevant job."""
+    roles = [r for r in ctx.cv.roles if r.kind == "job" and r.end is not None]
+    if years["basis"] == "skill":
+        term_ids = set(find_terms(years["term"]))
+        lines = ctx.cv.text.splitlines()
+        roles = [r for r in roles if term_ids & role_terms(r, lines)]
+    else:
+        relevant = {r["line"] for r in ctx.experience.get("roles", []) if r["relevant"]}
+        roles = [r for r in roles if r.line in relevant]
+    latest = max(roles, key=lambda r: r.end or 0, default=None)
+    return _role_unit(ctx, latest.line) if latest else None
 
 
 def _assess_line(ctx: Context, req: JdRequirement) -> dict:
-    score, unit = _best(ctx, req.text, lexical=True)
     if req.kind == "experience" and req.years:
-        years_ok = ctx.cv.years >= req.years - YEARS_TOLERANCE
-        relevant, unit = _years_evidence(ctx, req)
-        reason = f"About {ctx.cv.years:.1f} years found; the job asks for {req.years}+."
-        if years_ok and relevant:
-            return _result("met", unit, reason)
-        if years_ok or relevant:
-            return _result("partial", unit, reason + (" Experience is in a different area." if years_ok else ""))
-        return _result("missing", None, reason)
+        # Judged by the years block alone: total, relevant and per-skill years from dated roles.
+        years = next((y for y in ctx.experience.get("lines", []) if y["requirement_id"] == req.id), None)
+        if years:
+            return _result(status_for(years), _years_evidence(ctx, years), reason_for(years, ctx.experience))
+    score, unit = _best(ctx, req.text, lexical=True)
     if req.kind == "education":
         if not ctx.cv.degree_units:
             return _result("missing", None, "No degree found in the resume.")
@@ -423,10 +404,10 @@ def _recommendations(rows: list[dict], domain: dict, ctx: Context) -> list[dict]
     return recs[:MAX_RECOMMENDATIONS]
 
 
-def semantic_scan(jd_text: str, resume_text: str) -> dict:
+def semantic_scan(jd_text: str, resume_text: str, today: date | None = None) -> dict:
     started = time.perf_counter()
     jd = parse_jd(jd_text)
-    cv = parse_resume(resume_text)
+    cv = parse_resume(resume_text, today)
     match_texts, match_units = _match_texts(cv)
     ctx = Context(
         jd=jd,
@@ -437,7 +418,7 @@ def semantic_scan(jd_text: str, resume_text: str) -> dict:
         unit_stems=[stems(u) for u in cv.units],
         match_vectors=embed([expand(t) for t in match_texts]) if match_texts else np.zeros((0, 384), dtype=np.float32),
         match_units=match_units,
-        years_units=_years_units(cv),
+        experience=experience_match(jd, cv, today),
     )
     unit_line = dict(zip(cv.units, cv.unit_lines, strict=True))
     rows = []
@@ -476,6 +457,7 @@ def semantic_scan(jd_text: str, resume_text: str) -> dict:
         evidence_cap=truth.evidence_cap(credibility),
         extra={
             "usage": [],
+            "experience": ctx.experience,
             "credibility": credibility,
             "resume_map": truth.resume_map(cv),
             "bridges": bridge.bridges(rows, resume_text.splitlines()),

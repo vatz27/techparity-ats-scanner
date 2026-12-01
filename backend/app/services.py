@@ -48,6 +48,7 @@ def audit_summary(audit: Audit) -> AuditSummary:
         version_count=len(audit.versions),
         first=version_summary(audit.versions[0]),
         latest=version_summary(audit.latest),
+        resume_id=audit.resume_id,
     )
 
 
@@ -73,6 +74,7 @@ def audit_out(audit: Audit) -> AuditOut:
             for v in audit.versions
         ],
         answers=[AnswerOut.model_validate(answer) for answer in audit.answers],
+        resume_id=audit.resume_id,
     )
 
 
@@ -150,6 +152,18 @@ def add_resume_version(
         )
     version = _append_version(db, audit, audit.latest.jd_text, resume_text, note, engine)
     version.changes = changes
+    db.commit()
+    return version
+
+
+def add_scan_version(db: Session, audit: Audit, jd_text: str, resume_text: str, note: str) -> AuditVersion:
+    """A new version of an audit with its own job description (a Resume builder rescan may target another job)."""
+    if len(audit.versions) >= settings.max_versions_per_audit:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail=f"This audit has reached its limit of {settings.max_versions_per_audit} versions. Start a new audit",
+        )
+    version = _append_version(db, audit, jd_text, resume_text, note)
     db.commit()
     return version
 

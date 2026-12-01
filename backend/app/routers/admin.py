@@ -16,6 +16,14 @@ from app.sessions import revoke_user_sessions
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
+NO_SIDE = "Choose For job seekers, For employers, or both"
+
+
+def _check_sides(is_admin: bool, is_job_seeker: bool, is_recruiter: bool) -> None:
+    """Every account uses TechParity as a job seeker, an employer or both. Admins are always both."""
+    if not is_admin and not is_job_seeker and not is_recruiter:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=NO_SIDE)
+
 
 def _get_user(db: DbSession, user_id: int) -> User:
     user = db.get(User, user_id)
@@ -72,6 +80,7 @@ def create_user(body: AdminUserCreate, _: AdminUser, db: DbSession) -> AdminUser
     """An admin invites someone by email. No password: when they sign in with Google, the verified Google email
     links them to this account."""
     email = body.email.strip().lower()
+    _check_sides(body.is_admin, body.is_job_seeker, body.is_recruiter)
     if find_user_by_email(db, email):
         raise HTTPException(status.HTTP_409_CONFLICT, detail="An account with this email already exists")
     user = User(
@@ -80,6 +89,8 @@ def create_user(body: AdminUserCreate, _: AdminUser, db: DbSession) -> AdminUser
         role=Role.ADMIN if body.is_admin else Role.USER,
         is_active=body.is_active,
         is_member=body.is_member,
+        recruiter_flag=body.is_recruiter,
+        job_seeker_flag=body.is_job_seeker,
         expiry_date=body.expiry_date or app_settings.trial_end(db),
         target_role=body.target_role or None,
         phone_country_code=body.phone_country_code if body.phone else None,
@@ -112,6 +123,13 @@ def update_user(user_id: int, body: AdminUserIn, admin: AdminUser, db: DbSession
             setattr(user, field, changes[field])
     if "expiry_date" in changes:  # null clears it: no end date
         user.expiry_date = changes["expiry_date"]
+    if changes.get("is_recruiter") is not None:
+        user.recruiter_flag = changes["is_recruiter"]
+    if changes.get("is_job_seeker") is not None:
+        user.job_seeker_flag = changes["is_job_seeker"]
+    if not user.is_admin and user.job_seeker_flag is False and not user.recruiter_flag:
+        db.rollback()
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=NO_SIDE)
     if "target_role" in changes:
         user.target_role = changes["target_role"] or None
     if "phone" in changes or "phone_country_code" in changes:

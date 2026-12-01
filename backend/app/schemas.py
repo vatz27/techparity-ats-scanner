@@ -49,6 +49,10 @@ class UserOut(BaseModel):
     email: str
     role: str
     is_admin: bool
+    # Employer side (Talent Match, Hiring dashboard); always true for admins.
+    is_recruiter: bool = False
+    # Job-seeker side (Application Hub, Resume builder); always true for admins.
+    is_job_seeker: bool = True
     is_active: bool
     target_role: str | None
     created_at: UtcDatetime
@@ -95,6 +99,8 @@ class AdminUserIn(BaseModel):
     is_active: bool | None = None
     is_admin: bool | None = None
     is_member: bool | None = None
+    is_recruiter: bool | None = None
+    is_job_seeker: bool | None = None
     expiry_date: UtcDatetime | None = None
 
 
@@ -112,6 +118,8 @@ class AdminUserCreate(BaseModel):
     is_active: bool = True
     is_admin: bool = False
     is_member: bool = False
+    is_recruiter: bool = False
+    is_job_seeker: bool = True
     # None: invitation date + the configured trial length.
     expiry_date: UtcDatetime | None = None
 
@@ -208,6 +216,17 @@ class TriageIn(BaseModel):
         return self
 
 
+class YearsSummary(BaseModel):
+    """Total, relevant and required years from a scan's experience block (frontend lib/experience.ts)."""
+
+    total: float
+    relevant: float
+    required: float | None
+    verdict: Literal["meets", "exceeds", "short"] | None
+    short_by: float
+    label: str | None = None
+
+
 class TriageOut(BaseModel):
     title: str | None
     verdict: Literal["Apply now", "Tailor first", "Stretch", "Skip"]
@@ -220,6 +239,7 @@ class TriageOut(BaseModel):
     missing_must: list[str]
     wording_risk_count: int
     duration_ms: float
+    years: YearsSummary | None = None
 
 
 class VersionOut(BaseModel):
@@ -255,6 +275,8 @@ class AuditSummary(BaseModel):
     version_count: int
     first: VersionSummary
     latest: VersionSummary
+    # The Resume builder resume this audit scans, if any.
+    resume_id: int | None = None
 
 
 class AnswerOut(BaseModel):
@@ -274,6 +296,7 @@ class AuditOut(BaseModel):
     updated_at: datetime
     versions: list[VersionOut]
     answers: list[AnswerOut] = []
+    resume_id: int | None = None
 
 
 RequirementId = Annotated[str, StringConstraints(min_length=1, max_length=16)]

@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Label, Textarea } from "@/components/ui/primitives";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { ApiError, api, errorMessage } from "@/lib/api";
-import { CONCURRENCY, MAX_JOBS, commonGaps, rankResults, runPool, toCsv } from "@/lib/triage";
+import { CONCURRENCY, MAX_JOBS, commonGaps, rankResults, runPool, toCsv, yearsChip, yearsOf } from "@/lib/triage";
 import type { Audit, TriageResult, TriageVerdict } from "@/lib/types";
 import { useAudits } from "@/store/audits";
 
@@ -43,6 +43,18 @@ let nextKey = 1;
 const emptyJob = (): Job => ({ key: nextKey++, title: "", jd: "" });
 // An audit title needs at least 2 characters.
 const jobTitle = (row: Row) => (row.job.title.trim().length >= 2 ? row.job.title.trim() : `Job ${row.number}`);
+/** "6.5 / 7+ yrs · 0.5y short" from the result's years summary; nothing on servers without it. */
+function YearsChip({ result }: { result: TriageResult }) {
+  const y = yearsOf(result);
+  const text = yearsChip(y);
+  if (!text) return null;
+  return (
+    <Badge tone={y?.verdict === "short" ? "poor" : y?.verdict ? "good" : "neutral"} title="Relevant years against the years the job asks for">
+      {text}
+    </Badge>
+  );
+}
+
 const isDone = (row: Row): row is Row & { result: TriageResult } => row.state === "done" && !!row.result;
 
 /** Why the batch can't run yet, or null. `resume` is the text, or why there is no saved one. */
@@ -278,7 +290,43 @@ export default function Triage() {
               ))}
             </div>
           )}
-          <Table>
+          {/* Below md the 8-column table is too wide, so each job is a stacked card. */}
+          <ul className="divide-y divide-border md:hidden" aria-live="polite" aria-label="Jobs ranked by verdict">
+            {ranked.map((row) => (
+              <li key={row.number} className="space-y-2 px-5 py-4">
+                <p className="font-medium text-white">{jobTitle(row)}</p>
+                {row.result ? (
+                  <>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge tone={VERDICT_TONE[row.result.verdict]}>{row.result.verdict}</Badge>
+                      <YearsChip result={row.result} />
+                    </div>
+                    <p className="text-xs text-slate-400">{row.result.why}</p>
+                    <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
+                      <dt className="text-slate-400">Recruiter view</dt>
+                      <dd><ScoreBadge value={row.result.recruiter} /></dd>
+                      <dt className="text-slate-400">ATS view</dt>
+                      <dd><ScoreBadge value={row.result.ats} /></dd>
+                      <dt className="text-slate-400">Must-haves</dt>
+                      <dd>{row.result.must_met}/{row.result.must_total}</dd>
+                      <dt className="text-slate-400">Domain fit</dt>
+                      <dd className="capitalize">{row.result.domain_fit}</dd>
+                      <dt className="text-slate-400">Wording risks</dt>
+                      <dd>{row.result.wording_risk_count}</dd>
+                    </dl>
+                    <Button variant="link" size="sm" loading={opening === row.number} disabled={opening !== null} onClick={() => openAudit(row)}>
+                      Open full audit<span className="sr-only">: {jobTitle(row)}</span>
+                    </Button>
+                  </>
+                ) : (
+                  <p className={row.state === "error" ? "text-sm text-rose-300" : "text-sm text-slate-400"}>
+                    {row.state === "error" ? row.error : row.state === "running" ? "Scanning…" : "Queued"}
+                  </p>
+                )}
+              </li>
+            ))}
+          </ul>
+          <Table className="hidden md:table">
             <caption className="sr-only">Jobs ranked by verdict</caption>
             <THead>
               <tr>
@@ -299,7 +347,10 @@ export default function Triage() {
                   {row.result ? (
                     <>
                       <TD className="min-w-[16rem]">
-                        <Badge tone={VERDICT_TONE[row.result.verdict]}>{row.result.verdict}</Badge>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge tone={VERDICT_TONE[row.result.verdict]}>{row.result.verdict}</Badge>
+                          <YearsChip result={row.result} />
+                        </div>
                         <p className="mt-1 text-xs text-slate-400">{row.result.why}</p>
                       </TD>
                       <TD>

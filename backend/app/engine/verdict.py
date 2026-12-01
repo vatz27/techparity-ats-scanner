@@ -10,6 +10,8 @@ Rules, first match wins:
 from app.engine.assess import EXPERIENCE_KINDS
 
 APPLY_NOW_MIN_RECRUITER = 70
+# A years shortfall this small is a Stretch at worst, never a Skip.
+NEAR_YEARS = 1.0
 VERDICTS = ("Apply now", "Tailor first", "Stretch", "Skip")
 
 
@@ -23,6 +25,13 @@ def _names(bullets: list[dict]) -> str:
 
 def missing_musts(metrics: dict) -> list[dict]:
     return [b for b in metrics["bullets"] if b.get("importance") == "must" and b.get("ai_status") == "missing"]
+
+
+def _near_years(metrics: dict, bullet: dict) -> bool:
+    """A years need the experience block doesn't call short, or within a year of it: 0.5y short is not a wall."""
+    lines = (metrics.get("experience") or {}).get("lines", [])
+    found = next((y for y in lines if y["requirement_id"] == bullet.get("id")), None)
+    return bool(found) and (found["verdict"] != "short" or found["short_by"] <= NEAR_YEARS)
 
 
 def _stretch_why(fit: str, gaps: list[dict]) -> str:
@@ -53,7 +62,7 @@ def verdict(metrics: dict) -> dict:
             "verdict": "Skip",
             "why": f"Skip: different field, so the score is capped at {metrics['domain']['cap']}",
         }
-    walls = [b for b in missing if b["kind"] in EXPERIENCE_KINDS]
+    walls = [b for b in missing if b["kind"] in EXPERIENCE_KINDS and not _near_years(metrics, b)]
     if walls:
         return {"verdict": "Skip", "why": f"Skip: missing a hard must-have: {_names(walls)}"}
     if recruiter >= APPLY_NOW_MIN_RECRUITER and not missing:

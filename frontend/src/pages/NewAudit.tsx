@@ -1,18 +1,23 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Cpu, Wand2 } from "lucide-react";
-import { useState } from "react";
+import { CircleCheck, ScanSearch, Wand2 } from "lucide-react";
+import { useEffect, useId, useState } from "react";
 import { useForm } from "react-hook-form";
-import { useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { z } from "zod";
 
 import { FileDrop } from "@/components/FileDrop";
+import { Chip } from "@/components/resume/Chip";
 import { PageHeader } from "@/components/Layout";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, FieldError, Input, Label, Textarea } from "@/components/ui/primitives";
-import { errorMessage } from "@/lib/api";
+import { api, errorMessage } from "@/lib/api";
+import { normalize, toPlainText } from "@/lib/resumeData";
+import { resumeApi } from "@/lib/resumeApi";
+import type { AuditPrefill, ResumeSummary } from "@/lib/resumeTypes";
 import { SAMPLE_JD, SAMPLE_RESUME, SAMPLE_TITLE } from "@/lib/samples";
-import type { FileCheck } from "@/lib/types";
+import type { AuditSummary, FileCheck } from "@/lib/types";
+import { cn } from "@/lib/utils";
 import { useAudits } from "@/store/audits";
 import { useAuth } from "@/store/auth";
 
@@ -25,6 +30,186 @@ const longText = (what: string) =>
     .trim()
     .min(MIN_TEXT, `Paste at least ${MIN_TEXT} characters of the ${what}`)
     .max(MAX_TEXT, `Keep the ${what} under ${MAX_TEXT.toLocaleString()} characters`);
+
+/** Whether pasted text is long enough to scan (the same minimum the form checks). */
+const isReady = (text: string | undefined) => {
+  const length = text?.trim().length ?? 0;
+  return length >= MIN_TEXT && length <= MAX_TEXT;
+};
+
+function Ready({ on, label }: { on: boolean; label: string }) {
+  return on ? (
+    <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-400" role="status">
+      <CircleCheck className="size-3.5" aria-hidden />
+      {label} ready
+    </span>
+  ) : null;
+}
+
+function Steps({ resume, jd }: { resume: boolean; jd: boolean }) {
+  const steps = [
+    { n: 1, label: "Resume", done: resume },
+    { n: 2, label: "Job description", done: jd },
+    { n: 3, label: "Scan", done: false },
+  ];
+  const current = !resume ? 1 : !jd ? 2 : 3;
+  return (
+    <ol className="mb-6 flex flex-wrap items-center gap-2 text-sm" aria-label="Steps">
+      {steps.map((step, i) => (
+        <li key={step.n} className="flex items-center gap-2" aria-current={step.n === current ? "step" : undefined}>
+          <span
+            className={cn(
+              "inline-flex size-6 items-center justify-center rounded-full border text-xs font-bold",
+              step.done
+                ? "border-emerald-600 bg-emerald-950/60 text-emerald-300"
+                : step.n === current
+                  ? "border-indigo-500 bg-indigo-600 text-white"
+                  : "border-slate-700 text-slate-400",
+            )}
+          >
+            {step.done ? <CircleCheck className="size-3.5" aria-hidden /> : step.n}
+          </span>
+          <span className={step.n === current ? "font-semibold text-white" : "text-slate-400"}>{step.label}</span>
+          {i < steps.length - 1 && <span className="text-slate-600" aria-hidden>·</span>}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+type ResumeSrc = "upload" | "paste" | "form" | "linkedin" | "saved";
+const RESUME_SOURCES: { value: ResumeSrc; label: string }[] = [
+  { value: "upload", label: "⬆ Upload file" },
+  { value: "paste", label: "✎ Paste text" },
+  { value: "form", label: "📝 Build with form" },
+  { value: "linkedin", label: "🔗 LinkedIn" },
+  { value: "saved", label: "🗂 Saved resume" },
+];
+
+/** LinkedIn import and saved resumes (built in the resume builder, or from earlier audits) as resume text. */
+function ResumeSourceBody({ src, onText }: { src: ResumeSrc; onText: (text: string, message: string) => void }) {
+  const liId = useId();
+  const savedId = useId();
+  const [url, setUrl] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [resumes, setResumes] = useState<ResumeSummary[] | null>(null);
+  const [audits, setAudits] = useState<AuditSummary[]>([]);
+  const [pick, setPick] = useState("");
+
+  useEffect(() => {
+    if (src !== "saved" || resumes) return;
+    resumeApi.list().then(setResumes, () => setResumes([]));
+    api.listAudits().then(setAudits, () => setAudits([]));
+  }, [src, resumes]);
+
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    try {
+      await fn();
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (src === "form")
+    return (
+      <div className="rounded-[10px] border border-border bg-slate-950/35 p-3.5">
+        <b className="text-white">Build your resume step by step</b>
+        <p className="my-1.5 text-sm text-slate-400">
+          Personal info, summary, experience, education, skills, projects and certifications, with a live template preview and AI help. When
+          you finish, scan it from the builder or bring the text back here.
+        </p>
+        <Link to="/resumes/new" className={buttonVariants({ size: "sm" })}>
+          Open the resume builder →
+        </Link>
+      </div>
+    );
+  if (src === "linkedin")
+    return (
+      <div className="space-y-1.5">
+        <Label htmlFor={liId}>LinkedIn profile URL</Label>
+        <div className="flex gap-2.5">
+          <Input id={liId} value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://www.linkedin.com/in/your-name" />
+          <Button
+            loading={busy}
+            onClick={() =>
+              /linkedin\.com\/in\//i.test(url)
+                ? run(async () => {
+                    const out = await resumeApi.importLinkedin(url.trim());
+                    onText(toPlainText(normalize(out.data)), out.note || "Imported your public LinkedIn basics. Add the rest below.");
+                  })
+                : toast.error("Enter a profile URL like https://www.linkedin.com/in/your-name")
+            }
+          >
+            Import
+          </Button>
+        </div>
+        <p className="pt-1 text-sm text-slate-400">
+          LinkedIn shares only basic public details with other sites. For your full experience, open your LinkedIn profile →{" "}
+          <b className="text-slate-200">More → Save to PDF</b> and upload that PDF.
+        </p>
+      </div>
+    );
+  if (src === "saved")
+    return (
+      <div className="grid items-end gap-4 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <Label htmlFor={savedId}>Saved resume</Label>
+          <select
+            id={savedId}
+            className="h-10 w-full rounded-md border border-input bg-slate-950/70 px-3 text-sm text-slate-100"
+            value={pick}
+            onChange={(e) => setPick(e.target.value)}
+            disabled={!resumes}
+          >
+            <option value="">{resumes ? "Choose a resume…" : "Loading…"}</option>
+            {!!resumes?.length && (
+              <optgroup label="Built in the resume builder">
+                {resumes.map((r) => (
+                  <option key={r.id} value={`r:${r.id}`}>
+                    {r.title}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {audits.length > 0 && (
+              <optgroup label="From earlier audits">
+                {audits.map((a) => (
+                  <option key={a.id} value={`a:${a.id}`}>
+                    {a.title} · {a.latest.label}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+        </div>
+        <Button
+          variant="secondary"
+          loading={busy}
+          disabled={!pick}
+          onClick={() =>
+            run(async () => {
+              const [kind, raw] = pick.split(":");
+              const id = Number(raw);
+              if (kind === "r") {
+                const r = await resumeApi.get(id);
+                onText(toPlainText(normalize(r.data)), `"${r.title}" filled in`);
+              } else {
+                const audit = await api.getAudit(id);
+                const v = audit.versions[audit.versions.length - 1];
+                if (v) onText(v.resume_text, `Resume from "${audit.title}" filled in`);
+              }
+            })
+          }
+        >
+          Use this resume
+        </Button>
+      </div>
+    );
+  return null;
+}
 
 const schema = z.object({
   title: z.string().trim().min(2, "Enter the target job title").max(200),
@@ -47,12 +232,32 @@ export default function NewAudit() {
     resolver: zodResolver(schema),
     defaultValues: { title: targetRole, jd_text: "", resume_text: "" },
   });
-  const [jdLength, resumeLength] = [watch("jd_text")?.length ?? 0, watch("resume_text")?.length ?? 0];
+  const [jdText, resumeText] = [watch("jd_text"), watch("resume_text")];
+  const [jdLength, resumeLength] = [jdText?.length ?? 0, resumeText?.length ?? 0];
+  const [jdReady, resumeReady] = [isReady(jdText), isReady(resumeText)];
   const fill = (field: keyof FormValues, value: string) => setValue(field, value, { shouldValidate: true, shouldDirty: true });
 
   // The uploaded resume's layout checks (Resume health). Edits to the extracted text keep them, since the file is
   // still what gets sent; loading the sample or another upload replaces them.
   const [fileCheck, setFileCheck] = useState<FileCheck | null>(null);
+  const [resumeSrc, setResumeSrc] = useState<ResumeSrc>("upload");
+
+  // Other pages (Resume builder, Resume review, Suggested jobs) open New Audit pre-filled via router state.
+  const location = useLocation();
+  useEffect(() => {
+    const prefill = location.state as AuditPrefill | null;
+    if (!prefill || typeof prefill !== "object") return;
+    if (prefill.resumeText) {
+      fill("resume_text", prefill.resumeText);
+      setResumeSrc("paste");
+      setFileCheck(null);
+    }
+    if (prefill.jdTitle) fill("title", prefill.jdTitle);
+    if (prefill.jdText) fill("jd_text", prefill.jdText);
+    navigate(location.pathname, { replace: true, state: null });
+    // Runs once per navigation that carries state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.state]);
 
   const onSubmit = async (values: FormValues) => {
     try {
@@ -77,24 +282,44 @@ export default function NewAudit() {
         title="Start a resume audit"
         description="Add your current technical resume and the target job requirements."
         actions={
-          <Button variant="secondary" onClick={loadSample}>
+          <Button variant="link" onClick={loadSample} title="Fill both boxes with a sample resume and job">
             <Wand2 aria-hidden />
             Load sample
           </Button>
         }
       />
+      <Steps resume={resumeReady} jd={jdReady} />
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
           <CardHeader>
-            <CardTitle>1. Candidate resume</CardTitle>
+            <CardTitle className="flex flex-wrap items-center justify-between gap-2">
+              1. Your resume <Ready on={resumeReady} label="Resume" />
+            </CardTitle>
             <CardDescription>Upload a file or paste the text. You can edit it after upload.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <FileDrop
-              label="Drop resume here, or click to browse"
-              onText={(text, _name, check) => {
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Resume source">
+              {RESUME_SOURCES.map((s) => (
+                <Chip key={s.value} on={resumeSrc === s.value} onClick={() => setResumeSrc(s.value)}>
+                  {s.label}
+                </Chip>
+              ))}
+            </div>
+            {resumeSrc === "upload" && (
+              <FileDrop
+                label="Drop resume here, or click to browse"
+                onText={(text, _name, check) => {
+                  fill("resume_text", text);
+                  setFileCheck(check);
+                }}
+              />
+            )}
+            <ResumeSourceBody
+              src={resumeSrc}
+              onText={(text, message) => {
                 fill("resume_text", text);
-                setFileCheck(check);
+                setFileCheck(null);
+                toast.success(message);
               }}
             />
             <div className="space-y-1.5">
@@ -115,7 +340,9 @@ export default function NewAudit() {
         </Card>
         <Card>
           <CardHeader>
-            <CardTitle>2. Target job description</CardTitle>
+            <CardTitle className="flex flex-wrap items-center justify-between gap-2">
+              2. Target job description <Ready on={jdReady} label="Job description" />
+            </CardTitle>
             <CardDescription>The requirements section is where most of the keywords are.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -149,8 +376,8 @@ export default function NewAudit() {
       </div>
       <div className="mt-6 flex flex-col items-end gap-2">
         <Button type="submit" size="lg" loading={isSubmitting}>
-          {!isSubmitting && <Cpu aria-hidden />}
-          {isSubmitting ? "Analysing…" : "Run technical parity engine"}
+          {!isSubmitting && <ScanSearch aria-hidden />}
+          {isSubmitting ? "Scanning…" : "Scan my resume"}
         </Button>
         {isSubmitting && (
           <p role="status" className="text-sm text-slate-400">

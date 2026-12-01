@@ -55,7 +55,8 @@ EXPIRY_BACKFILL_KEY = "internal.expiry_backfilled"
 
 def bootstrap_accounts(db: Session) -> None:
     """At startup: give accounts made before trials existed an expiry date (their registration date + the trial
-    length), so every non-member account follows the same rule.
+    length), so every non-member account follows the same rule, and mark accounts made before the
+    job-seeker/employer sides existed as job seekers.
 
     ADMIN_EMAILS is not applied here: an account becomes an admin the first time it signs in with a provider that
     verified that email (app/sso/accounts.py), so nobody gets admin by holding the address unverified, and an
@@ -68,6 +69,9 @@ def bootstrap_accounts(db: Session) -> None:
         db.add(AppSetting(key=EXPIRY_BACKFILL_KEY, value=True))
     for user in db.scalars(select(User).where(User.is_member.is_(None))):
         user.is_member = False
+    # Accounts made before the two sides existed keep the job-seeker side they always had.
+    for user in db.scalars(select(User).where(User.job_seeker_flag.is_(None))):
+        user.job_seeker_flag = True
     # Sign-in is Google only, so no password hash is kept from before.
     db.execute(sql_update(User).where(User.password_hash != "").values(password_hash=""))
     db.commit()

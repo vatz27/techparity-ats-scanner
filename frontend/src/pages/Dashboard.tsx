@@ -1,38 +1,71 @@
-import { FilePlus2, FileSearch } from "lucide-react";
-import { useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
-import { AuditTable } from "@/components/AuditTable";
-import { EmptyState, PageHeader } from "@/components/Layout";
-import { buttonVariants } from "@/components/ui/button";
-import { Card, Skeleton } from "@/components/ui/primitives";
-import { errorMessage } from "@/lib/api";
+import { PageHeader } from "@/components/Layout";
+import { Thumb } from "@/components/resume/ResumeView";
+import { ScanDialog } from "@/components/resume/ScanDialog";
+import { Modal, tone, toneC } from "@/components/resume/ui";
+import { api, errorMessage } from "@/lib/api";
+import { normalize, sampleData } from "@/lib/resumeData";
+import { resumeApi } from "@/lib/resumeApi";
+import type { ResumeData, ResumeOut, ResumeSummary } from "@/lib/resumeTypes";
 import type { AuditSummary } from "@/lib/types";
-import { scoreTone, toneText } from "@/lib/utils";
+import { getTemplate, hasTemplate } from "@/lib/templates";
+import { formatDate } from "@/lib/utils";
 import { useAudits } from "@/store/audits";
 
-function stats(audits: AuditSummary[]) {
-  const total = audits.length;
-  const avg = total ? Math.round(audits.reduce((sum, a) => sum + a.latest.overall, 0) / total) : 0;
-  const gapsClosed = audits.reduce((sum, a) => sum + Math.max(0, a.first.missing_count - a.latest.missing_count), 0);
+type ColKey = "tpl" | "ats" | "vers" | "upd";
+const RCOLS: [ColKey, string][] = [
+  ["tpl", "Template"],
+  ["ats", "ATS readiness"],
+  ["vers", "Versions"],
+  ["upd", "Updated"],
+];
+const COLS_KEY = "techparity-hub-columns";
+const NO_COLS: Record<ColKey, boolean> = { tpl: false, ats: false, vers: false, upd: false };
+
+function readCols(): Record<ColKey, boolean> {
+  try {
+    return { ...NO_COLS, ...(JSON.parse(localStorage.getItem(COLS_KEY) ?? "{}") as object) };
+  } catch {
+    return NO_COLS;
+  }
+}
+
+/** The four stat tiles, from the person's audits (every scan is an application). */
+export function hubStats(audits: AuditSummary[]): [string, string, string][] {
+  const n = audits.length;
+  const avg = n ? Math.round(audits.reduce((sum, a) => sum + a.latest.overall, 0) / n) : 0;
+  const gaps = audits.reduce((sum, a) => sum + Math.max(0, a.first.missing_count - a.latest.missing_count), 0);
   const versions = audits.reduce((sum, a) => sum + a.version_count, 0);
   return [
-    { label: "Total audits", value: String(total), tone: "text-white" },
-    { label: "Avg overall match", value: total ? `${avg}%` : "-", tone: total ? toneText[scoreTone(avg)] : "text-white" },
-    { label: "Keyword gaps closed", value: String(gapsClosed), tone: "text-indigo-300" },
-    { label: "Saved versions", value: String(versions), tone: "text-cyan-300" },
+    ["Total applications", String(n), "#fff"],
+    ["Avg overall match", n ? `${avg}%` : "—", n ? toneC(avg) : "#94a3b8"],
+    ["Keyword gaps closed", String(gaps), "#818cf8"],
+    ["Saved versions", String(versions), "#22d3ee"],
   ];
 }
 
+const atsBadge = (n: number) => (n >= 80 ? "good" : n >= 60 ? "fair" : "poor");
+const placeholder = sampleData();
+
+/** V.dashboard: Application Hub. */
 export default function Dashboard() {
-  const { summaries, summariesLoaded, loadSummaries } = useAudits();
+  const { summaries, loadSummaries, summariesLoaded } = useAudits();
   const location = useLocation();
   const navigate = useNavigate();
+  const [resumes, setResumes] = useState<ResumeSummary[] | null>(null);
+  const [full, setFull] = useState<Record<number, ResumeData>>({});
+  const [cols, setCols] = useState(readCols);
+  const [menu, setMenu] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [toDelete, setToDelete] = useState<ResumeSummary | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [scan, setScan] = useState<{ resume: ResumeOut; prefill: { title: string; jd: string } | null } | null>(null);
 
   useEffect(() => {
     if ((location.state as { blocked?: boolean } | null)?.blocked) {
-      // A fixed id stops a duplicate toast when React StrictMode runs this effect twice in dev.
       toast.error("That page is for administrators only", { id: "admin-only" });
       navigate(location.pathname, { replace: true, state: null });
     }
@@ -42,59 +75,252 @@ export default function Dashboard() {
     if (!summariesLoaded) loadSummaries().catch((error) => toast.error(errorMessage(error)));
   }, [summariesLoaded, loadSummaries]);
 
-  const cards = useMemo(() => stats(summaries), [summaries]);
+  const loadResumes = useCallback(() => {
+    resumeApi
+      .list()
+      .then((list) => {
+        setResumes(list);
+        // Thumbnails need each resume's content; fetch it in the background.
+        void Promise.allSettled(list.slice(0, 30).map((r) => resumeApi.get(r.id))).then((all) => {
+          const next: Record<number, ResumeData> = {};
+          for (const res of all) if (res.status === "fulfilled") next[res.value.id] = normalize(res.value.data);
+          setFull(next);
+        });
+      })
+      .catch((error) => {
+        setResumes([]);
+        toast.error(errorMessage(error));
+      });
+  }, []);
+  useEffect(loadResumes, [loadResumes]);
+
+  useEffect(() => {
+    if (!menu) return;
+    const close = (e: MouseEvent) => !menuRef.current?.contains(e.target as Node) && setMenu(false);
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [menu]);
+
+  const stats = useMemo(() => hubStats(summaries), [summaries]);
+  const shown = RCOLS.filter(([k]) => cols[k]);
+
+  const toggleCol = (k: ColKey) => {
+    const next = { ...cols, [k]: !cols[k] };
+    setCols(next);
+    try {
+      localStorage.setItem(COLS_KEY, JSON.stringify(next));
+    } catch {
+      // Private mode: the choice lasts for this visit.
+    }
+  };
+
+  const openScan = async (r: ResumeSummary) => {
+    try {
+      const resume = await resumeApi.get(r.id);
+      let prefill: { title: string; jd: string } | null = null;
+      if (r.last_audit) {
+        const audit = await api.getAudit(r.last_audit.id).catch(() => null);
+        const v = audit?.versions[audit.versions.length - 1];
+        if (audit && v) prefill = { title: audit.title, jd: v.jd_text };
+      }
+      setScan({ resume: { ...resume, data: normalize(resume.data) }, prefill });
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
+  };
+
+  const runDelete = async () => {
+    if (!toDelete) return;
+    setDeleting(true);
+    try {
+      await resumeApi.remove(toDelete.id);
+      toast.success(`Deleted "${toDelete.title}"`);
+      setToDelete(null);
+      loadResumes();
+      useAudits.setState({ summariesLoaded: false });
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   return (
-    <div>
+    <>
       <PageHeader
-        title="Audit operations dashboard"
-        description="Your recent technical evaluations and how they improved across versions."
+        title="Application Hub"
+        description="Your resumes, how they score and the jobs you're applying to."
         actions={
-          <Link to="/audits/new" className={buttonVariants()}>
-            <FilePlus2 aria-hidden />
-            New audit
+          <Link className="btn" to="/resumes/new">
+            ＋ New resume
           </Link>
         }
       />
-
-      <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
-        {cards.map((card) => (
-          <Card key={card.label} className="p-4">
-            <p className="text-xs font-semibold text-slate-400">{card.label}</p>
-            {summariesLoaded ? (
-              <p className={`mt-1 text-2xl font-bold ${card.tone}`}>{card.value}</p>
-            ) : (
-              <Skeleton className="mt-2 h-7 w-16" />
-            )}
-          </Card>
+      <div className="g4" style={{ marginBottom: 16 }}>
+        {stats.map(([l, v, c]) => (
+          <div key={l} className="stat">
+            <span className="small muted">{l}</span>
+            <div className="v num" style={{ color: c }}>
+              {summariesLoaded ? v : "…"}
+            </div>
+          </div>
         ))}
       </div>
+      <div className="card" style={{ marginBottom: 16 }}>
+        <div className="pad row between" style={{ paddingBottom: 0 }}>
+          <div>
+            <h2 className="ch">My resumes</h2>
+            <p className="cd">Open a resume to edit it, review it and scan it again. Each scan adds a version to its audit report.</p>
+          </div>
+          <div className="menu" ref={menuRef}>
+            <button type="button" className="btn sec sm" aria-expanded={menu} onClick={() => setMenu((m) => !m)}>
+              ⚙ Columns ▾
+            </button>
+            {menu && (
+              <div className="menu-l" style={{ minWidth: 220, padding: 10 }}>
+                {RCOLS.map(([k, l]) => (
+                  <label key={k} className="sw" style={{ padding: "5px 4px" }}>
+                    <input type="checkbox" checked={cols[k]} onChange={() => toggleCol(k)} />
+                    {l}
+                  </label>
+                ))}
+                <p className="xs muted" style={{ margin: "6px 4px 0" }}>
+                  Resume, last scan and actions are always shown.
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+        <div className="sx pad">
+          <table className="tbl">
+            <thead>
+              <tr>
+                <th>Resume</th>
+                <th>Last scan</th>
+                {shown.map(([k, l]) => (
+                  <th key={k}>{l}</th>
+                ))}
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {!resumes ? (
+                <tr>
+                  <td colSpan={9} className="muted" style={{ textAlign: "center", padding: 24 }}>
+                    Loading your resumes…
+                  </td>
+                </tr>
+              ) : resumes.length === 0 ? (
+                <tr>
+                  <td colSpan={9} className="muted" style={{ textAlign: "center", padding: 24 }}>
+                    No resumes yet. <Link to="/resumes/new">Create your first resume</Link>.
+                  </td>
+                </tr>
+              ) : (
+                resumes.map((p) => {
+                  const last = p.last_audit;
+                  return (
+                    <tr key={p.id}>
+                      <td>
+                        <div className="row" style={{ gap: 10, flexWrap: "nowrap" }}>
+                          <div style={{ width: 38, flex: "none" }}>
+                            <Thumb data={full[p.id] ?? placeholder} templateId={p.template_id} accent={p.accent} font={p.font} />
+                          </div>
+                          <Link to={`/resumes/${p.id}/edit`} style={{ color: "#fff", fontWeight: 700 }}>
+                            {p.title}
+                          </Link>
+                        </div>
+                      </td>
+                      <td>
+                        {last ? (
+                          <>
+                            <div className="small">{last.title}</div>
+                            <span className={`badge b-${tone(last.overall)}`}>{last.overall}% overall</span>
+                          </>
+                        ) : (
+                          <span className="small muted">Not scanned yet</span>
+                        )}
+                      </td>
+                      {cols.tpl && <td className={`small ${hasTemplate(p.template_id) ? "" : "muted"}`}>{hasTemplate(p.template_id) ? getTemplate(p.template_id).name : "No template yet"}</td>}
+                      {cols.ats && (
+                        <td>
+                          <span className={`badge b-${atsBadge(p.ats_score)}`}>{p.ats_score}/100</span>
+                        </td>
+                      )}
+                      {cols.vers && <td className="muted">{last ? `${last.versions} (${last.version_label})` : "—"}</td>}
+                      {cols.upd && (
+                        <td className="small muted" style={{ whiteSpace: "nowrap" }}>
+                          {formatDate(p.updated_at)}
+                        </td>
+                      )}
+                      <td>
+                        <div className="row" style={{ gap: 4, flexWrap: "nowrap" }}>
+                          <Link className="btn sm ic" to={`/resumes/${p.id}/edit`} title="Edit resume" aria-label="Edit resume">
+                            ✎
+                          </Link>
+                          <button type="button" className="btn sec sm ic" title="Scan again" aria-label="Scan again" onClick={() => openScan(p)}>
+                            ⚡
+                          </button>
+                          {last ? (
+                            <Link className="btn sec sm ic" to={`/audits/${last.id}`} title="Audit report" aria-label="Audit report">
+                              📊
+                            </Link>
+                          ) : (
+                            <button type="button" className="btn sec sm ic" disabled title="Audit report (scan it first)" aria-label="Audit report (scan it first)">
+                              📊
+                            </button>
+                          )}
+                          <Link className="btn sm ic ok" to={`/resumes/${p.id}/review?tab=jobs`} title="Apply jobs" aria-label="Apply jobs">
+                            💼
+                          </Link>
+                          <button
+                            type="button"
+                            className="btn ghost sm ic"
+                            title="Delete resume"
+                            aria-label="Delete resume"
+                            style={{ color: "var(--poor)" }}
+                            onClick={() => setToDelete(p)}
+                          >
+                            🗑
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
 
-      <Card className="overflow-hidden">
-        <div className="border-b border-border px-5 py-4 font-semibold text-white">Recent audit reports</div>
-        {!summariesLoaded ? (
-          <div className="space-y-3 p-5">
-            {[0, 1, 2].map((i) => (
-              <Skeleton key={i} className="h-10 w-full" />
-            ))}
-          </div>
-        ) : summaries.length === 0 ? (
-          <div className="p-5">
-            <EmptyState
-              icon={<FileSearch />}
-              title="No audits yet"
-              body="Run your first audit to see your Recruiter view, Keyword ATS view and the resume line behind every match."
-              action={
-                <Link to="/audits/new" className={buttonVariants()}>
-                  Start an audit
-                </Link>
-              }
-            />
-          </div>
-        ) : (
-          <AuditTable audits={summaries} />
-        )}
-      </Card>
-    </div>
+      <Modal open={!!toDelete} onClose={() => setToDelete(null)} label="Delete this resume?">
+        <h3>Delete this resume?</h3>
+        <p className="cd">"{toDelete?.title}" and the audit reports scanned from it will be removed. This can't be undone.</p>
+        <div className="row end" style={{ marginTop: 16 }}>
+          <button type="button" className="btn out" onClick={() => setToDelete(null)}>
+            Cancel
+          </button>
+          <button type="button" className="btn danger" disabled={deleting} onClick={runDelete}>
+            {deleting ? "Deleting…" : "Delete resume"}
+          </button>
+        </div>
+      </Modal>
+      {scan && (
+        <ScanDialog
+          open
+          onClose={() => setScan(null)}
+          title={scan.resume.title}
+          data={scan.resume.data}
+          templateId={scan.resume.template_id}
+          accent={scan.resume.accent}
+          font={scan.resume.font}
+          rescan={!!scan.resume.last_audit}
+          prefill={scan.prefill}
+          ensureId={async () => scan.resume.id}
+          onScanned={loadResumes}
+        />
+      )}
+    </>
   );
 }

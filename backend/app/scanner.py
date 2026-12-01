@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.ai.claude import AIUnavailable
 from app.ai.scan import ai_scan
 from app.config import settings
+from app.engine.experience import experience_for_text
 from app.engine.scan import scan as rules_scan
 from app.engine.semantic.engine import semantic_scan
 
@@ -32,7 +33,21 @@ def _semantic_or_rules(jd_text: str, resume_text: str) -> dict:
         return metrics
 
 
+def _with_experience(metrics: dict, jd_text: str, resume_text: str) -> dict:
+    """Every engine carries the years block; the semantic engine builds its own, the others get it here."""
+    if "experience" not in metrics:
+        try:
+            metrics["experience"] = experience_for_text(jd_text, resume_text, metrics.get("bullets"))
+        except Exception:  # the years block is extra; it must never fail a scan
+            log.exception("Years match failed")
+    return metrics
+
+
 def run_scan(db: Session | None, jd_text: str, resume_text: str, engine: str | None = None) -> dict:
+    return _with_experience(_run_scan(db, jd_text, resume_text, engine), jd_text, resume_text)
+
+
+def _run_scan(db: Session | None, jd_text: str, resume_text: str, engine: str | None = None) -> dict:
     engine = engine or effective_engine()
     if engine == "rules":
         return rules_scan(jd_text, resume_text)

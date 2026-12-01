@@ -15,6 +15,24 @@ export function scoreTone(score: number): Tone {
   return "poor";
 }
 
+/** Fit bands shared by new seeker and employer views: strong >= 80, good >= 65, fair >= 50, low below. scoreTone keeps
+ * its older 75/50 split for the existing colour scale. */
+export const FIT_BANDS = { strong: 80, good: 65, fair: 50 } as const;
+
+export type FitBand = "strong" | "good" | "fair" | "low";
+
+export function fitBand(score: number): FitBand {
+  if (score >= FIT_BANDS.strong) return "strong";
+  if (score >= FIT_BANDS.good) return "good";
+  if (score >= FIT_BANDS.fair) return "fair";
+  return "low";
+}
+
+export const fitBandLabel: Record<FitBand, string> = { strong: "Strong fit", good: "Good fit", fair: "Fair fit", low: "Low fit" };
+
+/** Badge tone for a fit band. */
+export const fitBandTone: Record<FitBand, "good" | "indigo" | "fair" | "poor"> = { strong: "good", good: "indigo", fair: "fair", low: "poor" };
+
 export const toneText: Record<Tone, string> = {
   good: "text-emerald-400",
   fair: "text-amber-400",

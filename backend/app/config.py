@@ -47,6 +47,11 @@ class Settings:
     daily_upload_quota: int = int(os.getenv("DAILY_UPLOAD_QUOTA", "40"))
     # Apply-or-Skip Triage counts one per job description. There are no paid plans yet, so one limit for everyone.
     daily_triage_quota: int = int(os.getenv("DAILY_TRIAGE_QUOTA", "60"))
+    # Talent Match (employer side): one match run per unit, resumes kept TALENT_RETENTION_DAYS, at most
+    # TALENT_MAX_POOL resumes ranked per run.
+    daily_talent_quota: int = int(os.getenv("DAILY_TALENT_QUOTA", "40"))
+    talent_retention_days: int = int(os.getenv("TALENT_RETENTION_DAYS", "180"))
+    talent_max_pool: int = int(os.getenv("TALENT_MAX_POOL", "200"))
     max_versions_per_audit: int = int(os.getenv("MAX_VERSIONS_PER_AUDIT", "50"))
     # Accounts made administrators the first time they sign in with a provider that verified this email
     # (comma-separated). Later role changes by an admin stick. Set it in backend/.env.
@@ -65,6 +70,14 @@ class Settings:
     google_discovery_url: str = os.getenv("GOOGLE_DISCOVERY_URL", "").strip()
     # Local QA only: POST /api/auth/dev/login signs in as any email without a provider. Refused in production.
     dev_login: bool = os.getenv("DEV_LOGIN", "false").lower() == "true"
+    # Hiring Hub outreach email. Without SMTP_HOST, emails are written to the server log instead of sent.
+    smtp_host: str = os.getenv("SMTP_HOST", "").strip()
+    smtp_port: int = int(os.getenv("SMTP_PORT", "587"))
+    smtp_user: str = os.getenv("SMTP_USER", "")
+    smtp_password: str = os.getenv("SMTP_PASSWORD", "")
+    smtp_from: str = os.getenv("SMTP_FROM", "no-reply@techparity.local")
+    # "true" (default): STARTTLS on the plain port. Set false only for a local relay such as MailHog.
+    smtp_starttls: bool = os.getenv("SMTP_STARTTLS", "true").lower() == "true"
 
     @property
     def is_production(self) -> bool:
