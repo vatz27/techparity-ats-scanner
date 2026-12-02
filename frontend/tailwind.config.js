@@ -14,6 +14,8 @@ export default {
       fontFamily: {
         sans: ["Inter", "ui-sans-serif", "system-ui", "sans-serif"],
         mono: ["JetBrains Mono", "ui-monospace", "monospace"],
+        /** The "skora" wordmark only. */
+        brand: ["Manrope", "Inter", "ui-sans-serif", "sans-serif"],
       },
       colors: {
         // Surfaces and lines
@@ -37,7 +39,7 @@ export default {
           soft: token("primary-soft"),
           "soft-fg": token("primary-soft-fg"),
         },
-        // TechParity pastels: bg-pastel-mint + text-pastel-mint-ink, and so on (index.css).
+        // Skora pastels: bg-pastel-mint + text-pastel-mint-ink, and so on (index.css).
         pastel: Object.fromEntries(
           ["lavender", "mint", "peach", "sky", "butter", "rose"].flatMap((name) => [
             [name, token(`pastel-${name}`)],

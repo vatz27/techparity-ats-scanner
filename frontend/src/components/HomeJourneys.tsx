@@ -163,7 +163,7 @@ const TRUST: [LucideIcon, string, string][] = [
 
 const FAQ: [string, string][] = [
   [
-    "Does TechParity ever add skills to my resume?",
+    "Does Skora ever add skills to my resume?",
     "No. Truth Guard only adds a bullet when you answer Yes or Some in your own words, and it flags skills you list but never show in a role.",
   ],
   [
@@ -225,7 +225,7 @@ export function HomeJourneys() {
   return (
     <div className="space-y-16">
       <section aria-labelledby="journeys-heading">
-        <SectionHead id="journeys-heading" eyebrow="How TechParity works" title="One platform, two journeys" center>
+        <SectionHead id="journeys-heading" eyebrow="How Skora works" title="One platform, two journeys" center>
           Job seekers build, prove and apply. Employers write fair job descriptions and rank candidates with reasons. Pick a side to see every step.
         </SectionHead>
         <div className="mb-6 flex justify-center">

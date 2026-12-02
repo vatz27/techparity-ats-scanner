@@ -40,7 +40,7 @@ from app.studio.text import render_text
 
 log = logging.getLogger(__name__)
 
-USER_AGENT = f"TechParity/2.0 (+{settings.public_base_url}; technology insights)"
+USER_AGENT = f"Skora/2.0 (+{settings.public_base_url}; technology insights)"
 WIKIPEDIA = "Wikipedia"
 STACK_OVERFLOW = "Stack Overflow"
 WIKI_SUMMARY_URL = "https://en.wikipedia.org/api/rest_v1/page/summary/"

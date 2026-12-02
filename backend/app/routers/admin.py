@@ -20,7 +20,7 @@ NO_SIDE = "Choose For job seekers, For employers, or both"
 
 
 def _check_sides(is_admin: bool, is_job_seeker: bool, is_recruiter: bool) -> None:
-    """Every account uses TechParity as a job seeker, an employer or both. Admins are always both."""
+    """Every account uses Skora as a job seeker, an employer or both. Admins are always both."""
     if not is_admin and not is_job_seeker and not is_recruiter:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=NO_SIDE)
 

@@ -1,4 +1,4 @@
-/** TechParity's pastel palette as Tailwind class strings (full names, so Tailwind finds them). Tokens: index.css. */
+/** Skora's pastel palette as Tailwind class strings (full names, so Tailwind finds them). Tokens: index.css. */
 export type Pastel = "lavender" | "mint" | "peach" | "sky" | "butter" | "rose";
 
 /** Order for rotating accents (stat cards). */

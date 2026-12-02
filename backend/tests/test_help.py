@@ -47,7 +47,7 @@ def entry(title: str) -> kb.Entry:
 
 def test_privacy_says_opted_in_resumes_reach_employers():
     answer = entry("Privacy").answer
-    assert "Let employers on TechParity find this resume" in answer
+    assert "Let employers on Skora find this resume" in answer
     assert "Suggested profiles" in answer
 
 

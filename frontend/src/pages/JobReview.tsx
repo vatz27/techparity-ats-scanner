@@ -530,7 +530,7 @@ export default function JobReview() {
           <div className="min-w-0 max-w-3xl">
             <SectionTitle>Your candidates and suggested profiles ({profiles.length})</SectionTitle>
             <p className="mt-0.5 text-xs text-muted">
-              TechParity resumes whose owners opted in to employers, plus your own candidate pool, scored against this JD with the Talent Match engine. Sending an
+              Skora resumes whose owners opted in to employers, plus your own candidate pool, scored against this JD with the Talent Match engine. Sending an
               email adds the person to your candidate pool.
             </p>
           </div>

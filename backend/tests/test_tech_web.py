@@ -230,7 +230,7 @@ class TestInsights:
             {"name": "Wikipedia", "url": "https://en.wikipedia.org/wiki/React_(software)", "ok": True},
             {"name": "Stack Overflow", "url": "https://stackoverflow.com/questions/tagged/reactjs", "ok": True},
         ]
-        assert all(agent.startswith("TechParity/") for agent in web.agents)
+        assert all(agent.startswith("Skora/") for agent in web.agents)
 
     def test_a_newer_builder_resume_wins_over_an_older_audit(self, client, web):
         auth = new_user()

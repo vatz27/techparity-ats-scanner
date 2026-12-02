@@ -90,7 +90,7 @@ export function HelpChat({ avoidRail = false, contentStart = "edge" }: { avoidRa
           <header className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
             <p className="flex items-center gap-2 font-semibold text-fg">
               <Bot className="size-5 text-link" aria-hidden />
-              TechParity help
+              Skora help
             </p>
             <Button variant="ghost" size="icon-sm" aria-label="Close help" onClick={() => setOpen(false)}>
               <X />
@@ -98,7 +98,7 @@ export function HelpChat({ avoidRail = false, contentStart = "edge" }: { avoidRa
           </header>
           <div className="flex-1 space-y-3 overflow-y-auto p-4 text-sm" aria-live="polite">
             <p className="rounded-lg bg-subtle p-3 text-body">
-              Hi! Ask me anything about TechParity: how scoring works, what a section of the report means, your trial or
+              Hi! Ask me anything about Skora: how scoring works, what a section of the report means, your trial or
               membership.
             </p>
             {messages.length === 0 && (

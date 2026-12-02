@@ -198,7 +198,7 @@ export function buildReportHtml(audit: Audit, version: AuditVersion): string {
   @media print { body { margin: 12mm; } h2 { break-after: avoid; } tr { break-inside: avoid; } }
 </style></head>
 <body>
-  <h1>TechParity AI audit: ${e(audit.title)}</h1>
+  <h1>Skora audit: ${e(audit.title)}</h1>
   <p class="muted">${e(audit.owner_name)} · ${e(version.label)} (${e(version.note)}) · ${e(formatDate(version.created_at, true))} · ${e(engineName(m))}</p>
   <h2>Scores</h2>
   <table><tr>${scores.map(([label]) => `<th>${label}</th>`).join("")}</tr>

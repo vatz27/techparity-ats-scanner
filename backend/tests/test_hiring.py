@@ -319,7 +319,7 @@ class TestProfilesAndEmail:
         assert out["mode"] == "smtp" and sent == [("sarah@cyber.io", "DevOps Engineer (Azure) at Fabrikam Logistics")]
         with SessionLocal() as db:
             row = db.get(TalentResume, out["pool_id"])
-            assert row.origin == "TechParity" and row.status == "contacted" and row.job_id == job["id"]
+            assert row.origin == "Skora" and row.status == "contacted" and row.job_id == job["id"]
             assert "Northwind Payments" in row.resume_text
         profiles = self.profiles(client, admin_headers, job["id"])
         assert [p["contacted"] for p in profiles if p["name"] == "Sarah Chen"] == [True]

@@ -87,7 +87,7 @@ function JobCard({ job }: { job: Opening }) {
   );
 }
 
-/** Job openings (job-seeker side): jobs employers posted on TechParity, each scored against the seeker's newest
+/** Job openings (job-seeker side): jobs employers posted on Skora, each scored against the seeker's newest
  * resume, and the seeker's own applications. */
 export default function Openings() {
   const [params, setParams] = useSearchParams();
@@ -124,7 +124,7 @@ export default function Openings() {
 
   return (
     <>
-      <PageHeader title="Job openings" description="Jobs employers posted on TechParity, each scored against your most recently updated resume." />
+      <PageHeader title="Job openings" description="Jobs employers posted on Skora, each scored against your most recently updated resume." />
       <Tabs className="mb-5" label="Job openings" items={TABS} value={tab} onChange={setTab} />
 
       {tab === "open" ? (

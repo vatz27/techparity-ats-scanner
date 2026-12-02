@@ -135,7 +135,7 @@ export function pageTitle(pathname: string): string {
   const named = PAGE_TITLES.find(([re]) => re.test(pathname));
   if (named) return named[1];
   const item = [SEEKER, EMPLOYER, TOOLS, ADMIN].flatMap((s) => s.items).find((i) => isItemActive(i, pathname));
-  return item?.label ?? "TechParity";
+  return item?.label ?? "Skora";
 }
 
 const rowBase = `flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${focusRing}`;

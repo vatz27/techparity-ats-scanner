@@ -42,7 +42,7 @@ KB: tuple[Entry, ...] = (
             "what is an ATS scan",
             "explain the tool",
         ),
-        "TechParity scores your resume against a job description the way two readers would: a keyword ATS (Applicant "
+        "Skora scores your resume against a job description the way two readers would: a keyword ATS (Applicant "
         "Tracking System) that looks for the job's exact words, and a recruiter who also credits equivalent skills. "
         "It shows every requirement, the resume line that proves it, what is missing, and how to fix it.",
         "/audits/new",
@@ -248,7 +248,7 @@ KB: tuple[Entry, ...] = (
         "Privacy",
         ("who can see my resume", "is my data private", "privacy", "data sharing", "do you send my resume to AI"),
         "Your audits and resumes are visible to you and to the site administrators. Employers see a resume only if "
-        "you tick 'Let employers on TechParity find this resume' in the Resume builder (it's off by default): it can "
+        "you tick 'Let employers on Skora find this resume' in the Resume builder (it's off by default): it can "
         "then appear in their Suggested profiles, and an employer who emails you keeps a copy of its text in their "
         "candidate pool for 180 days. Scans run on this server with an open-source model; nothing is sent to an "
         "outside AI service unless the administrator turned on the optional Claude engine.",

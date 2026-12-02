@@ -108,7 +108,8 @@ const SAMPLE_EVIDENCE: [string, string, string, BadgeTone][] = [
 /** The hero's illustration: what a report reads like, with made-up numbers (labelled as a sample). */
 function SampleMatch() {
   return (
-    <Card className="hidden p-5 shadow-pop lg:block">
+    <Card className="relative hidden overflow-hidden p-5 shadow-pop lg:block">
+      <div aria-hidden className="brand-stripe absolute inset-x-0 top-0 h-1" />
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-xs font-medium text-muted">Sample report (fictional)</p>
@@ -246,7 +247,7 @@ export default function Home() {
 
       <section aria-labelledby="why-heading">
         <h2 id="why-heading" className="sr-only">
-          Why TechParity
+          Why Skora
         </h2>
         <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
           {USPS.map(([icon, t, p], i) => (

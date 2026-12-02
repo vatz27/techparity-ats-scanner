@@ -12,7 +12,7 @@ describe("How we score", () => {
   it("says exactly where blind mode applies and where Suggested profiles come from", () => {
     const html = render(<HowWeScore />);
     expect(html).toContain("Blind mode is on by default in Talent Match, the candidate pool and Suggested profiles");
-    expect(html).toContain("Suggested profiles only show TechParity resumes whose owners opted in to employers");
+    expect(html).toContain("Suggested profiles only show Skora resumes whose owners opted in to employers");
     expect(html).not.toContain("no automated outreach");
   });
 });

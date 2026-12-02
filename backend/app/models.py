@@ -254,7 +254,7 @@ class Resume(Base):
     data: Mapped[dict] = mapped_column(JSON)
     ats_score: Mapped[int] = mapped_column(Integer, default=0)
     completeness: Mapped[int] = mapped_column(Integer, default=0)
-    # Employers on TechParity may see this resume in Suggested profiles only while this is true.
+    # Employers on Skora may see this resume in Suggested profiles only while this is true.
     open_to_employers: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)

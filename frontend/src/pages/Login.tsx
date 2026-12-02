@@ -1,8 +1,9 @@
-import { AlertTriangle, KeyRound, Loader2, LockKeyhole, LogIn, RefreshCw } from "lucide-react";
+import { AlertTriangle, KeyRound, Loader2, LockKeyhole, RefreshCw } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
+import { SkoraMark } from "@/components/Logo";
 import { Button, focusRing } from "@/components/ui/button";
 import { Card, Input, Label, Skeleton } from "@/components/ui/primitives";
 import { errorMessage, safeNext, signInUrl } from "@/lib/api";
@@ -200,13 +201,12 @@ export function LoginView({ providers, error, next, onRetry, onDevSignIn }: Logi
   const message = signInErrorMessage(error);
   return (
     <div className="mx-auto max-w-md py-6 sm:py-12">
-      <Card className="space-y-6 p-6 shadow-pop sm:p-8">
+      <Card className="relative space-y-6 overflow-hidden p-6 shadow-pop sm:p-8">
+        <div aria-hidden className="brand-stripe absolute inset-x-0 top-0 h-1" />
         <div className="flex flex-col items-center gap-3 text-center">
-          <span aria-hidden className="flex size-11 items-center justify-center rounded-xl bg-primary-soft text-primary-soft-fg [&_svg]:size-5">
-            <LogIn />
-          </span>
+          <SkoraMark size={52} />
           <div className="space-y-1">
-            <h1 className="text-2xl font-semibold tracking-tight text-fg">Sign in to TechParity</h1>
+            <h1 className="text-2xl font-semibold tracking-tight text-fg">Sign in to Skora</h1>
             <p className="text-sm text-muted">New here? Continuing creates your account, with a free trial to start.</p>
           </div>
         </div>

@@ -168,7 +168,7 @@ export const fixable = (suggestions: HiringSuggestion[]) => suggestions.filter((
 /** Blind mode, like Talent Match and the pool: a name shows once the person was contacted for this job. */
 export function profileName(p: Pick<SuggestedProfile, "key" | "source" | "name" | "contacted">, blind: boolean): string {
   const id = Number(p.key.split(":")[1]) || 0;
-  if (p.source === "platform" && blind && !p.contacted) return `TechParity ${blindLabel(id)}`;
+  if (p.source === "platform" && blind && !p.contacted) return `Skora ${blindLabel(id)}`;
   return displayName({ id, name: p.name, status: p.contacted ? "contacted" : "new" }, blind);
 }
 

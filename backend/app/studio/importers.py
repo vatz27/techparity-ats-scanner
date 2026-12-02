@@ -26,7 +26,7 @@ class BadLinkedInUrl(ValueError):
 def fetch_page(url: str) -> str | None:
     """The public page's HTML, or None. The only network call here (tests replace it)."""
     request = urllib.request.Request(
-        url, headers={"User-Agent": "Mozilla/5.0 (compatible; TechParity/2.0)", "Accept-Language": "en"}
+        url, headers={"User-Agent": "Mozilla/5.0 (compatible; Skora/2.0)", "Accept-Language": "en"}
     )
     try:
         with urllib.request.urlopen(request, timeout=8) as response:

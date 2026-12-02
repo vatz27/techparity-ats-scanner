@@ -83,7 +83,7 @@ def create_app() -> FastAPI:
     # The interactive docs map every route for an attacker, so production doesn't serve them.
     docs = not settings.is_production
     app = FastAPI(
-        title="TechParity AI - Audit Suite API",
+        title="Skora API",
         version="2.0.0",
         lifespan=lifespan,
         docs_url="/docs" if docs else None,

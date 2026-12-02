@@ -128,7 +128,7 @@ describe("suggested profiles", () => {
     expect(profileName(pool, true)).toBe("Candidate #12");
     expect(profileName({ ...pool, contacted: true }, true)).toBe("Priya Nair");
     expect(profileName(pool, false)).toBe("Priya Nair");
-    expect(profileName({ ...pool, key: "platform:3", source: "platform" }, true)).toBe("TechParity Candidate #3");
+    expect(profileName({ ...pool, key: "platform:3", source: "platform" }, true)).toBe("Skora Candidate #3");
   });
   it("says when SMTP isn't set up instead of claiming the email was sent", () => {
     expect(emailResultMessage("Priya", { mode: "log" })).toContain(LOG_MODE_NOTE);

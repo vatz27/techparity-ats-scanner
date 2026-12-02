@@ -286,7 +286,7 @@ def _pool_rows(db: Session, owner: User) -> list[TalentResume]:
 
 
 def platform_candidates(db: Session, owner: User) -> list[tuple[Resume, User]]:
-    """Job-seeker resumes on TechParity that are open to employers (never any other resume), the employer's own
+    """Job-seeker resumes on Skora that are open to employers (never any other resume), the employer's own
     excluded."""
     query = (
         select(Resume, User)

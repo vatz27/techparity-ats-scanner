@@ -561,7 +561,7 @@ export default function ResumeBuilder() {
                 .then(() =>
                   toast.success(
                     on
-                      ? "Employers on TechParity can now find this resume"
+                      ? "Employers on Skora can now find this resume"
                       : "This resume is hidden from employers. Employers who already contacted you keep a copy for 180 days.",
                   ),
                 )
@@ -570,7 +570,7 @@ export default function ResumeBuilder() {
                   toast.error(errorMessage(error));
                 });
             }}
-            label="Let employers on TechParity find this resume. Employers who already contacted you keep a copy for 180 days."
+            label="Let employers on Skora find this resume. Employers who already contacted you keep a copy for 180 days."
           />
         </div>
         <div className="space-y-3 rounded-lg border border-primary/25 bg-primary-soft p-4">

@@ -183,7 +183,7 @@ export function normalize(input: Partial<ResumeData> | null | undefined): Resume
   };
 }
 
-/** The existing TechParity sample (lib/samples.ts) as structured resume data. */
+/** The existing Skora sample (lib/samples.ts) as structured resume data. */
 export function sampleData(): ResumeData {
   return normalize({
     domain: "Technology",

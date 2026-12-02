@@ -21,7 +21,7 @@ from app.studio.text import plain
 
 log = logging.getLogger(__name__)
 
-USER_AGENT = "TechParity/2.0 (job search)"
+USER_AGENT = "Skora/2.0 (job search)"
 TIMEOUT_SECONDS = 10
 CACHE_SECONDS = 900
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024

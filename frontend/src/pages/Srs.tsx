@@ -155,14 +155,14 @@ export default function Srs() {
     <div className="space-y-6">
       <PageHeader
         title="Software requirements specification"
-        description="TechParity AI Audit Suite v2.0 · what each requirement is and how this build meets it"
+        description="Skora v2.0 · what each requirement is and how this build meets it"
         actions={<Badge tone="good">Approved for development</Badge>}
       />
 
       <Card className="space-y-3 p-5 text-sm leading-relaxed text-body">
         <h2 className="text-base font-semibold text-fg">Scope</h2>
         <p>
-          TechParity AI lets job seekers, engineers and technical recruiters evaluate resumes against job descriptions using a
+          Skora lets job seekers, engineers and technical recruiters evaluate resumes against job descriptions using a
           technology matching engine that also credits equivalent tools. By default it runs locally (semantic matching with a
           small open-source model); a rule-based engine is the fallback and Claude is optional.
         </p>

@@ -155,7 +155,7 @@ function AccessOption({ label, hint, checked, disabled, onChange }: { label: str
   );
 }
 
-/** Add or edit a user, including "Uses TechParity as". */
+/** Add or edit a user, including "Uses Skora as". */
 function UserModal({ user, isMe, onClose }: { user: AdminUser | "new"; isMe: boolean; onClose: () => void }) {
   const { createUser, updateUser } = useAuth();
   const isNew = user === "new";
@@ -271,9 +271,9 @@ function UserModal({ user, isMe, onClose }: { user: AdminUser | "new"; isMe: boo
         </fieldset>
 
         <fieldset className="rounded-lg border border-line bg-subtle/60 p-4">
-          <legend className="sr-only">Uses TechParity as</legend>
+          <legend className="sr-only">Uses Skora as</legend>
           <p aria-hidden className="text-sm font-semibold text-fg">
-            Uses TechParity as
+            Uses Skora as
           </p>
           <p className="mt-0.5 text-xs text-muted">Choose one or both. The user sees only the side(s) you tick.</p>
           <div className="mt-3 flex flex-wrap gap-x-6 gap-y-2">

@@ -618,4 +618,4 @@ class TestExpiredTrial:
             response = client.post(url, json=body, headers=user_headers)
             assert response.status_code == 402, url
             detail = response.json()["detail"]
-            assert "keep using TechParity" in detail and "saved work is still here" in detail
+            assert "keep using Skora" in detail and "saved work is still here" in detail

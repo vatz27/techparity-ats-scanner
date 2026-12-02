@@ -178,7 +178,7 @@ export default function JobOpening() {
     <>
       <PageHeader
         title={editId === null ? "New job opening" : "Edit job opening"}
-        description="Describe the role. TechParity reviews the job description, then ranks your candidate pool and suggests profiles."
+        description="Describe the role. Skora reviews the job description, then ranks your candidate pool and suggests profiles."
         actions={
           <Link className={buttonVariants({ variant: "secondary" })} to="/hiring">
             <ArrowLeft aria-hidden />
@@ -241,7 +241,7 @@ export default function JobOpening() {
           </Field>
           <div className="space-y-1">
             <Checkbox label="Post to job seekers" checked={d.posted} onChange={(e) => set({ posted: e.target.checked })} />
-            <p className="pl-6 text-xs text-muted">Job seekers on TechParity see this job in Job openings while it is Open and not expired, and can apply.</p>
+            <p className="pl-6 text-xs text-muted">Job seekers on Skora see this job in Job openings while it is Open and not expired, and can apply.</p>
           </div>
           <div className="space-y-1">
             <Checkbox label="Show company name" checked={d.showCompany} onChange={(e) => set({ showCompany: e.target.checked })} />

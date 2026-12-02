@@ -1,4 +1,4 @@
-/** Which side(s) of TechParity an account uses: job seeker, employer, or both. Pure helpers, easy to test. */
+/** Which side(s) of Skora an account uses: job seeker, employer, or both. Pure helpers, easy to test. */
 import type { User } from "./types";
 
 export type Side = "seeker" | "employer";

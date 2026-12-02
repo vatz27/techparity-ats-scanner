@@ -228,7 +228,7 @@ def _pool_row(db: Session, job: HiringJob, resume: Resume, now: datetime) -> Tal
         if row.status in BEFORE_APPLIED:
             row.status = "applied"
     row.name = _resume_name(data)[:160]
-    row.file_name = f"{resume.title} (TechParity)"[:255]
+    row.file_name = f"{resume.title} (Skora)"[:255]
     row.resume_text = render_text(data)
     row.total_years = round(float(ResumeIndex(data).years), 1)
     row.consent_at = now  # applying is consent

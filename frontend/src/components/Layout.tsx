@@ -82,7 +82,7 @@ export function Layout() {
           </div>
         </main>
         <footer className="no-print border-t border-line px-4 py-4 text-center text-xs text-muted">
-          TechParity Audit Suite v2.0 ·{" "}
+          Skora v2.0 ·{" "}
           <Link to="/how-we-score" className="text-link">
             How we score
           </Link>

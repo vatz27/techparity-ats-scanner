@@ -152,7 +152,7 @@ export default function HowWeScore() {
             deleted after 180 days by default.
           </li>
           <li>
-            No scraping and no profile fetching from other job sites. Suggested profiles only show TechParity resumes
+            No scraping and no profile fetching from other job sites. Suggested profiles only show Skora resumes
             whose owners opted in to employers, and every outreach email is one you send yourself.
           </li>
         </ul>
