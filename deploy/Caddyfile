@@ -1,0 +1,61 @@
+# TechParity: HTTPS, the React app and the /api proxy, in one origin. Used by the web image (deploy/web.Dockerfile).
+#
+# DOMAIN comes from deploy/.env. For a public name (abc.duckdns.org, app.example.com) Caddy gets and renews a Let's
+# Encrypt certificate by itself; ports 80 and 443 must be open to the internet for that. DOMAIN=localhost uses Caddy's
+# own local certificate authority instead (local testing only; browsers will warn).
+#
+# __CSP_SCRIPT_HASHES__ is replaced at image build time with the SHA-256 of each inline script the app ships
+# (deploy/csp-hashes.mjs), so the policy allows exactly those and no other inline script.
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	# On every response, the API's included. defer applies them after the API's own headers, so these win.
+	header {
+		defer
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+		Content-Security-Policy "default-src 'self'; script-src 'self' __CSP_SCRIPT_HASHES__; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+		-Server
+	}
+
+	# Access log (JSON, to the container log). Cookies and Authorization headers are redacted by Caddy.
+	log
+
+	# The API. Caddy sets X-Forwarded-For/-Proto to what it saw itself (it ignores client-sent ones), and uvicorn
+	# trusts them, so per-IP sign-in limits see the real client. Uploads are capped at 5 MB by the API; anything over
+	# 10 MB is refused here. While the API restarts (a deploy), Caddy keeps retrying the connection for 15 s.
+	handle /api/* {
+		request_body {
+			max_size 10MB
+		}
+		reverse_proxy api:8000 {
+			lb_try_duration 15s
+		}
+	}
+
+	# The web app. Hashed build files (/assets/*) are cached for a year; everything else, index.html above all, is
+	# revalidated on each load so a deploy shows at once. An unknown path such as /dashboard or /audits/42 gets
+	# index.html, and the app's router shows the page. A missing /assets file is a 404, never index.html.
+	handle {
+		root * /srv
+		@hashed {
+			path /assets/*
+			file
+		}
+		@unhashed not path /assets/*
+		header @hashed Cache-Control "public, max-age=31536000, immutable"
+		header @unhashed Cache-Control "no-cache"
+
+		handle /assets/* {
+			file_server
+		}
+		handle {
+			try_files {path} /index.html
+			file_server
+		}
+	}
+}

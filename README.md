@@ -348,6 +348,30 @@ On SQLite the migrations run in batch mode with foreign keys off (dropping a par
 The API connects to SQLite with `PRAGMA foreign_keys=ON` (so `ON DELETE CASCADE` / `SET NULL` really run),
 `journal_mode=WAL` and a 5 s `busy_timeout`. With WAL, copy the database with `sqlite3 … ".backup …"`, not `cp`.
 
+## Deployment
+
+`deploy/` holds a production kit for one Linux server (arm64 or amd64), aimed at an Oracle Cloud Always Free Ampere
+A1 VM with a DuckDNS name. [`deploy/DEPLOY.md`](deploy/DEPLOY.md) is the step-by-step guide, from creating the account
+to backups, updates and rollback.
+
+| File | What it is |
+|---|---|
+| `backend/Dockerfile` | API image: Python 3.12 slim, non-root, the embedding model and O*NET data baked in, uvicorn (1 worker, proxy headers) |
+| `backend/docker-entrypoint.sh` | Copies the database if a migration is pending, runs `alembic upgrade head`, then starts the server |
+| `deploy/web.Dockerfile` | Builds the frontend with Node and serves `dist/` from Caddy |
+| `deploy/Caddyfile` | Automatic HTTPS, SPA fallback, `/api/*` proxy, security headers and CSP, compression, caching |
+| `deploy/docker-compose.yml` | The `api` and `web` services, volumes for the database and certificates, memory limits |
+| `deploy/.env.example` | Every production setting, commented. Copy to `deploy/.env` (gitignored) |
+| `deploy/setup-server.sh` | One-time server setup on Ubuntu: Docker, firewall, security updates, fail2ban, backup timer, start |
+| `deploy/backup.sh`, `deploy/restore.sh` | Nightly online SQLite backup (14 days kept, optional rclone copy) and a checked restore with `--dry-run` |
+
+```bash
+cd deploy && cp .env.example .env    # fill it in
+docker compose up -d --build          # migrations run automatically when the api container starts
+```
+
+The images are built on the server. Moving to a bigger VM or a real domain changes only `deploy/.env` and DNS.
+
 ## Before production
 
 - Run `alembic upgrade head` (after a backup) as a deploy step before starting the new API; see Database schema.
