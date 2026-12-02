@@ -1,4 +1,3 @@
-# ruff: noqa: E501
 """Live job search across free public job boards, plus deep links to the big job sites (ported from Profiletemplate).
 
 Sources (no key needed): Himalayas, Remotive, Jobicy and Arbeitnow. Only the search terms (role, technology,
@@ -22,20 +21,32 @@ from app.studio.text import plain
 
 log = logging.getLogger(__name__)
 
-USER_AGENT = "TechParity/2.0 (job search)"
+USER_AGENT = "Skora/2.0 (job search)"
 TIMEOUT_SECONDS = 10
 CACHE_SECONDS = 900
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
-_cache: dict[str, tuple[float, object]] = {}
+_cache: dict[str, tuple[float, dict | None]] = {}
 _cache_lock = threading.Lock()
 
 COUNTRIES = {  # display name -> Indeed host
-    "India": "in.indeed.com", "Singapore": "sg.indeed.com", "United States": "www.indeed.com",
-    "United Kingdom": "uk.indeed.com", "United Arab Emirates": "ae.indeed.com", "Australia": "au.indeed.com",
-    "Canada": "ca.indeed.com", "Germany": "de.indeed.com", "Malaysia": "malaysia.indeed.com",
-    "Netherlands": "nl.indeed.com", "Ireland": "ie.indeed.com", "France": "fr.indeed.com",
-    "Saudi Arabia": "sa.indeed.com", "Qatar": "qa.indeed.com", "New Zealand": "nz.indeed.com",
-    "Japan": "jp.indeed.com", "Philippines": "ph.indeed.com", "Switzerland": "ch.indeed.com",
+    "India": "in.indeed.com",
+    "Singapore": "sg.indeed.com",
+    "United States": "www.indeed.com",
+    "United Kingdom": "uk.indeed.com",
+    "United Arab Emirates": "ae.indeed.com",
+    "Australia": "au.indeed.com",
+    "Canada": "ca.indeed.com",
+    "Germany": "de.indeed.com",
+    "Malaysia": "malaysia.indeed.com",
+    "Netherlands": "nl.indeed.com",
+    "Ireland": "ie.indeed.com",
+    "France": "fr.indeed.com",
+    "Saudi Arabia": "sa.indeed.com",
+    "Qatar": "qa.indeed.com",
+    "New Zealand": "nz.indeed.com",
+    "Japan": "jp.indeed.com",
+    "Philippines": "ph.indeed.com",
+    "Switzerland": "ch.indeed.com",
 }
 EUROPE = {"Germany", "Netherlands", "Ireland", "France", "Switzerland", "United Kingdom"}
 LEVEL_WORDS = {
@@ -44,18 +55,39 @@ LEVEL_WORDS = {
     "Manager": r"\b(lead|manager|principal|staff|head|architect|supervisor)\b",
     "Director & Executive": r"\b(director|vp|vice president|head of|chief|cto|cfo|coo|cio|cmo|president|executive)\b",
 }
-SENIORITY_MAP = {"Fresher": {"entry-level", "entry level", "junior", "intern", "internship"},
-                 "Experienced": {"mid-level", "mid level", "senior", "experienced"},
-                 "Manager": {"manager", "lead", "principal", "staff"},
-                 "Director & Executive": {"director", "executive", "vp", "c-level"}}  # fmt: skip
-STOP = {"and", "or", "the", "of", "for", "with", "a", "an", "in", "to", "&", "/", "-", "senior", "junior", "lead", "sr", "jr"}
+SENIORITY_MAP = {
+    "Fresher": {"entry-level", "entry level", "junior", "intern", "internship"},
+    "Experienced": {"mid-level", "mid level", "senior", "experienced"},
+    "Manager": {"manager", "lead", "principal", "staff"},
+    "Director & Executive": {"director", "executive", "vp", "c-level"},
+}
+STOP = {
+    "and",
+    "or",
+    "the",
+    "of",
+    "for",
+    "with",
+    "a",
+    "an",
+    "in",
+    "to",
+    "&",
+    "/",
+    "-",
+    "senior",
+    "junior",
+    "lead",
+    "sr",
+    "jr",
+}
 
 
 def fetch_json(url: str, params: dict | None = None) -> dict | None:
     """GET a JSON document. The only place this module touches the network (tests replace it)."""
     full = url + ("?" + urlencode(params) if params else "")
     request = urllib.request.Request(full, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-    with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:  # noqa: S310 - fixed https hosts
+    with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
         return json.loads(response.read(MAX_RESPONSE_BYTES))
 
 
@@ -65,7 +97,7 @@ def _get(url: str, params: dict | None = None) -> dict | None:
     with _cache_lock:
         hit = _cache.get(key)
         if hit and now - hit[0] < CACHE_SECONDS:
-            return hit[1]  # type: ignore[return-value]
+            return hit[1]
     data = fetch_json(url, params)
     with _cache_lock:
         if len(_cache) > 300:
@@ -104,8 +136,20 @@ def _strs(value, n: int) -> list[str]:
 
 
 def _job(source: str, **kw) -> dict:
-    base = {"source": source, "title": "", "company": "", "location": "", "remote": False, "url": "", "posted_at": None,
-            "salary": "", "tags": [], "level": "", "snippet": "", "logo": ""}  # fmt: skip
+    base = {
+        "source": source,
+        "title": "",
+        "company": "",
+        "location": "",
+        "remote": False,
+        "url": "",
+        "posted_at": None,
+        "salary": "",
+        "tags": [],
+        "level": "",
+        "snippet": "",
+        "logo": "",
+    }
     desc = kw.pop("desc", None)
     base.update({k: v for k, v in kw.items() if v is not None})
     for key in ("title", "company", "location", "url", "salary", "level", "logo"):
@@ -134,41 +178,87 @@ def _himalayas(q: str, country: str) -> list[dict]:
         salary = ""
         if isinstance(j.get("minSalary"), (int, float)) and isinstance(j.get("maxSalary"), (int, float)):
             salary = f"{_str(j.get('currency'))} {int(j['minSalary']):,}–{int(j['maxSalary']):,}".strip()
-        out.append(_job("Himalayas", title=_str(j.get("title")), company=_str(j.get("companyName")),
-                        logo=_str(j.get("companyLogo")), location=", ".join(_strs(j.get("locationRestrictions"), 6)) or "Worldwide",
-                        remote=True, url=_str(j.get("applicationLink")) or _str(j.get("guid")),
-                        posted_at=_date(j.get("pubDate")), salary=salary, tags=_strs(j.get("categories"), 6),
-                        level=", ".join(_strs(j.get("seniority"), 4)), desc=j.get("description") or j.get("excerpt")))  # fmt: skip
+        out.append(
+            _job(
+                "Himalayas",
+                title=_str(j.get("title")),
+                company=_str(j.get("companyName")),
+                logo=_str(j.get("companyLogo")),
+                location=", ".join(_strs(j.get("locationRestrictions"), 6)) or "Worldwide",
+                remote=True,
+                url=_str(j.get("applicationLink")) or _str(j.get("guid")),
+                posted_at=_date(j.get("pubDate")),
+                salary=salary,
+                tags=_strs(j.get("categories"), 6),
+                level=", ".join(_strs(j.get("seniority"), 4)),
+                desc=j.get("description") or j.get("excerpt"),
+            )
+        )
     return out
 
 
 def _remotive(q: str, country: str) -> list[dict]:
     data = _get("https://remotive.com/api/remote-jobs", {"search": q, "limit": 60}) or {}
-    return [_job("Remotive", title=_str(j.get("title")), company=_str(j.get("company_name")), logo=_str(j.get("company_logo")),
-                 location=_str(j.get("candidate_required_location")) or "Worldwide", remote=True, url=_str(j.get("url")),
-                 posted_at=_date(j.get("publication_date")), salary=_str(j.get("salary")), tags=_strs(j.get("tags"), 6),
-                 desc=j.get("description"))
-            for j in data.get("jobs") or [] if isinstance(j, dict)]  # fmt: skip
+    return [
+        _job(
+            "Remotive",
+            title=_str(j.get("title")),
+            company=_str(j.get("company_name")),
+            logo=_str(j.get("company_logo")),
+            location=_str(j.get("candidate_required_location")) or "Worldwide",
+            remote=True,
+            url=_str(j.get("url")),
+            posted_at=_date(j.get("publication_date")),
+            salary=_str(j.get("salary")),
+            tags=_strs(j.get("tags"), 6),
+            desc=j.get("description"),
+        )
+        for j in data.get("jobs") or []
+        if isinstance(j, dict)
+    ]
 
 
 def _jobicy(q: str, country: str) -> list[dict]:
     tag = (q.split() or [""])[0]
     data = _get("https://jobicy.com/api/v2/remote-jobs", {"count": 50, "tag": tag}) or {}
-    return [_job("Jobicy", title=_str(j.get("jobTitle")), company=_str(j.get("companyName")), logo=_str(j.get("companyLogo")),
-                 location=_str(j.get("jobGeo")) or "Worldwide", remote=True, url=_str(j.get("url")),
-                 posted_at=_date(j.get("pubDate")), tags=_strs(j.get("jobIndustry"), 4), level=_str(j.get("jobLevel")),
-                 desc=j.get("jobDescription") or j.get("jobExcerpt"))
-            for j in data.get("jobs") or [] if isinstance(j, dict)]  # fmt: skip
+    return [
+        _job(
+            "Jobicy",
+            title=_str(j.get("jobTitle")),
+            company=_str(j.get("companyName")),
+            logo=_str(j.get("companyLogo")),
+            location=_str(j.get("jobGeo")) or "Worldwide",
+            remote=True,
+            url=_str(j.get("url")),
+            posted_at=_date(j.get("pubDate")),
+            tags=_strs(j.get("jobIndustry"), 4),
+            level=_str(j.get("jobLevel")),
+            desc=j.get("jobDescription") or j.get("jobExcerpt"),
+        )
+        for j in data.get("jobs") or []
+        if isinstance(j, dict)
+    ]
 
 
 def _arbeitnow(q: str, country: str) -> list[dict]:
     if country not in ("", "Anywhere", "Remote", *EUROPE):
         return []
     data = _get("https://www.arbeitnow.com/api/job-board-api") or {}
-    return [_job("Arbeitnow", title=_str(j.get("title")), company=_str(j.get("company_name")),
-                 location=_str(j.get("location")) or "Germany", remote=bool(j.get("remote")), url=_str(j.get("url")),
-                 posted_at=_date(j.get("created_at")), tags=_strs(j.get("tags"), 6), desc=j.get("description"))
-            for j in data.get("data") or [] if isinstance(j, dict)]  # fmt: skip
+    return [
+        _job(
+            "Arbeitnow",
+            title=_str(j.get("title")),
+            company=_str(j.get("company_name")),
+            location=_str(j.get("location")) or "Germany",
+            remote=bool(j.get("remote")),
+            url=_str(j.get("url")),
+            posted_at=_date(j.get("created_at")),
+            tags=_strs(j.get("tags"), 6),
+            desc=j.get("description"),
+        )
+        for j in data.get("data") or []
+        if isinstance(j, dict)
+    ]
 
 
 PROVIDERS = [("Himalayas", _himalayas), ("Remotive", _remotive), ("Jobicy", _jobicy), ("Arbeitnow", _arbeitnow)]
@@ -204,7 +294,9 @@ def _level_ok(job: dict, level: str) -> bool:
     title = job["title"].lower()
     hit = re.search(LEVEL_WORDS[level], title)
     if level == "Experienced":  # plain titles count as experienced unless they say lead / director / junior
-        return not re.search(LEVEL_WORDS["Director & Executive"] + "|" + LEVEL_WORDS["Fresher"], title) and (bool(hit) or not lv)
+        return not re.search(LEVEL_WORDS["Director & Executive"] + "|" + LEVEL_WORDS["Fresher"], title) and (
+            bool(hit) or not lv
+        )
     return bool(hit)
 
 
@@ -214,12 +306,27 @@ def search_links(role: str, country: str, tech: str) -> list[dict]:
     indeed_host = COUNTRIES.get(country, "www.indeed.com")
     slug = re.sub(r"[^a-z0-9]+", "-", q.lower()).strip("-")
     links = [
-        {"name": "LinkedIn Jobs", "url": f"https://www.linkedin.com/jobs/search/?keywords={quote_plus(q)}&location={quote_plus(loc or 'Worldwide')}"
-                                         + ("&f_WT=2" if country == "Remote" else "")},
-        {"name": "Indeed", "url": f"https://{indeed_host}/jobs?q={quote_plus(q)}&l={quote_plus(loc)}" + ("&remotejob=1" if country == "Remote" else "")},
-        {"name": "Glassdoor", "url": f"https://www.glassdoor.com/Job/jobs.htm?sc.keyword={quote_plus(q)}&locKeyword={quote_plus(loc)}"},
-        {"name": "Google Jobs", "url": f"https://www.google.com/search?q={quote_plus(q + ' jobs' + (' in ' + loc if loc else ''))}&ibp=htl;jobs"},
-    ]  # fmt: skip
+        {
+            "name": "LinkedIn Jobs",
+            "url": f"https://www.linkedin.com/jobs/search/?keywords={quote_plus(q)}"
+            + f"&location={quote_plus(loc or 'Worldwide')}"
+            + ("&f_WT=2" if country == "Remote" else ""),
+        },
+        {
+            "name": "Indeed",
+            "url": f"https://{indeed_host}/jobs?q={quote_plus(q)}&l={quote_plus(loc)}"
+            + ("&remotejob=1" if country == "Remote" else ""),
+        },
+        {
+            "name": "Glassdoor",
+            "url": f"https://www.glassdoor.com/Job/jobs.htm?sc.keyword={quote_plus(q)}&locKeyword={quote_plus(loc)}",
+        },
+        {
+            "name": "Google Jobs",
+            "url": f"https://www.google.com/search?q={quote_plus(q + ' jobs' + (' in ' + loc if loc else ''))}"
+            + "&ibp=htl;jobs",
+        },
+    ]
     if country in ("India", "", "Anywhere"):
         links.append({"name": "Naukri", "url": f"https://www.naukri.com/{quote(slug)}-jobs"})
     if country in ("Singapore", "Malaysia"):
@@ -238,8 +345,15 @@ def _run(name: str, fn, q: str, country: str) -> tuple[str, list[dict] | None]:
         return name, None
 
 
-def search(role: str, country: str = "", level: str = "", tech: str = "", include_remote: bool = True,
-           limit: int = 60, profile: dict | None = None) -> dict:  # fmt: skip
+def search(
+    role: str,
+    country: str = "",
+    level: str = "",
+    tech: str = "",
+    include_remote: bool = True,
+    limit: int = 60,
+    profile: dict | None = None,
+) -> dict:
     """{jobs, total, sources: [{name, ok, count}], links}. Each job gets a `fit` when a resume is given."""
     role, tech = role.strip()[:80], tech.strip()[:80]
     q = role or tech
@@ -282,8 +396,9 @@ def search(role: str, country: str = "", level: str = "", tech: str = "", includ
         item = {k: v for k, v in j.items() if k not in ("text", "match")}
         if index is not None:
             f = fit.job_fit(index, j)
-            item["fit"] = {k: f[k] for k in ("score", "label", "matched", "partial", "missing", "total", "title_pct",
-                                             "tips")}  # fmt: skip
+            item["fit"] = {
+                k: f[k] for k in ("score", "label", "matched", "partial", "missing", "total", "title_pct", "tips")
+            }
         else:
             item["fit"] = None
         out.append(item)

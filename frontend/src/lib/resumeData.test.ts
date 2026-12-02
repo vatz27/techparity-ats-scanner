@@ -1,6 +1,24 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { applyImprove, blankData, completeness, localAts, normalize, sampleData, splitList, stepDone, stripTags, toPlainText } from "./resumeData";
+import {
+  appliedKey,
+  applyImprove,
+  blankData,
+  blankExperience,
+  clearSeekerStorage,
+  completeness,
+  localAts,
+  normalize,
+  readApplied,
+  sampleData,
+  splitList,
+  stepDone,
+  stripTags,
+  textToResumeData,
+  toPlainText,
+  unlinkedAudits,
+  writeApplied,
+} from "./resumeData";
 
 describe("toPlainText", () => {
   it("renders every section as plain lines", () => {
@@ -22,6 +40,19 @@ describe("toPlainText", () => {
     d.summary = "<b>Lead</b> engineer";
     expect(toPlainText(d)).toBe("Alex\n\nSUMMARY\nLead engineer");
     expect(toPlainText(blankData())).toBe("");
+  });
+
+  it("keeps a role that has bullets or dates but no title or company", () => {
+    const d = blankData({ name: "Alex" });
+    d.experience = [
+      { ...blankExperience(), role: "Senior Engineer", company: "Acme", start: "2020", current: true, bullets: ["Built APIs"] },
+      { ...blankExperience(), start: "2016", end: "2020", bullets: ["Developed Python Django services"] },
+      { ...blankExperience(), bullets: ["Ran releases"] },
+      blankExperience(),
+    ];
+    expect(toPlainText(d)).toBe(
+      "Alex\n\nEXPERIENCE\nSenior Engineer, Acme (2020 - Present)\n• Built APIs\n\n2016 - 2020\n• Developed Python Django services\n\n• Ran releases",
+    );
   });
 });
 
@@ -79,5 +110,53 @@ describe("helpers", () => {
     expect(applyImprove("bullets", d, { before: [], after: ["Built X", "Led Y"], mode: "rules" }, 1)?.next.experience[1]!.bullets).toEqual(["Built X", "Led Y"]);
     expect(applyImprove("fix_all", d, { before: d, after: { ...d, summary: "Fixed" }, mode: "rules" })?.next.summary).toBe("Fixed");
     expect(applyImprove("skills", d, { before: [], after: ["Python"], mode: "rules" })).toBeNull();
+  });
+});
+
+describe("textToResumeData", () => {
+  it("reads a saved resume's text back into builder sections, with no API call", () => {
+    const d = textToResumeData(toPlainText(sampleData()));
+    expect(d.personal.name).toBe("Priya Raman");
+    expect(d.personal.headline).toBe("Senior Build & Release Engineer");
+    expect(d.personal.email).toContain("@");
+    expect(d.summary).not.toBe("");
+    expect(d.experience[0]).toMatchObject({ role: "Build & Release Lead", company: "Fabrikam Retail", current: true });
+    expect(d.experience[0]!.bullets).toContain("Led the Azure migration, cutting hosting costs by 35%");
+    expect(d.skills).toEqual(expect.arrayContaining(["Jenkins", "Python"]));
+    expect(d.languages).toEqual(["English", "Tamil"]);
+    expect(d.education[0]!.degree).toBe("B.E. Computer Science");
+  });
+});
+
+describe("unlinkedAudits", () => {
+  it("leaves out audits already listed as their builder resume", () => {
+    expect(unlinkedAudits([{ id: 1, resume_id: 4 }, { id: 2, resume_id: null }, { id: 3 }]).map((a) => a.id)).toEqual([2, 3]);
+  });
+});
+
+describe("applied jobs storage", () => {
+  it("keys marks by account and clears every account's on sign-out", () => {
+    const store = new Map<string, string>([["techparity-applied-jobs", "{}"], ["other", "keep"]]);
+    const fake = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+      key: (i: number) => [...store.keys()][i] ?? null,
+      get length() {
+        return store.size;
+      },
+    };
+    vi.stubGlobal("localStorage", fake);
+    try {
+      writeApplied(7, { job1: "Priya – Engineer" });
+      expect(appliedKey(7)).toBe("techparity-applied-jobs:7");
+      expect(readApplied(7)).toEqual({ job1: "Priya – Engineer" });
+      expect(readApplied(8)).toEqual({});
+      expect(readApplied(undefined)).toEqual({});
+      clearSeekerStorage();
+      expect([...store.keys()]).toEqual(["other"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

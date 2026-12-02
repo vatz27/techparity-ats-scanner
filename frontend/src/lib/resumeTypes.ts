@@ -156,7 +156,8 @@ export interface Analysis {
   level: string;
   years: number;
   completeness: number;
-  domain: string;
+  /** null when the resume names no domain. */
+  domain: string | null;
 }
 
 export type ImproveKind = "summary" | "bullets" | "skills" | "fix_all";
@@ -177,7 +178,10 @@ export interface JdMatch {
 
 export interface CoverLetter {
   text: string;
-  mode: string;
+  /** "evidence": the audit report's letter, from the saved scan audit_id / version_label. */
+  mode: "claude" | "rules" | "evidence";
+  audit_id?: number | null;
+  version_label?: string | null;
 }
 
 export interface ScanOut {
@@ -187,6 +191,10 @@ export interface ScanOut {
   ats: number;
   recruiter: number;
   new_audit: boolean;
+  /** The audit used: a scan against another job gets its own audit, titled with that job. */
+  audit_title?: string;
+  /** Nothing changed since that audit's latest version, so it was returned and no scan ran. */
+  unchanged?: boolean;
 }
 
 export interface JobFit {
@@ -236,6 +244,14 @@ export interface JobSearch {
 /** Router state New Audit accepts, so other pages can open it pre-filled. */
 export interface AuditPrefill {
   resumeText?: string;
+  /** The saved resume resumeText came from, so the audit links to it. */
+  resumeId?: number;
   jdTitle?: string;
   jdText?: string;
+}
+
+/** Router state Triage accepts: a saved resume to pick and the role the jobs are for. */
+export interface TriagePrefill {
+  resumeId?: number;
+  role?: string;
 }

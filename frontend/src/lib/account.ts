@@ -69,3 +69,11 @@ export function endOfDayIso(date: string): string {
   const [y, m, d] = date.split("-").map(Number);
   return new Date(y!, m! - 1, d!, 23, 59, 59).toISOString();
 }
+
+/** Up to two initials for an avatar fallback: "Alex Mercer" -> "AM", "sarah" -> "S", an email -> its first letter. */
+export function initials(name: string | null | undefined, email = ""): string {
+  const words = (name ?? "").trim().split(/\s+/).filter(Boolean);
+  const letters = words.length > 1 ? [words[0]!, words[words.length - 1]!] : words.slice(0, 1);
+  const text = letters.map((w) => w[0]!.toUpperCase()).join("");
+  return text || email.trim().charAt(0).toUpperCase() || "?";
+}

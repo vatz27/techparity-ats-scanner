@@ -1,5 +1,8 @@
+import { Bold, Italic, List, ListOrdered, Underline } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
 
+import { Button } from "@/components/ui/button";
+import { Tooltip } from "@/components/ui/icon-action";
 
 const ALLOWED = new Set(["P", "DIV", "BR", "B", "STRONG", "I", "EM", "U", "UL", "OL", "LI", "H3", "H4", "SPAN"]);
 
@@ -28,15 +31,23 @@ export function sanitizeRichHtml(html: string): string {
 }
 
 const TOOLS: { cmd: string; label: string; icon: ReactNode }[] = [
-  { cmd: "bold", label: "Bold", icon: <b>B</b> },
-  { cmd: "italic", label: "Italic", icon: <i>I</i> },
-  { cmd: "underline", label: "Underline", icon: <u>U</u> },
-  { cmd: "insertUnorderedList", label: "Bullet list", icon: "• List" },
-  { cmd: "insertOrderedList", label: "Numbered list", icon: "1. List" },
+  { cmd: "bold", label: "Bold", icon: <Bold aria-hidden /> },
+  { cmd: "italic", label: "Italic", icon: <Italic aria-hidden /> },
+  { cmd: "underline", label: "Underline", icon: <Underline aria-hidden /> },
+  { cmd: "insertUnorderedList", label: "Bullet list", icon: <List aria-hidden /> },
+  { cmd: "insertOrderedList", label: "Numbered list", icon: <ListOrdered aria-hidden /> },
 ];
 
+/** The editing box; nested rules give the saved HTML its headings, paragraphs and lists. */
+const EDITOR =
+  "min-h-[260px] max-h-[480px] overflow-auto rounded-lg border border-line-strong bg-surface px-3.5 py-3 text-sm leading-relaxed text-fg transition-colors " +
+  "hover:border-faint focus-visible:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/25 " +
+  "empty:before:pointer-events-none empty:before:text-faint empty:before:content-[attr(data-ph)] " +
+  "[&_b]:font-semibold [&_strong]:font-semibold [&_h3]:mb-1.5 [&_h3]:font-semibold [&_h4]:mb-1.5 [&_h4]:font-semibold [&_p]:mb-1.5 " +
+  "[&_ol]:mb-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_ul]:mb-2 [&_ul]:list-disc [&_ul]:pl-5";
+
 /**
- * Port of the preview's JD editor: B / I / U / lists toolbar (execCommand) over a contentEditable `.rte`.
+ * The JD editor: B / I / U / lists toolbar (execCommand) over a contentEditable box.
  * The DOM is only rewritten when `value` changes from outside (sample, AI enhance, upload), never while typing.
  */
 export function RichTextEditor({
@@ -77,30 +88,31 @@ export function RichTextEditor({
 
   return (
     <>
-      <div className="row" role="toolbar" aria-label="Formatting" style={{ gap: 4, margin: "12px 0 6px" }}>
+      <div className="mb-1.5 mt-3 flex flex-wrap items-center gap-1" role="toolbar" aria-label="Formatting">
         {TOOLS.map((t) => (
-          <button
-            key={t.cmd}
-            type="button"
-            className="btn ghost sm"
-            title={t.label}
-            aria-label={t.label}
-            onMouseDown={(e) => {
-              e.preventDefault();
-              document.execCommand(t.cmd);
-              emit();
-            }}
-          >
-            {t.icon}
-          </button>
+          <Tooltip key={t.cmd} label={t.label}>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t.label}
+              // Keep the selection in the editor: the mouse press must not move focus to the button.
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                document.execCommand(t.cmd);
+                emit();
+              }}
+            >
+              {t.icon}
+            </Button>
+          </Tooltip>
         ))}
-        <span className="grow" />
+        <span className="flex-1" />
         {toolbarEnd}
       </div>
       <div
         ref={ref}
         id={id}
-        className="rte"
+        className={EDITOR}
         role="textbox"
         aria-multiline="true"
         aria-labelledby={labelledBy}

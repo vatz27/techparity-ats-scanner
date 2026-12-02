@@ -23,9 +23,9 @@ def _as_met(row: dict) -> dict:
     return {**row, "status": "met", "literal": keyword, "literal_in_role": True}
 
 
-def gains(rows: list[dict], domain_fit: str, evidence_cap: int | None = None) -> list[dict]:
+def gains(rows: list[dict], domain_fit: str, evidence_cap: int | None = None, health: dict | None = None) -> list[dict]:
     """metrics.gaps: every requirement not yet met, with its overall gain if met, largest gain first."""
-    before = score_rows(rows, domain_fit, evidence_cap)["overall"]
+    before = score_rows(rows, domain_fit, evidence_cap, health)["overall"]
     out = []
     for index, row in enumerate(rows):
         if row["status"] == "met":
@@ -38,7 +38,7 @@ def gains(rows: list[dict], domain_fit: str, evidence_cap: int | None = None) ->
                 "label": row["label"],
                 "category": category,
                 "importance": row["importance"],
-                "gain_overall": score_rows(after, domain_fit, evidence_cap)["overall"] - before,
+                "gain_overall": score_rows(after, domain_fit, evidence_cap, health)["overall"] - before,
                 "category_before": _category_score(rows, category),
                 "category_after": _category_score(after, category),
             }

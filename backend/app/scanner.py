@@ -7,7 +7,9 @@ from sqlalchemy.orm import Session
 from app.ai.claude import AIUnavailable
 from app.ai.scan import ai_scan
 from app.config import settings
+from app.engine.cover_letter import MAX_TITLE_WORDS
 from app.engine.experience import experience_for_text
+from app.engine.health import jd_title
 from app.engine.scan import scan as rules_scan
 from app.engine.semantic.engine import semantic_scan
 
@@ -43,8 +45,20 @@ def _with_experience(metrics: dict, jd_text: str, resume_text: str) -> dict:
     return metrics
 
 
-def run_scan(db: Session | None, jd_text: str, resume_text: str, engine: str | None = None) -> dict:
-    return _with_experience(_run_scan(db, jd_text, resume_text, engine), jd_text, resume_text)
+def _with_title(metrics: dict, title: str) -> dict:
+    """The semantic engine takes the JD's first line as the role title. When that line is a sentence ("We are looking
+    for a Platform Engineer with...") the user's own title for the job is used instead."""
+    domain = metrics.get("domain")
+    found = (domain or {}).get("role_title") or ""
+    short = jd_title(title, "")
+    if domain and short and (not found or len(found.split()) > MAX_TITLE_WORDS or found.rstrip().endswith((".", ":"))):
+        metrics["domain"] = {**domain, "role_title": short, "jd_domain": short}
+    return metrics
+
+
+def run_scan(db: Session | None, jd_text: str, resume_text: str, engine: str | None = None, title: str = "") -> dict:
+    metrics = _with_experience(_run_scan(db, jd_text, resume_text, engine), jd_text, resume_text)
+    return _with_title(metrics, title)
 
 
 def _run_scan(db: Session | None, jd_text: str, resume_text: str, engine: str | None = None) -> dict:

@@ -57,6 +57,9 @@ export interface YearsSummary {
   short_by: number;
   /** set when the JD states years only per skill: the line summarised, e.g. "5+ years Java" */
   label?: string;
+  /** with label: that skill's own years and name, so the chip compares like with like */
+  have?: number | null;
+  term?: string | null;
 }
 
 export function formatYears(y: number | null | undefined): string {

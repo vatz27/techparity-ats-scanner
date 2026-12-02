@@ -9,6 +9,7 @@ import {
   NUMBER_NUDGE,
   WHAT_MAX,
   bulletCount,
+  bulletMarker,
   bulletOf,
   checkinSubmission,
   draftProblem,
@@ -31,23 +32,26 @@ const ANSWERS: { value: SkillAnswer["answer"]; label: string }[] = [
 ];
 
 const select =
-  "h-10 w-full rounded-md border border-input bg-slate-950/70 px-3 text-sm text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "h-10 w-full rounded-lg border border-line-strong bg-surface px-3 text-sm text-fg focus-visible:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/25";
 
 function GapCard({
   card,
   draft,
   roles,
+  marker,
   onChange,
 }: {
   card: CheckinCard;
   draft: CheckinDraft | undefined;
   roles: ResumeMap["roles"];
+  /** The resume's own bullet marker, which the new bullet uses too. */
+  marker: string;
   onChange: (draft: CheckinDraft) => void;
 }) {
   const id = useId();
   const current = draft ?? emptyDraft;
-  const bullet = bulletOf(card, current);
-  const problem = draftProblem(card, draft, roles);
+  const bullet = bulletOf(card, current, marker);
+  const problem = draftProblem(card, draft, roles, marker);
   const said = current.answer === "yes" || current.answer === "some";
   const gain = gainLine(card);
   // Changing the answer's content rebuilds the bullet from the template; editing the bullet keeps the user's words.
@@ -56,17 +60,17 @@ function GapCard({
   return (
     <div className="space-y-4">
       <div className="space-y-1.5">
-        {card.category && <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">{card.category}</p>}
+        {card.category && <p className="text-xs font-semibold uppercase tracking-wide text-muted">{card.category}</p>}
         <p className="flex flex-wrap items-center gap-1.5">
-          <span className="text-base font-semibold text-white">{card.label}</span>
+          <span className="text-base font-semibold text-fg">{card.label}</span>
           {card.importance && <Badge tone={card.importance === "must" ? "indigo" : "neutral"}>{card.importance === "must" ? "Must-have" : "Nice to have"}</Badge>}
           {card.unsupported && <Badge tone="fair">Listed, not shown in a role</Badge>}
         </p>
-        <p className="border-l-2 border-slate-600 pl-3 text-sm text-slate-300">{card.text}</p>
-        {gain && <p className="text-xs text-emerald-300">{gain}</p>}
+        <p className="border-l-2 border-line-strong pl-3 text-sm text-body">{card.text}</p>
+        {gain && <p className="text-xs font-medium text-success-fg">{gain}</p>}
       </div>
       <fieldset className="space-y-2">
-        <legend className="text-sm font-semibold text-slate-200">Have you done this?</legend>
+        <legend className="text-sm font-semibold text-fg">Have you done this?</legend>
         <div className="flex gap-2">
           {ANSWERS.map((option) => (
             <button
@@ -75,8 +79,8 @@ function GapCard({
               aria-pressed={current.answer === option.value}
               onClick={() => onChange({ ...current, answer: current.answer === option.value ? undefined : option.value })}
               className={cn(
-                "rounded-md border px-4 py-1.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                current.answer === option.value ? "border-indigo-500 bg-indigo-950/70 text-indigo-200" : "border-slate-700 text-slate-300 hover:bg-slate-800/70",
+                "rounded-full border px-4 py-1.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+                current.answer === option.value ? "border-primary/40 bg-primary-soft text-primary-soft-fg" : "border-line-strong text-body hover:bg-subtle",
               )}
             >
               {option.label}
@@ -85,7 +89,7 @@ function GapCard({
         </div>
       </fieldset>
       {current.answer === "no" && (
-        <p className="rounded-md border border-slate-700 bg-slate-800/50 p-3 text-sm text-slate-300">
+        <p className="rounded-lg border border-line bg-subtle p-3 text-sm text-body">
           Marked as a genuine gap. Nothing is added to your resume, and this audit won't ask about it again.
           {card.unsupported && " Your resume still lists it, so after you save, the report offers to remove it from that line."}
         </p>
@@ -105,12 +109,12 @@ function GapCard({
           <div className="space-y-1.5">
             <Label htmlFor={`${id}-what`}>What did you do?</Label>
             <div className="flex flex-wrap gap-1.5" aria-label="Start with a verb">
-              {verbsFor(card.kind).map((verb) => (
+              {verbsFor(card.kind, card.term).map((verb) => (
                 <button
                   key={verb}
                   type="button"
                   onClick={() => update({ what: withVerb(current.what, verb) })}
-                  className="rounded-full border border-slate-700 px-2.5 py-0.5 text-xs text-slate-300 hover:bg-slate-800/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="rounded-full border border-line-strong px-2.5 py-0.5 text-xs text-body hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                 >
                   {verb}
                 </button>
@@ -138,15 +142,15 @@ function GapCard({
               // One resume line: a pasted line break becomes a space.
               onChange={(e) => onChange({ ...current, bullet: e.target.value.replace(/\s*[\r\n]+\s*/g, " ") })}
             />
-            {current.what.trim() && !hasNumber(bullet) && <p className="text-xs text-slate-400">{NUMBER_NUDGE}</p>}
+            {current.what.trim() && !hasNumber(bullet) && <p className="text-xs text-muted">{NUMBER_NUDGE}</p>}
             {current.what.trim() && !namesTerm(bullet, card.term) && (
-              <p className="flex items-start gap-1.5 text-xs text-amber-300">
+              <p className="flex items-start gap-1.5 text-xs text-warning-fg">
                 <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
                 The bullet no longer names {card.term}, so a keyword ATS won't find it here.
               </p>
             )}
           </div>
-          <label className="flex items-center gap-2 text-sm text-slate-300">
+          <label className="flex items-center gap-2 text-sm text-body">
             <input type="checkbox" checked={current.skills !== false} onChange={(e) => onChange({ ...current, skills: e.target.checked })} />
             Also add {card.term} to your skills line
           </label>
@@ -183,7 +187,8 @@ export function CheckIn({
   const card = cards[index];
   const { answers, edits } = checkinSubmission(cards, drafts, lines, roles, skillsLines);
   const bullets = bulletCount(edits);
-  const blocked = cards.some((c) => draftProblem(c, drafts[c.id], roles));
+  const marker = bulletMarker(lines);
+  const blocked = cards.some((c) => draftProblem(c, drafts[c.id], roles, marker));
   const last = index === cards.length - 1;
 
   return (
@@ -194,7 +199,7 @@ export function CheckIn({
       description="Tell us what you've really done, biggest gains first. A Yes or Some adds one bullet in your words under that role; nothing is added without it."
       footer={
         <>
-          <span className="mr-auto self-center text-xs text-slate-400">
+          <span className="mr-auto self-center text-xs text-muted">
             {index + 1} of {cards.length} · {answers.length} answered
           </span>
           <Button variant="ghost" onClick={() => setIndex(index - 1)} disabled={index === 0}>
@@ -212,7 +217,7 @@ export function CheckIn({
       }
     >
       {card && (
-        <GapCard key={card.id} card={card} draft={drafts[card.id]} roles={roles} onChange={(draft) => setDrafts({ ...drafts, [card.id]: draft })} />
+        <GapCard key={card.id} card={card} draft={drafts[card.id]} roles={roles} marker={marker} onChange={(draft) => setDrafts({ ...drafts, [card.id]: draft })} />
       )}
     </Dialog>
   );

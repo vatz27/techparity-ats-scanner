@@ -1,36 +1,66 @@
-import { ArrowLeft, Briefcase, FileSearch } from "lucide-react";
+import { ArrowLeft, Briefcase, CalendarClock, FileSearch, Gauge, History, ScanSearch, UserX } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import { AuditTable } from "@/components/AuditTable";
 import { EmptyState, PageHeader } from "@/components/Layout";
-import { Button } from "@/components/ui/button";
-import { Badge, Card, Skeleton } from "@/components/ui/primitives";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { focusRing } from "@/components/ui/button";
+import { Badge, Card, CardDescription, CardHeader, CardTitle, Skeleton, StatCard, StatusChip, type StatTone } from "@/components/ui/primitives";
 import { ACCESS_LABEL, ACCESS_TONE, phoneText } from "@/lib/account";
-import { api, errorMessage } from "@/lib/api";
+import { ApiError, api, errorMessage } from "@/lib/api";
 import { SIDE_LABEL, userSides } from "@/lib/sides";
 import type { AdminUser, AdminUserInput, AuditSummary } from "@/lib/types";
-import { formatDate, scoreTone, toneText } from "@/lib/utils";
+import { cn, formatDate, scoreTone, type Tone } from "@/lib/utils";
 import { useAuth } from "@/store/auth";
+
+const SCORE_STAT: Record<Tone, StatTone> = { good: "success", fair: "warning", poor: "danger" };
+
+/** Why a user couldn't be shown: an unknown id, or the error the API gave. */
+export function loadProblem(error: unknown): string {
+  if (error instanceof ApiError && error.status === 404) return "There's no user with this id. They may have been deleted.";
+  return errorMessage(error);
+}
+
+/** Shown instead of the page when the user can't be loaded, with a way back. */
+export function UserLoadFailed({ message }: { message: string }) {
+  return (
+    <EmptyState
+      heading="h1"
+      icon={<UserX />}
+      title="User not found"
+      body={message}
+      action={
+        <Link to="/admin/users" className={cn(buttonVariants({ variant: "secondary", size: "sm" }))}>
+          <ArrowLeft aria-hidden />
+          Back to User management
+        </Link>
+      }
+    />
+  );
+}
 
 /** One user's dashboard as an admin sees it: their account and every audit, each opening the full report. */
 export default function AdminUserDetail() {
   const id = Number(useParams().id);
   const [user, setUser] = useState<AdminUser | null>(null);
   const [audits, setAudits] = useState<AuditSummary[] | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
   const [savingRecruiter, setSavingRecruiter] = useState(false);
   const updateUser = useAuth((s) => s.updateUser);
 
   useEffect(() => {
+    setProblem(null);
     Promise.all([api.getUser(id), api.userAudits(id)])
       .then(([u, a]) => {
         setUser(u);
         setAudits(a);
       })
-      .catch((error) => toast.error(errorMessage(error)));
+      .catch((error) => setProblem(loadProblem(error)));
   }, [id]);
 
+  if (problem) return <UserLoadFailed message={problem} />;
   if (!user || !audits) return <Skeleton className="h-96 w-full" />;
 
   // Same admin update endpoint as the is_admin / is_member toggles in User management.
@@ -49,16 +79,11 @@ export default function AdminUserDetail() {
   };
   const avg = audits.length ? Math.round(audits.reduce((n, a) => n + a.latest.overall, 0) / audits.length) : null;
   const versions = audits.reduce((n, a) => n + a.version_count, 0);
-  const stats = [
-    { label: "Audits", value: String(audits.length), tone: "text-white" },
-    { label: "Avg overall match", value: avg === null ? "-" : `${avg}%`, tone: avg === null ? "text-white" : toneText[scoreTone(avg)] },
-    { label: "Saved versions", value: String(versions), tone: "text-indigo-300" },
-    { label: "Last activity", value: user.last_audit_at ? formatDate(user.last_audit_at) : "-", tone: "text-white" },
-  ];
+  const avgTone: StatTone = avg === null ? "neutral" : SCORE_STAT[scoreTone(avg)];
 
   return (
     <div className="space-y-6">
-      <Link to="/admin/users" className="inline-flex items-center gap-1 text-sm text-slate-400 hover:text-white">
+      <Link to="/admin/users" className={`inline-flex items-center gap-1 rounded-sm text-sm font-medium text-muted hover:text-fg ${focusRing}`}>
         <ArrowLeft className="size-4" aria-hidden />
         User management
       </Link>
@@ -66,12 +91,12 @@ export default function AdminUserDetail() {
         title={`${user.name}'s dashboard`}
         description={[user.email, phoneText(user), user.target_role].filter(Boolean).join(" · ")}
         actions={
-          <div className="flex flex-wrap gap-2">
-            <Badge tone={ACCESS_TONE[user.access]}>{ACCESS_LABEL[user.access]}</Badge>
-            <Badge tone={user.is_active ? "good" : "poor"}>{user.is_active ? "Active" : "Inactive"}</Badge>
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusChip tone={ACCESS_TONE[user.access]}>{ACCESS_LABEL[user.access]}</StatusChip>
+            <StatusChip tone={user.is_active ? "success" : "danger"}>{user.is_active ? "Active" : "Inactive"}</StatusChip>
             {user.expiry_date && user.access !== "admin" && <Badge tone="neutral">Expiry {formatDate(user.expiry_date)}</Badge>}
             {userSides(user).map((side) => (
-              <Badge key={side} tone="indigo">
+              <Badge key={side} tone={side === "seeker" ? "lavender" : "mint"}>
                 {SIDE_LABEL[side]}
               </Badge>
             ))}
@@ -84,16 +109,17 @@ export default function AdminUserDetail() {
           </div>
         }
       />
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        {stats.map((s) => (
-          <Card key={s.label} className="p-4">
-            <p className="text-xs font-semibold text-slate-400">{s.label}</p>
-            <p className={`mt-1 text-2xl font-bold ${s.tone}`}>{s.value}</p>
-          </Card>
-        ))}
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+        <StatCard label="Audits" value={audits.length} pastel="lavender" icon={<ScanSearch />} />
+        <StatCard label="Avg overall match" value={avg === null ? "–" : `${avg}%`} valueTone={avgTone} pastel="mint" icon={<Gauge />} />
+        <StatCard label="Saved versions" value={versions} pastel="sky" icon={<History />} />
+        <StatCard label="Last activity" value={user.last_audit_at ? formatDate(user.last_audit_at) : "–"} pastel="rose" icon={<CalendarClock />} />
       </div>
       <Card className="overflow-hidden">
-        <div className="border-b border-border px-5 py-4 font-semibold text-white">Audit reports</div>
+        <CardHeader className="border-b border-line">
+          <CardTitle>Audit reports</CardTitle>
+          <CardDescription>Every audit {user.name} has run. Open one for the full report.</CardDescription>
+        </CardHeader>
         {audits.length === 0 ? (
           <div className="p-5">
             <EmptyState icon={<FileSearch />} title="No audits yet" body={`${user.name} hasn't run an audit.`} />

@@ -92,14 +92,14 @@ def _row_parts(rows: list[dict]) -> list[dict]:
             _part(
                 "keywords",
                 _weighted_share(skills, lambda r: bool(r.get("literal"))),
-                f"{len(found)} of {len(skills)} job terms appear word for word (must-haves count double).",
+                f"Word for word: {len(found)} of {_plural(len(skills), 'job term')} (must-haves count double).",
             )
         )
     musts = [r for r in rows if r["importance"] == "must" and r.get("keywords") and r["kind"] != "soft_skill"]
     if musts:
         found = sum(bool(r.get("literal")) for r in musts)
         missing = [_label(r) for r in musts if not r.get("literal")][:4]
-        detail = f"{found} of {len(musts)} must-have terms found."
+        detail = f"{found} of {_plural(len(musts), 'must-have term')} found."
         if missing:
             detail += f" Not found: {', '.join(missing)}{'…' if len(musts) - found > 4 else '.'}"
         parts.append(_part("must_keywords", 100 * found / len(musts), detail))
@@ -116,17 +116,15 @@ def _row_parts(rows: list[dict]) -> list[dict]:
     found = [r for r in rows if r.get("literal") and r["kind"] in SKILL_KINDS]
     if found and any("literal_in_role" in r for r in found):
         in_role = sum(bool(r.get("literal_in_role")) for r in found)
-        parts.append(
-            _part(
-                "placement",
-                100 * in_role / len(found),
-                f"{in_role} of {len(found)} matched keywords appear in a role; the rest only in skills or summary.",
-            )
+        detail = (
+            f"In a role: {in_role} of {_plural(len(found), 'matched keyword')}; the rest only in skills or summary."
         )
+        parts.append(_part("placement", 100 * in_role / len(found), detail))
     soft = [r for r in rows if r["kind"] == "soft_skill" and r.get("keywords")]
     if soft:
         hit = sum(bool(r.get("literal")) for r in soft)
-        parts.append(_part("soft_skills", 100 * hit / len(soft), f"{hit} of {len(soft)} soft-skill terms named."))
+        detail = f"{hit} of {_plural(len(soft), 'soft-skill term')} named."
+        parts.append(_part("soft_skills", 100 * hit / len(soft), detail))
     return parts
 
 
@@ -141,9 +139,8 @@ def _health_parts(health: dict) -> list[dict]:
     if readable:
         score = 100 * sum(_STATUS_SCORE.get(c["status"], 0.5) for c in readable) / len(readable)
         issues = [c["label"] for c in readable if c["status"] != "pass"]
-        detail = (
-            f"{len(readable) - len(issues)} of {len(readable)} format checks pass."
-            + (f" To fix: {', '.join(issues[:4])}." if issues else "")
+        detail = f"Passing: {len(readable) - len(issues)} of {_plural(len(readable), 'format check')}." + (
+            f" To fix: {', '.join(issues[:4])}." if issues else ""
         )
         parts.append(_part("format", score, detail))
     return parts

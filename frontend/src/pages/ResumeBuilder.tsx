@@ -1,16 +1,42 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import {
+  ArrowLeft,
+  ArrowRight,
+  ChartColumn,
+  Check,
+  CircleCheck,
+  ClipboardPaste,
+  FileQuestion,
+  FileUp,
+  FolderOpen,
+  Linkedin,
+  Loader2,
+  NotebookPen,
+  PencilLine,
+  Plus,
+  Replace,
+  ScanSearch,
+  Sparkles,
+  Trash2,
+  TriangleAlert,
+  Upload,
+  Zap,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
-import { PageHeader } from "@/components/Layout";
+import { EmptyState, PageHeader } from "@/components/Layout";
+import { useCanScan } from "@/components/resume/access";
 import { AiDiffDialog, useAiImprove } from "@/components/resume/AiDiffDialog";
 import { printResume } from "@/components/resume/print";
 import { Thumb } from "@/components/resume/ResumeView";
 import { ScanDialog } from "@/components/resume/ScanDialog";
 import { TemplateCard, type TemplateChoice } from "@/components/resume/TemplateCard";
 import { TemplateGallery } from "@/components/resume/TemplateGallery";
-import { Chip, FitRing } from "@/components/resume/ui";
+import { Chip, FitRing, insetBox } from "@/components/resume/ui";
 import { useResumeAnalysis } from "@/components/resume/useResumeAnalysis";
+import { Button, buttonVariants, focusRing } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Label, Select, Skeleton, Switch, Textarea } from "@/components/ui/primitives";
 import { api, ApiError, errorMessage } from "@/lib/api";
 import {
   blankCertification,
@@ -28,51 +54,77 @@ import {
   sampleData,
   splitList,
   stepDone,
+  textToResumeData,
   toPlainText,
+  unlinkedAudits,
   wordCount,
 } from "@/lib/resumeData";
 import { RESUME_UPLOAD_ACCEPT, RESUME_UPLOAD_MAX_BYTES, resumeApi } from "@/lib/resumeApi";
 import type { AuditPrefill, LastAudit, ResumeData, ResumePatch, ResumeSource, ResumeSummary } from "@/lib/resumeTypes";
 import type { AuditSummary } from "@/lib/types";
+import { pastelCallout, pastelChip } from "@/lib/reportTone";
 import { getTemplate, recommendTemplates } from "@/lib/templates";
+import { cn } from "@/lib/utils";
 import { useAuth } from "@/store/auth";
 
 type Src = "upload" | "paste" | "form" | "linkedin" | "saved";
-const SRCS: [Src, string][] = [
-  ["upload", "⬆ Upload file"],
-  ["paste", "✎ Paste text"],
-  ["form", "📝 Build with form"],
-  ["linkedin", "🔗 LinkedIn"],
-  ["saved", "🗂 Saved resume"],
+const SRCS: [Src, string, ReactNode][] = [
+  ["upload", "Upload file", <Upload key="upload" aria-hidden />],
+  ["paste", "Paste text", <ClipboardPaste key="paste" aria-hidden />],
+  ["form", "Build with form", <NotebookPen key="form" aria-hidden />],
+  ["linkedin", "LinkedIn", <Linkedin key="linkedin" aria-hidden />],
+  ["saved", "Saved resume", <FolderOpen key="saved" aria-hidden />],
 ];
 const LAST = BUILDER_STEPS.length - 1;
 
-/* ---------- field helpers in the preview's markup ---------- */
+/* ---------- field helpers ---------- */
 
-function F({ id, label, value, onChange, placeholder }: { id: string; label: string; value: string; onChange: (v: string) => void; placeholder?: string }) {
+/** A label above its control. */
+function Field({ id, label, children, className }: { id?: string; label: string; children: ReactNode; className?: string }) {
   return (
-    <div className="fld">
-      <label className="lbl" htmlFor={id}>
-        {label}
-      </label>
-      <input className="inp" id={id} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
+    <div className={cn("flex min-w-0 flex-col gap-1.5", className)}>
+      <Label htmlFor={id}>{label}</Label>
+      {children}
     </div>
   );
 }
 
-/** A list edited as comma-separated text; keeps what's typed while the stored list stays clean. */
-function ListInput({ id, value, onChange, placeholder, style }: { id?: string; value: string[]; onChange: (v: string[]) => void; placeholder?: string; style?: CSSProperties }) {
-  const [text, setText] = useState(value.join(", "));
-  useEffect(() => {
-    if (splitList(text).join("\n") !== value.join("\n")) setText(value.join(", "));
-    // Only an outside change (AI, import) resets the text.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value]);
+function F({ id, label, value, onChange, placeholder }: { id: string; label: string; value: string; onChange: (v: string) => void; placeholder?: string }) {
   return (
-    <input
-      className="inp"
+    <Field id={id} label={label}>
+      <Input id={id} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
+    </Field>
+  );
+}
+
+/** A step's title and description, with an optional AI action on the right. */
+function StepHead({ title, description, action }: { title: string; description?: string; action?: ReactNode }) {
+  return (
+    <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+      <div className="min-w-0">
+        <h2 className="text-base font-semibold text-fg">{title}</h2>
+        {description && <p className="mt-1 text-sm text-muted">{description}</p>}
+      </div>
+      {action && <div className="flex shrink-0 flex-wrap gap-2">{action}</div>}
+    </div>
+  );
+}
+
+const grid2 = "grid grid-cols-1 gap-4 sm:grid-cols-2";
+
+/** A list edited as comma-separated text; keeps what's typed while the stored list stays clean. */
+function ListInput({ id, value, onChange, placeholder, label }: { id?: string; value: string[]; onChange: (v: string[]) => void; placeholder?: string; label?: string }) {
+  const [text, setText] = useState(value.join(", "));
+  // Only an outside change (AI, import) resets the text: adjusted while rendering, when the list changes.
+  const [seen, setSeen] = useState(value);
+  if (seen !== value) {
+    setSeen(value);
+    if (splitList(text).join("\n") !== value.join("\n")) setText(value.join(", "));
+  }
+  return (
+    <Input
       id={id}
-      style={style}
+      aria-label={label}
       value={text}
       placeholder={placeholder}
       onChange={(e) => {
@@ -86,13 +138,14 @@ function ListInput({ id, value, onChange, placeholder, style }: { id?: string; v
 /** One item per line (bullets, responsibilities). */
 function LinesArea({ id, value, onChange, rows = 4, label }: { id: string; value: string[]; onChange: (v: string[]) => void; rows?: number; label: string }) {
   const [text, setText] = useState(value.join("\n"));
-  useEffect(() => {
+  const [seen, setSeen] = useState(value);
+  if (seen !== value) {
+    setSeen(value);
     if (lines(text).join("\n") !== lines(value).join("\n")) setText(value.join("\n"));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value]);
+  }
   return (
-    <textarea
-      className="ta prose"
+    <Textarea
+      className="min-h-0 font-sans text-sm"
       id={id}
       aria-label={label}
       rows={rows}
@@ -113,6 +166,9 @@ export default function ResumeBuilder() {
   const editing = idParam !== undefined;
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const fromNewAudit = (location.state as { from?: string } | null)?.from === "/audits/new";
+  const canScan = useCanScan();
   const user = useAuth((s) => s.user);
   const profileBlank = useCallback(
     () => blankData({ name: user?.name ?? "", email: user?.email ?? "", headline: user?.target_role ?? "" }),
@@ -148,6 +204,8 @@ export default function ResumeBuilder() {
     if (!editing) return;
     const rid = Number(idParam);
     if (!Number.isInteger(rid)) return void setNotFound(true);
+    // Just created here (new mode moved to this URL): the page already holds it, and reloading would drop typing.
+    if (idRef.current === rid) return;
     resumeApi
       .get(rid)
       .then((r) => {
@@ -176,6 +234,8 @@ export default function ResumeBuilder() {
           idRef.current = r.id;
           setTitle(r.title);
           if (cur.choice.accent || cur.choice.font) await resumeApi.update(r.id, { accent: cur.choice.accent, font: cur.choice.font });
+          // From now on the URL is the saved resume's, so a refresh reopens it instead of starting another.
+          navigate({ pathname: `/resumes/${r.id}/edit`, search: window.location.search }, { replace: true });
           return r.id;
         })
         .finally(() => {
@@ -183,7 +243,7 @@ export default function ResumeBuilder() {
         });
     }
     return creating.current;
-  }, [user?.name]);
+  }, [user?.name, navigate]);
 
   const patch = useCallback(
     async (p: ResumePatch) => {
@@ -267,281 +327,293 @@ export default function ResumeBuilder() {
 
   if (notFound)
     return (
-      <div className="card pad" style={{ textAlign: "center" }}>
-        <p className="muted">This resume doesn't exist or belongs to another account.</p>
-        <Link className="btn" to="/dashboard">
-          ← Dashboard
-        </Link>
+      <EmptyState
+        heading="h1"
+        icon={<FileQuestion />}
+        title="Resume not found"
+        body="This resume doesn't exist or belongs to another account."
+        action={
+          <Link className={buttonVariants()} to="/dashboard">
+            <ArrowLeft aria-hidden />
+            Application Hub
+          </Link>
+        }
+      />
+    );
+  if (!loaded)
+    return (
+      <div className="space-y-4" aria-busy="true" aria-label="Loading resume">
+        <Skeleton className="h-9 w-72" />
+        <Skeleton className="h-40" />
+        <Skeleton className="h-96" />
       </div>
     );
-  if (!loaded) return <p className="muted">Loading…</p>;
 
   const d = data;
   const p = d.personal;
   const aiBtn = (kind: "summary" | "fix_all" | "skills", label: string, index?: number) => {
     const key = `${kind === "fix_all" && index !== undefined ? "bullets" : kind}${index ?? ""}`;
     return (
-      <button
-        type="button"
-        className="btn sec sm"
-        disabled={!!ai.busy}
-        onClick={() => (index !== undefined ? ai.run("bullets", d, index) : ai.run(kind, d))}
-      >
+      <Button variant="secondary" size="sm" disabled={!!ai.busy} onClick={() => (index !== undefined ? ai.run("bullets", d, index) : ai.run(kind, d))}>
+        {ai.busy === key ? <Loader2 className="animate-spin" aria-hidden /> : <Sparkles aria-hidden />}
         {ai.busy === key ? "Working…" : label}
-      </button>
+      </Button>
     );
   };
 
+  const removeBtn = (onClick: () => void, label: string) => (
+    <Button variant="ghost" size="sm" className="text-muted hover:text-danger-fg" aria-label={label} onClick={onClick}>
+      <Trash2 aria-hidden />
+      Remove
+    </Button>
+  );
+  const addBtn = (label: string, onClick: () => void, size?: "sm") => (
+    <Button variant="outline" size={size} className="self-start" onClick={onClick}>
+      <Plus aria-hidden />
+      {label}
+    </Button>
+  );
+
   const bodies: ReactNode[] = [
     <>
-      <h2 className="ch">Personal information</h2>
-      <p className="cd">How recruiters will contact you. Include a country code in your phone number.</p>
-      <div className="g2" style={{ marginTop: 14 }}>
+      <StepHead title="Personal information" description="How recruiters will contact you. Include a country code in your phone number." />
+      <div className={grid2}>
         <F id="b1" label="Full name" value={p.name} onChange={setP("name")} />
         <F id="b2" label="Headline / target title" value={p.headline} onChange={setP("headline")} />
         <F id="b3" label="Email" value={p.email} onChange={setP("email")} />
         <F id="b4" label="Phone" value={p.phone} onChange={setP("phone")} placeholder="+91 98765 43210" />
         <F id="b5" label="Location" value={p.location} onChange={setP("location")} />
         <F id="b6" label="LinkedIn" value={p.linkedin} onChange={setP("linkedin")} />
-        <div className="fld">
-          <label className="lbl" htmlFor="b7">
-            Domain / department
-          </label>
-          <select className="sel" id="b7" value={d.domain} onChange={(e) => update((x) => ({ ...x, domain: e.target.value }))}>
+        <Field id="b7" label="Domain / department">
+          <Select id="b7" value={d.domain} onChange={(e) => update((x) => ({ ...x, domain: e.target.value }))}>
             {DOMAINS.map((x) => (
               <option key={x}>{x}</option>
             ))}
-          </select>
-        </div>
-        <div className="fld">
-          <label className="lbl" htmlFor="b8">
-            Career level
-          </label>
-          <select className="sel" id="b8" value={d.level} onChange={(e) => update((x) => ({ ...x, level: e.target.value }))}>
+          </Select>
+        </Field>
+        <Field id="b8" label="Career level">
+          <Select id="b8" value={d.level} onChange={(e) => update((x) => ({ ...x, level: e.target.value }))}>
             <option value="">Detect automatically</option>
             {LEVELS.map((x) => (
               <option key={x}>{x}</option>
             ))}
-          </select>
-        </div>
+          </Select>
+        </Field>
       </div>
     </>,
     <>
-      <div className="row between">
-        <h2 className="ch">Professional summary</h2>
-        {aiBtn("summary", "✨ Write / fix with AI")}
-      </div>
-      <p className="cd">2–4 sentences: who you are, years of experience, top skills, and one standout result.</p>
-      <textarea
-        className="ta prose"
-        style={{ marginTop: 12 }}
+      <StepHead
+        title="Professional summary"
+        description="2–4 sentences: who you are, years of experience, top skills, and one standout result."
+        action={aiBtn("summary", "Write / fix with AI")}
+      />
+      <Textarea
+        className="font-sans text-sm"
         rows={6}
         aria-label="Professional summary"
         value={d.summary}
         onChange={(e) => update((x) => ({ ...x, summary: e.target.value }))}
       />
-      <div className="xs muted">{wordCount(d.summary)} words · ideal 35–110</div>
+      <p className="mt-1.5 text-xs text-muted">{wordCount(d.summary)} words · ideal 35–110</p>
     </>,
     <>
-      <div className="row between">
-        <h2 className="ch">Work experience</h2>
-        {aiBtn("fix_all", "✨ Improve all bullets")}
-      </div>
-      <p className="cd">Most recent first. One achievement per line — start with an action verb and include a number.</p>
-      <div className="stack" style={{ marginTop: 12 }}>
+      <StepHead
+        title="Work experience"
+        description="Most recent first. One achievement per line — start with an action verb and include a number."
+        action={aiBtn("fix_all", "Improve all bullets")}
+      />
+      <div className="flex flex-col gap-4">
         {d.experience.map((e, i) => {
           const set = (x: Partial<typeof e>) => update((y) => ({ ...y, experience: y.experience.map((z, j) => (j === i ? { ...z, ...x } : z)) }));
+          const name = [e.role, e.company].filter(Boolean).join(" · ") || `Role ${i + 1}`;
           return (
-            <div key={i} className="entry">
-              <div className="row between">
-                <b style={{ color: "#fff" }}>{[e.role, e.company].filter(Boolean).join(" · ") || `Role ${i + 1}`}</b>
-                <div className="row" style={{ gap: 4 }}>
-                  {aiBtn("fix_all", "✨ Improve", i)}
-                  <button type="button" className="btn ghost sm" onClick={() => update((y) => ({ ...y, experience: y.experience.filter((_, j) => j !== i) }))}>
-                    Remove
-                  </button>
+            <div key={i} className={cn(insetBox, "space-y-3")}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="min-w-0 font-semibold text-fg">{name}</h3>
+                <div className="flex flex-wrap gap-1">
+                  {aiBtn("fix_all", "Improve", i)}
+                  {removeBtn(() => update((y) => ({ ...y, experience: y.experience.filter((_, j) => j !== i) })), `Remove ${name}`)}
                 </div>
               </div>
-              <div className="g2" style={{ marginTop: 10 }}>
+              <div className={grid2}>
                 <F id={`e${i}a`} label="Job title" value={e.role} onChange={(v) => set({ role: v })} />
                 <F id={`e${i}b`} label="Company" value={e.company} onChange={(v) => set({ company: v })} />
                 <F id={`e${i}c`} label="Start" value={e.start} onChange={(v) => set({ start: v })} placeholder="2020" />
                 <F id={`e${i}d`} label="End" value={e.current ? "Present" : e.end} onChange={(v) => set({ end: v, current: /^present$/i.test(v.trim()) })} placeholder="Present" />
               </div>
-              <label className="lbl" htmlFor={`e${i}e`} style={{ marginTop: 10 }}>
-                Achievements (one per line)
-              </label>
-              <LinesArea id={`e${i}e`} label="Achievements" value={e.bullets} onChange={(v) => set({ bullets: v })} />
+              <Field id={`e${i}e`} label="Achievements (one per line)">
+                <LinesArea id={`e${i}e`} label="Achievements" value={e.bullets} onChange={(v) => set({ bullets: v })} />
+              </Field>
             </div>
           );
         })}
-        <button type="button" className="btn out" style={{ alignSelf: "flex-start" }} onClick={() => update((y) => ({ ...y, experience: [...y.experience, blankExperience()] }))}>
-          ＋ Add experience
-        </button>
+        {addBtn("Add experience", () => update((y) => ({ ...y, experience: [...y.experience, blankExperience()] })))}
       </div>
     </>,
     <>
-      <h2 className="ch">Education</h2>
-      <div className="stack" style={{ marginTop: 12 }}>
+      <StepHead title="Education" />
+      <div className="flex flex-col gap-4">
         {d.education.map((e, i) => {
           const set = (x: Partial<typeof e>) => update((y) => ({ ...y, education: y.education.map((z, j) => (j === i ? { ...z, ...x } : z)) }));
           return (
-            <div key={i} className="entry">
-              <div className="g2">
+            <div key={i} className={cn(insetBox, "space-y-2")}>
+              <div className={grid2}>
                 <F id={`ed${i}1`} label="Degree / course" value={e.degree} onChange={(v) => set({ degree: v })} />
                 <F id={`ed${i}2`} label="School / university" value={e.school} onChange={(v) => set({ school: v })} />
                 <F id={`ed${i}3`} label="Start year" value={e.start} onChange={(v) => set({ start: v })} />
                 <F id={`ed${i}4`} label="End year" value={e.end} onChange={(v) => set({ end: v })} />
               </div>
-              {d.education.length > 1 && (
-                <button type="button" className="btn ghost sm" style={{ marginTop: 8 }} onClick={() => update((y) => ({ ...y, education: y.education.filter((_, j) => j !== i) }))}>
-                  Remove
-                </button>
-              )}
+              {d.education.length > 1 &&
+                removeBtn(() => update((y) => ({ ...y, education: y.education.filter((_, j) => j !== i) })), `Remove ${e.degree || `education ${i + 1}`}`)}
             </div>
           );
         })}
-        <button type="button" className="btn out" style={{ alignSelf: "flex-start" }} onClick={() => update((y) => ({ ...y, education: [...y.education, blankEducation()] }))}>
-          ＋ Add education
-        </button>
+        {addBtn("Add education", () => update((y) => ({ ...y, education: [...y.education, blankEducation()] })))}
       </div>
     </>,
     <>
-      <div className="row between">
-        <h2 className="ch">Skills</h2>
-        {aiBtn("skills", "✨ Suggest skills")}
-      </div>
-      <p className="cd">Comma-separated. Aim for 8–15 skills that match your target role.</p>
-      <ListInput value={d.skills} onChange={(v) => update((x) => ({ ...x, skills: v }))} style={{ marginTop: 10 }} placeholder="Python, Kubernetes, Terraform" />
+      <StepHead title="Skills" description="Comma-separated. Aim for 8–15 skills that match your target role." action={aiBtn("skills", "Suggest skills")} />
+      <ListInput label="Skills" value={d.skills} onChange={(v) => update((x) => ({ ...x, skills: v }))} placeholder="Python, Kubernetes, Terraform" />
     </>,
     <>
-      <h2 className="ch">Projects</h2>
-      <p className="cd">Only the name is required. Dates, your role, responsibilities and skills used are optional.</p>
-      <div className="stack" style={{ marginTop: 12 }}>
+      <StepHead title="Projects" description="Only the name is required. Dates, your role, responsibilities and skills used are optional." />
+      <div className="flex flex-col gap-4">
         {d.projects.map((x, i) => {
           const set = (v: Partial<typeof x>) => update((y) => ({ ...y, projects: y.projects.map((z, j) => (j === i ? { ...z, ...v } : z)) }));
           return (
-            <div key={i} className="entry">
-              <div className="g2">
+            <div key={i} className={cn(insetBox, "space-y-3")}>
+              <div className={grid2}>
                 <F id={`p${i}a`} label="Project name" value={x.name} onChange={(v) => set({ name: v })} />
                 <F id={`p${i}b`} label="Your role" value={x.role} onChange={(v) => set({ role: v })} />
                 <F id={`p${i}c`} label="Start" value={x.start} onChange={(v) => set({ start: v })} />
                 <F id={`p${i}d`} label="End" value={x.end} onChange={(v) => set({ end: v })} />
               </div>
-              <label className="lbl" htmlFor={`p${i}e`} style={{ marginTop: 10 }}>
-                Responsibilities (one per line)
-              </label>
-              <LinesArea id={`p${i}e`} label="Responsibilities" rows={3} value={x.responsibilities} onChange={(v) => set({ responsibilities: v })} />
-              <label className="lbl" htmlFor={`p${i}f`} style={{ marginTop: 10 }}>
-                Skills used
-              </label>
-              <ListInput id={`p${i}f`} value={x.skills} onChange={(v) => set({ skills: v })} />
-              <button type="button" className="btn ghost sm" style={{ marginTop: 8 }} onClick={() => update((y) => ({ ...y, projects: y.projects.filter((_, j) => j !== i) }))}>
-                Remove
-              </button>
+              <Field id={`p${i}e`} label="Responsibilities (one per line)">
+                <LinesArea id={`p${i}e`} label="Responsibilities" rows={3} value={x.responsibilities} onChange={(v) => set({ responsibilities: v })} />
+              </Field>
+              <Field id={`p${i}f`} label="Skills used">
+                <ListInput id={`p${i}f`} value={x.skills} onChange={(v) => set({ skills: v })} />
+              </Field>
+              {removeBtn(() => update((y) => ({ ...y, projects: y.projects.filter((_, j) => j !== i) })), `Remove ${x.name || `project ${i + 1}`}`)}
             </div>
           );
         })}
-        <button type="button" className="btn out" style={{ alignSelf: "flex-start" }} onClick={() => update((y) => ({ ...y, projects: [...y.projects, blankProject()] }))}>
-          ＋ Add project
-        </button>
+        {addBtn("Add project", () => update((y) => ({ ...y, projects: [...y.projects, blankProject()] })))}
       </div>
     </>,
     <>
-      <h2 className="ch">Certifications, languages & achievements</h2>
-      {(d.certifications.length ? d.certifications : [blankCertification()]).map((c, i) => {
-        const set = (v: Partial<typeof c>) =>
-          update((y) => {
-            const list = y.certifications.length ? y.certifications : [blankCertification()];
-            return { ...y, certifications: list.map((z, j) => (j === i ? { ...z, ...v } : z)) };
-          });
-        return (
-          <div key={i} className="g3" style={{ marginTop: 12 }}>
-            <F id={`c${i}1`} label="Certification" value={c.name} onChange={(v) => set({ name: v })} />
-            <F id={`c${i}2`} label="Issuer" value={c.issuer} onChange={(v) => set({ issuer: v })} />
-            <F id={`c${i}3`} label="Year" value={c.year} onChange={(v) => set({ year: v })} />
-          </div>
-        );
-      })}
-      <button type="button" className="btn out sm" style={{ marginTop: 10 }} onClick={() => update((y) => ({ ...y, certifications: [...y.certifications, blankCertification()] }))}>
-        ＋ Add certification
-      </button>
-      <div className="fld" style={{ marginTop: 12 }}>
-        <label className="lbl" htmlFor="c4">
-          Languages (comma-separated)
-        </label>
-        <ListInput id="c4" value={d.languages} onChange={(v) => update((x) => ({ ...x, languages: v }))} />
+      <StepHead title="Certifications, languages & achievements" />
+      <div className="flex flex-col gap-4">
+        {(d.certifications.length ? d.certifications : [blankCertification()]).map((c, i) => {
+          const set = (v: Partial<typeof c>) =>
+            update((y) => {
+              const list = y.certifications.length ? y.certifications : [blankCertification()];
+              return { ...y, certifications: list.map((z, j) => (j === i ? { ...z, ...v } : z)) };
+            });
+          return (
+            <div key={i} className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <F id={`c${i}1`} label="Certification" value={c.name} onChange={(v) => set({ name: v })} />
+              <F id={`c${i}2`} label="Issuer" value={c.issuer} onChange={(v) => set({ issuer: v })} />
+              <F id={`c${i}3`} label="Year" value={c.year} onChange={(v) => set({ year: v })} />
+            </div>
+          );
+        })}
+        {addBtn("Add certification", () => update((y) => ({ ...y, certifications: [...y.certifications, blankCertification()] })), "sm")}
+        <Field id="c4" label="Languages (comma-separated)">
+          <ListInput id="c4" value={d.languages} onChange={(v) => update((x) => ({ ...x, languages: v }))} />
+        </Field>
       </div>
     </>,
     <>
-      <h2 className="ch">✅ Review & done</h2>
-      <p className="cd">Check your resume once, then scan it against a job.</p>
-      <div className="g2" style={{ marginTop: 14, alignItems: "start" }}>
-        <div className="entry">
-          <div className="row" style={{ gap: 14, flexWrap: "nowrap" }}>
-            <FitRing score={sc} size={76} color={sc >= 80 ? "#34d399" : "#fbbf24"} caption="ATS readiness" />
-            <div>
-              <b style={{ color: "#fff" }}>{analysis?.ats.grade || readinessGrade(sc)}</b>
-              <div className="small muted">
+      <StepHead title="Review & done" description="Check your resume once, then scan it against a job." />
+      <div className="grid grid-cols-1 items-start gap-4 2xl:grid-cols-2">
+        <div className={cn(insetBox, "space-y-3")}>
+          <div className="flex items-center gap-3.5">
+            <FitRing score={sc} size={76} band={sc >= 80 ? "good" : "fair"} caption="ATS readiness" />
+            <div className="min-w-0">
+              <p className="font-semibold text-fg">{analysis?.ats.grade || readinessGrade(sc)}</p>
+              <p className="text-sm text-muted">
                 {d.experience.length} roles · {d.skills.length} skills · template {t.name}
-              </div>
+              </p>
             </div>
           </div>
-          <ul className="hc small" style={{ listStyle: "none", padding: 0, margin: "12px 0 0" }}>
+          <ul className="space-y-1.5 text-sm">
             {(analysis?.ats.checks ?? []).map((c) => (
-              <li key={c.id}>
-                <span>{c.ok ? "✅" : "⚠️"}</span>
-                <span className={c.ok ? "muted" : ""}>{c.label}</span>
+              <li key={c.id} className="flex items-start gap-2">
+                <span role="img" aria-label={c.ok ? "Passed" : "Needs a fix"} className={cn("mt-0.5 inline-flex", c.ok ? "text-success-fg" : "text-warning-fg")}>
+                  {c.ok ? <CircleCheck className="size-4" aria-hidden /> : <TriangleAlert className="size-4" aria-hidden />}
+                </span>
+                <span className={c.ok ? "text-muted" : "text-fg"}>{c.label}</span>
               </li>
             ))}
           </ul>
-          <button type="button" className="btn sec sm" style={{ marginTop: 8 }} disabled={!!ai.busy} onClick={() => ai.run("fix_all", d)}>
-            {ai.busy === "fix_all" ? "Working…" : "✨ Fix the flagged items with AI"}
-          </button>
-          <label className="sw" style={{ marginTop: 14, alignItems: "flex-start" }}>
-            <input
-              type="checkbox"
-              checked={open}
-              onChange={(e) => {
-                const on = e.target.checked;
-                setOpen(on);
-                patch({ open_to_employers: on })
-                  .then(() => toast.success(on ? "Employers on TechParity can now find this resume" : "This resume is hidden from employers"))
-                  .catch((error) => {
-                    setOpen(!on);
-                    toast.error(errorMessage(error));
-                  });
-              }}
-            />
-            Let employers on TechParity find this resume
-          </label>
+          <Button variant="secondary" size="sm" disabled={!!ai.busy} onClick={() => ai.run("fix_all", d)}>
+            {ai.busy === "fix_all" ? <Loader2 className="animate-spin" aria-hidden /> : <Sparkles aria-hidden />}
+            {ai.busy === "fix_all" ? "Working…" : "Fix the flagged items with AI"}
+          </Button>
+          <Switch
+            className="items-start pt-1"
+            checked={open}
+            onChange={(e) => {
+              const on = e.target.checked;
+              setOpen(on);
+              patch({ open_to_employers: on })
+                .then(() =>
+                  toast.success(
+                    on
+                      ? "Employers on Skora can now find this resume"
+                      : "This resume is hidden from employers. Employers who already contacted you keep a copy for 180 days.",
+                  ),
+                )
+                .catch((error) => {
+                  setOpen(!on);
+                  toast.error(errorMessage(error));
+                });
+            }}
+            label="Let employers on Skora find this resume. Employers who already contacted you keep a copy for 180 days."
+          />
         </div>
-        <div className="entry" style={{ borderColor: "#4f46e5", background: "rgba(30,27,75,.45)" }}>
-          <b style={{ color: "#fff", fontSize: 16 }}>⚡ Done? Scan it against a job</b>
-          <p className="small muted">
+        <div className="space-y-3 rounded-lg border border-primary/25 bg-primary-soft p-4">
+          <h3 className="flex items-center gap-2 text-base font-semibold text-fg">
+            <Zap className="size-4 text-primary-soft-fg" aria-hidden />
+            Done? Scan it against a job
+          </h3>
+          <p className="text-sm text-body">
             Your resume is selected automatically. Enter the target job title and the job description, run the ATS scan, then open the full report.
           </p>
-          <button type="button" className="btn lg" style={{ width: "100%" }} onClick={openScan}>
+          <Button size="lg" className="w-full" onClick={openScan}>
+            <ScanSearch aria-hidden />
             {editing ? "Done · Scan again" : "Done · Scan my resume"}
-          </button>
-          <p className="xs muted" style={{ margin: "10px 0 0" }}>
+          </Button>
+          <p className="text-xs text-body">
             Prefer the full form?{" "}
-            <a
-              role="button"
-              tabIndex={0}
-              onClick={() => {
-                const state: AuditPrefill = { resumeText: toPlainText(d) };
-                toast.success("Resume saved. It's filled into New Audit");
-                navigate("/audits/new", { state });
-              }}
+            <Button
+              variant="link"
+              className="h-auto px-0 text-xs"
+              onClick={() =>
+                void run("audit", async () => {
+                  const rid = await ensureId();
+                  await resumeApi.update(rid, { data: latest.current.data });
+                  const state: AuditPrefill = { resumeText: toPlainText(latest.current.data), resumeId: rid };
+                  toast.success("Resume saved. It's filled into New Audit");
+                  navigate("/audits/new", { state });
+                })
+              }
             >
               Open it in New Audit
-            </a>
+            </Button>
           </p>
         </div>
       </div>
     </>,
   ];
+
+  const hubLink = (to: string, label: string) => (
+    <Link className={buttonVariants({ variant: "secondary" })} to={to}>
+      <ArrowLeft aria-hidden />
+      {label}
+    </Link>
+  );
 
   const head = editing ? (
     <PageHeader
@@ -549,8 +621,8 @@ export default function ResumeBuilder() {
       description={
         lastAudit ? (
           <>
-            Last scanned for <b style={{ color: "#fff" }}>{lastAudit.title}</b> · {lastAudit.overall}% overall · {lastAudit.version_label}. Change anything, then Review &
-            done and scan again.
+            Last scanned for <span className="font-semibold text-fg">{lastAudit.title}</span> · {lastAudit.overall}% overall · {lastAudit.version_label}. Change
+            anything, then Review & done and scan again.
           </>
         ) : (
           "Not scanned yet. Change anything, then Review & done and scan it against a job."
@@ -558,17 +630,17 @@ export default function ResumeBuilder() {
       }
       actions={
         <>
-          <Link className="btn out" to="/dashboard">
-            ← Dashboard
-          </Link>
+          {hubLink("/dashboard", "Application Hub")}
           {lastAudit && (
-            <Link className="btn sec" to={`/audits/${lastAudit.id}`}>
+            <Link className={buttonVariants({ variant: "secondary" })} to={`/audits/${lastAudit.id}`}>
+              <ChartColumn aria-hidden />
               Open last report
             </Link>
           )}
-          <button type="button" className="btn" onClick={openScan}>
-            ✓ Done · Scan again
-          </button>
+          <Button onClick={openScan}>
+            <Check aria-hidden />
+            Done · Scan again
+          </Button>
         </>
       }
     />
@@ -578,12 +650,11 @@ export default function ResumeBuilder() {
       description="Build a resume step by step. It's saved to your account and can be used in any audit."
       actions={
         <>
-          <Link className="btn out" to="/audits/new">
-            ← Back to New Audit
-          </Link>
-          <button type="button" className="btn" onClick={openScan}>
-            ✓ Done · Scan my resume
-          </button>
+          {hubLink(fromNewAudit ? "/audits/new" : "/dashboard", fromNewAudit ? "Back to New Audit" : "Application Hub")}
+          <Button onClick={openScan}>
+            <Check aria-hidden />
+            Done · Scan my resume
+          </Button>
         </>
       }
     />
@@ -593,11 +664,15 @@ export default function ResumeBuilder() {
     <>
       {head}
       {editing && !replace ? (
-        <div className="note row between" style={{ marginBottom: 18 }}>
-          <span>✎ You're editing a saved resume. Changes save automatically; the last report stays as it was until you scan again.</span>
-          <button type="button" className="btn sec sm" onClick={() => setReplace(true)}>
+        <div className={cn("mb-5 flex flex-col gap-3 rounded-lg border p-3 pl-4 text-sm sm:flex-row sm:items-center sm:justify-between", pastelCallout.lavender)}>
+          <p className="flex items-start gap-2">
+            <PencilLine className="mt-0.5 size-4 shrink-0" aria-hidden />
+            You're editing a saved resume. Changes save automatically; the last report stays as it was until you scan again.
+          </p>
+          <Button variant="secondary" size="sm" className="shrink-0 self-start sm:self-auto" onClick={() => setReplace(true)}>
+            <Replace aria-hidden />
             Replace content from a file or LinkedIn
-          </button>
+          </Button>
         </div>
       ) : (
         <StartCard
@@ -644,44 +719,64 @@ export default function ResumeBuilder() {
                 const audit = await api.getAudit(n);
                 const v = audit.versions[audit.versions.length - 1];
                 if (!v) throw new Error("That audit has no resume text");
-                fill((await resumeApi.importText(v.resume_text)).data, "Saved resume opened in the builder", "paste");
+                // Reading text with AI needs a live trial; without one the text is read here instead.
+                const parsed = canScan ? (await resumeApi.importText(v.resume_text)).data : textToResumeData(v.resume_text);
+                fill(parsed, "Saved resume opened in the builder", "paste");
               }
             })
           }
         />
       )}
       <TemplateCard data={d} choice={choice} recs={recs} onChange={changeTemplate} onBrowse={() => setGallery(true)} onPdf={pdf} />
-      <div className="ed" id="bform">
-        <div className="card stepnav">
-          {BUILDER_STEPS.map((s, i) => (
-            <button key={s} type="button" className={i === step ? "on" : ""} aria-current={i === step ? "step" : undefined} onClick={() => setStep(i)}>
-              <span className={`d${stepDone(d, i) ? " ok" : ""}`} />
-              {s}
-            </button>
-          ))}
-        </div>
-        <div className="card pad" style={{ minWidth: 0 }}>
+      <div className="grid grid-cols-1 items-start gap-5 md:grid-cols-[180px_minmax(0,1fr)] xl:grid-cols-[200px_minmax(0,1fr)_320px]" id="bform">
+        <Card className="p-2 md:sticky md:top-[90px]">
+          <nav aria-label="Builder steps" className="flex gap-0.5 overflow-x-auto md:flex-col">
+            {BUILDER_STEPS.map((st, i) => {
+              const done = stepDone(d, i);
+              return (
+                <button
+                  key={st}
+                  type="button"
+                  aria-current={i === step ? "step" : undefined}
+                  onClick={() => setStep(i)}
+                  className={cn(
+                    "relative flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-md px-2.5 py-2 text-left text-sm transition-colors md:whitespace-normal",
+                    focusRing,
+                    i === step ? "bg-primary-soft font-medium text-primary-soft-fg" : "text-body hover:bg-subtle hover:text-fg",
+                  )}
+                >
+                  <span aria-hidden className={cn("size-2 shrink-0 rounded-full", done ? "bg-success" : "bg-line-strong")} />
+                  {st}
+                  {done && <span className="sr-only"> (complete)</span>}
+                </button>
+              );
+            })}
+          </nav>
+        </Card>
+        <Card className="min-w-0 p-5">
           {bodies[step]}
-          <div className="row between" style={{ marginTop: 20, borderTop: "1px solid var(--pv-border)", paddingTop: 14 }}>
-            <button type="button" className="btn out" disabled={step === 0} onClick={() => setStep(Math.max(0, step - 1))}>
-              ← Back
-            </button>
-            <span className="xs muted" role="status">
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
+            <Button variant="secondary" disabled={step === 0} onClick={() => setStep(Math.max(0, step - 1))}>
+              <ArrowLeft aria-hidden />
+              Back
+            </Button>
+            <span className="text-xs text-muted" role="status">
               {saved}
             </span>
             {step < LAST && (
-              <button type="button" className="btn" onClick={() => setStep(step + 1)}>
-                Next: {BUILDER_STEPS[step + 1]} →
-              </button>
+              <Button className="max-w-full" onClick={() => setStep(step + 1)}>
+                <span className="truncate">Next: {BUILDER_STEPS[step + 1]}</span>
+                <ArrowRight aria-hidden />
+              </Button>
             )}
           </div>
-        </div>
-        <div className="lp">
-          <div className="row between small" style={{ marginBottom: 6 }}>
-            <span className="muted">Live preview · {t.name}</span>
-            <a role="button" tabIndex={0} onClick={() => setGallery(true)}>
+        </Card>
+        <div className="hidden xl:block">
+          <div className="mb-1.5 flex items-center justify-between text-sm">
+            <span className="text-muted">Live preview · {t.name}</span>
+            <Button variant="link" className="h-auto px-0 text-sm" onClick={() => setGallery(true)}>
               Change
-            </a>
+            </Button>
           </div>
           <Thumb data={d} templateId={t.id} accent={choice.accent} font={choice.font} label={`Live preview in ${t.name}`} />
         </div>
@@ -726,16 +821,12 @@ export default function ResumeBuilder() {
             await resumeApi.update(rid, { data: latest.current.data });
             return rid;
           }}
-          onScanned={(out) =>
-            setLastAudit((prev) => ({
-              id: out.audit_id,
-              title: prev?.title ?? "",
-              overall: out.overall,
-              ats: out.ats,
-              recruiter: out.recruiter,
-              version_label: out.version_label,
-              versions: (prev?.versions ?? 0) + 1,
-            }))
+          onScanned={() =>
+            // Each job has its own audit, so the scanned one may not be the previous last scan: ask the API.
+            void resumeApi.get(idRef.current ?? 0).then(
+              (r) => setLastAudit(r.last_audit),
+              () => undefined,
+            )
           }
         />
       )}
@@ -776,33 +867,33 @@ function StartCard({
   useEffect(() => {
     if (src !== "saved" || resumes) return;
     resumeApi.list().then(setResumes, () => setResumes([]));
-    api.listAudits().then(setAudits, () => setAudits([]));
+    api.listAudits().then((all) => setAudits(unlinkedAudits(all)), () => setAudits([]));
   }, [src, resumes]);
 
   let body: ReactNode = null;
   if (src === "upload")
     body = (
-      <>
-        <label
-          className="drop"
-          htmlFor="bf"
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={(e) => {
-            e.preventDefault();
-            const f = e.dataTransfer.files[0];
-            if (f) onUpload(f);
-          }}
-        >
-          <div style={{ fontSize: 26 }}>📄</div>
-          <b>{busy === "upload" ? "Reading your resume…" : "Drop resume here, or click to browse"}</b>
-          <div className="small muted">
-            PDF, DOCX, TXT or MD, up to 5 MB. LinkedIn "Save to PDF" files work too. Every section is detected and filled into the form below.
-          </div>
-        </label>
+      <label
+        className="relative flex cursor-pointer flex-col items-center gap-2 rounded-xl border-[1.5px] border-dashed border-line-strong px-6 py-8 text-center transition-colors hover:border-primary hover:bg-subtle/50 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/25"
+        htmlFor="bf"
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => {
+          e.preventDefault();
+          const f = e.dataTransfer.files[0];
+          if (f) onUpload(f);
+        }}
+      >
+        <span className={cn("flex size-11 items-center justify-center rounded-full", pastelChip.lavender)}>
+          {busy === "upload" ? <Loader2 className="size-5 animate-spin" aria-hidden /> : <FileUp className="size-5" aria-hidden />}
+        </span>
+        <span className="font-semibold text-fg">{busy === "upload" ? "Reading your resume…" : "Drop resume here, or click to browse"}</span>
+        <span className="max-w-xl text-sm text-muted">
+          PDF, DOCX, TXT or MD, up to 5 MB. LinkedIn "Save to PDF" files work too. Every section is detected and filled into the form below.
+        </span>
         <input
           type="file"
           id="bf"
-          hidden
+          className="sr-only"
           accept={RESUME_UPLOAD_ACCEPT}
           onChange={(e) => {
             const f = e.target.files?.[0];
@@ -810,74 +901,62 @@ function StartCard({
             e.target.value = "";
           }}
         />
-      </>
+      </label>
     );
   else if (src === "paste")
     body = (
-      <>
-        <label className="lbl" htmlFor="bp">
-          Resume text
-        </label>
-        <textarea className="ta" id="bp" rows={6} placeholder="Paste the full resume text here…" value={paste} onChange={(e) => setPaste(e.target.value)} />
-        <div className="row end" style={{ marginTop: 10 }}>
-          <button
-            type="button"
-            className="btn"
+      <div className="space-y-3">
+        <Field id="bp" label="Resume text">
+          <Textarea id="bp" rows={6} placeholder="Paste the full resume text here…" value={paste} onChange={(e) => setPaste(e.target.value)} />
+        </Field>
+        <div className="flex justify-end">
+          <Button
             disabled={busy === "paste"}
             onClick={() => (paste.trim().length < 30 ? toast.error("Paste at least 30 characters of the resume") : onPaste(paste))}
           >
             {busy === "paste" ? "Reading…" : "Fill the form from this text"}
-          </button>
+          </Button>
         </div>
-      </>
+      </div>
     );
   else if (src === "form")
     body = (
-      <>
-        <p className="small muted" style={{ margin: 0 }}>
-          Fill in each step below. Start blank, or begin from sample content to see how a finished resume looks.
-        </p>
-        <div className="row" style={{ marginTop: 10 }}>
-          <button type="button" className="btn sec" onClick={onSample}>
+      <div className="space-y-3">
+        <p className="text-sm text-muted">Fill in each step below. Start blank, or begin from sample content to see how a finished resume looks.</p>
+        <div className="flex flex-wrap gap-2.5">
+          <Button variant="secondary" onClick={onSample}>
             Use sample content
-          </button>
-          <button type="button" className="btn" onClick={onBlank}>
-            Start blank form
-          </button>
+          </Button>
+          <Button onClick={onBlank}>Start blank form</Button>
         </div>
-      </>
+      </div>
     );
   else if (src === "linkedin")
     body = (
-      <>
-        <label className="lbl" htmlFor="bl">
+      <div className="space-y-2">
+        <Label htmlFor="bl" className="block">
           LinkedIn profile URL
-        </label>
-        <div className="row" style={{ flexWrap: "nowrap" }}>
-          <input className="inp" id="bl" placeholder="https://www.linkedin.com/in/your-name" value={url} onChange={(e) => setUrl(e.target.value)} />
-          <button
-            type="button"
-            className="btn"
+        </Label>
+        <div className="flex gap-2.5">
+          <Input id="bl" className="min-w-0 flex-1" placeholder="https://www.linkedin.com/in/your-name" value={url} onChange={(e) => setUrl(e.target.value)} />
+          <Button
             disabled={busy === "linkedin"}
             onClick={() => (/linkedin\.com\/in\//i.test(url) ? onLinkedin(url.trim()) : toast.error("Enter a profile URL like https://www.linkedin.com/in/your-name"))}
           >
             {busy === "linkedin" ? "Importing…" : "Import"}
-          </button>
+          </Button>
         </div>
-        <p className="small muted" style={{ margin: "8px 0 0" }}>
-          LinkedIn shares only basic public details with other sites. For your full experience, open your LinkedIn profile → <b>More → Save to PDF</b> and use{" "}
-          <b>Upload file</b>.
+        <p className="text-sm text-muted">
+          LinkedIn shares only basic public details with other sites. For your full experience, open your LinkedIn profile →{" "}
+          <span className="font-semibold text-fg">More → Save to PDF</span> and use <span className="font-semibold text-fg">Upload file</span>.
         </p>
-      </>
+      </div>
     );
   else
     body = (
-      <div className="g2">
-        <div className="fld">
-          <label className="lbl" htmlFor="bs">
-            Saved resume
-          </label>
-          <select className="sel" id="bs" value={pick} onChange={(e) => setPick(e.target.value)} disabled={!resumes}>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+        <Field id="bs" label="Saved resume">
+          <Select id="bs" value={pick} onChange={(e) => setPick(e.target.value)} disabled={!resumes}>
             <option value="">{resumes ? "Choose a resume…" : "Loading…"}</option>
             {!!resumes?.length && (
               <optgroup label="Built here">
@@ -897,37 +976,38 @@ function StartCard({
                 ))}
               </optgroup>
             )}
-          </select>
-        </div>
-        <div className="fld">
-          <label className="lbl">&nbsp;</label>
-          <button
-            type="button"
-            className="btn sec"
-            disabled={!pick || busy === "saved"}
-            onClick={() => {
-              const [kind, raw] = pick.split(":");
-              if (kind === "r" || kind === "a") onSaved(kind, Number(raw));
-            }}
-          >
-            {busy === "saved" ? "Opening…" : "Open in the builder"}
-          </button>
-        </div>
+          </Select>
+        </Field>
+        <Button
+          variant="secondary"
+          disabled={!pick || busy === "saved"}
+          onClick={() => {
+            const [kind, raw] = pick.split(":");
+            if (kind === "r" || kind === "a") onSaved(kind, Number(raw));
+          }}
+        >
+          {busy === "saved" ? "Opening…" : "Open in the builder"}
+        </Button>
       </div>
     );
 
   return (
-    <div className="card pad" style={{ marginBottom: 18 }}>
-      <h2 className="ch">1. Your resume</h2>
-      <p className="cd">{editing ? "Replace this resume's content. Your template and scans stay." : "Upload a file or paste the text. You can edit it after upload."}</p>
-      <div className="srcs" role="group" aria-label="Resume source">
-        {SRCS.map(([k, l]) => (
-          <Chip key={k} on={src === k} onClick={() => onSrc(k)}>
-            {l}
-          </Chip>
-        ))}
-      </div>
-      {body}
-    </div>
+    <Card className="mb-5">
+      <CardHeader>
+        <CardTitle>1. Your resume</CardTitle>
+        <CardDescription>{editing ? "Replace this resume's content. Your template and scans stay." : "Upload a file or paste the text. You can edit it after upload."}</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Resume source">
+          {SRCS.map(([k, l, icon]) => (
+            <Chip key={k} on={src === k} onClick={() => onSrc(k)}>
+              {icon}
+              {l}
+            </Chip>
+          ))}
+        </div>
+        {body}
+      </CardContent>
+    </Card>
   );
 }

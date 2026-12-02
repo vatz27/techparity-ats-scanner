@@ -1,4 +1,3 @@
-# ruff: noqa: E501
 """Rule-based resume writing help, used whenever Claude is not configured or unavailable (ported from Profiletemplate).
 
 It never invents facts or numbers: anything only the person knows becomes a [placeholder] they fill in.
@@ -12,33 +11,120 @@ from app.studio.readiness import TYPOS, dicts, is_strong
 from app.studio.text import lines_of, plain
 
 VERB_SWAPS = [
-    (r"^worked on\s+", "Engineered "), (r"^responsible for\s+(a\s+|the\s+)?", "Led "), (r"^helped (with|to)?\s*", "Drove "),
-    (r"^made\s+", "Built "), (r"^did\s+", "Delivered "), (r"^handled\s+", "Managed "), (r"^was part of\s+", "Contributed to "),
-    (r"^involved in\s+", "Spearheaded "), (r"^worked with\s+", "Partnered with "), (r"^in charge of\s+", "Owned "),
-    (r"^tasked with\s+", "Delivered "), (r"^participated in\s+", "Contributed to "), (r"^assisted (in|with)?\s*", "Supported "),
+    (r"^worked on\s+", "Engineered "),
+    (r"^responsible for\s+(a\s+|the\s+)?", "Led "),
+    (r"^helped (with|to)?\s*", "Drove "),
+    (r"^made\s+", "Built "),
+    (r"^did\s+", "Delivered "),
+    (r"^handled\s+", "Managed "),
+    (r"^was part of\s+", "Contributed to "),
+    (r"^involved in\s+", "Spearheaded "),
+    (r"^worked with\s+", "Partnered with "),
+    (r"^in charge of\s+", "Owned "),
+    (r"^tasked with\s+", "Delivered "),
+    (r"^participated in\s+", "Contributed to "),
+    (r"^assisted (in|with)?\s*", "Supported "),
 ]
 WORD = re.compile(r"\b[A-Za-z']+\b")
-GERUNDS = {"developing": "Developed", "designing": "Designed", "building": "Built", "leading": "Led", "managing": "Managed",
-           "creating": "Created", "implementing": "Implemented", "maintaining": "Maintained", "supporting": "Supported",
-           "testing": "Tested", "writing": "Wrote", "handling": "Managed", "coordinating": "Coordinated", "migrating": "Migrated",
-           "integrating": "Integrated", "deploying": "Deployed", "automating": "Automated", "analyzing": "Analyzed",
-           "analysing": "Analysed", "configuring": "Configured", "delivering": "Delivered", "providing": "Provided",
-           "architecting": "Architected", "administering": "Administered", "replacing": "Replaced", "modernising": "Modernised",
-           "modernizing": "Modernized", "upgrading": "Upgraded", "planning": "Planned"}
-PRESENT = {"develop": "Developed", "design": "Designed", "build": "Built", "lead": "Led", "manage": "Managed",
-           "create": "Created", "implement": "Implemented", "maintain": "Maintained", "support": "Supported", "test": "Tested",
-           "write": "Wrote", "coordinate": "Coordinated", "migrate": "Migrated", "integrate": "Integrated", "deploy": "Deployed",
-           "automate": "Automated", "analyze": "Analyzed", "analyse": "Analysed", "configure": "Configured", "deliver": "Delivered",
-           "provide": "Provided", "architect": "Architected", "administer": "Administered", "replace": "Replaced",
-           "modernise": "Modernised", "modernize": "Modernized", "upgrade": "Upgraded", "plan": "Planned", "own": "Owned",
-           "drive": "Drove", "mentor": "Mentored", "optimise": "Optimised", "optimize": "Optimized", "streamline": "Streamlined"}
-PRESENT_AND = {"deliver": "delivered", "develop": "developed", "design": "designed", "build": "built", "implement": "implemented",
-               "maintain": "maintained", "support": "supported", "deploy": "deployed", "integrate": "integrated", "test": "tested",
-               "manage": "managed", "lead": "led", "migrate": "migrated", "automate": "automated", "own": "owned"}
-FILLERS = [(r"\bvarious\s+", ""), (r"\bsuccessfully\s+", ""), (r"\bin order to\b", "to"), (r"\butili[sz]ed\b", "used"),
-           (r"\butili[sz]ing\b", "using"), (r"\ba lot of\b", "many"), (r"\s*\betc\.?$", ""), (r"\s{2,}", " ")]
-OUTCOME_RE = re.compile(r",\s*(improving|reducing|resulting|enabling|increasing|cutting|saving|raising|giving|strengthening|"
-                        r"growing|keeping)\b|\bto (improve|reduce|enable|increase)\b|\[", re.I)
+GERUNDS = {
+    "developing": "Developed",
+    "designing": "Designed",
+    "building": "Built",
+    "leading": "Led",
+    "managing": "Managed",
+    "creating": "Created",
+    "implementing": "Implemented",
+    "maintaining": "Maintained",
+    "supporting": "Supported",
+    "testing": "Tested",
+    "writing": "Wrote",
+    "handling": "Managed",
+    "coordinating": "Coordinated",
+    "migrating": "Migrated",
+    "integrating": "Integrated",
+    "deploying": "Deployed",
+    "automating": "Automated",
+    "analyzing": "Analyzed",
+    "analysing": "Analysed",
+    "configuring": "Configured",
+    "delivering": "Delivered",
+    "providing": "Provided",
+    "architecting": "Architected",
+    "administering": "Administered",
+    "replacing": "Replaced",
+    "modernising": "Modernised",
+    "modernizing": "Modernized",
+    "upgrading": "Upgraded",
+    "planning": "Planned",
+}
+PRESENT = {
+    "develop": "Developed",
+    "design": "Designed",
+    "build": "Built",
+    "lead": "Led",
+    "manage": "Managed",
+    "create": "Created",
+    "implement": "Implemented",
+    "maintain": "Maintained",
+    "support": "Supported",
+    "test": "Tested",
+    "write": "Wrote",
+    "coordinate": "Coordinated",
+    "migrate": "Migrated",
+    "integrate": "Integrated",
+    "deploy": "Deployed",
+    "automate": "Automated",
+    "analyze": "Analyzed",
+    "analyse": "Analysed",
+    "configure": "Configured",
+    "deliver": "Delivered",
+    "provide": "Provided",
+    "architect": "Architected",
+    "administer": "Administered",
+    "replace": "Replaced",
+    "modernise": "Modernised",
+    "modernize": "Modernized",
+    "upgrade": "Upgraded",
+    "plan": "Planned",
+    "own": "Owned",
+    "drive": "Drove",
+    "mentor": "Mentored",
+    "optimise": "Optimised",
+    "optimize": "Optimized",
+    "streamline": "Streamlined",
+}
+PRESENT_AND = {
+    "deliver": "delivered",
+    "develop": "developed",
+    "design": "designed",
+    "build": "built",
+    "implement": "implemented",
+    "maintain": "maintained",
+    "support": "supported",
+    "deploy": "deployed",
+    "integrate": "integrated",
+    "test": "tested",
+    "manage": "managed",
+    "lead": "led",
+    "migrate": "migrated",
+    "automate": "automated",
+    "own": "owned",
+}
+FILLERS = [
+    (r"\bvarious\s+", ""),
+    (r"\bsuccessfully\s+", ""),
+    (r"\bin order to\b", "to"),
+    (r"\butili[sz]ed\b", "used"),
+    (r"\butili[sz]ing\b", "using"),
+    (r"\ba lot of\b", "many"),
+    (r"\s*\betc\.?$", ""),
+    (r"\s{2,}", " "),
+]
+OUTCOME_RE = re.compile(
+    r",\s*(improving|reducing|resulting|enabling|increasing|cutting|saving|raising|giving|strengthening|"
+    r"growing|keeping)\b|\bto (improve|reduce|enable|increase)\b|\[",
+    re.I,
+)
 TAILS = [
     (r"migrat|moderni|upgrad|refactor|re-?architect", "improving performance by [X%]"),
     (r"automat|pipeline|ci/?cd|devops|deploy", "cutting release time by [X%]"),
@@ -50,10 +136,15 @@ TAILS = [
     (r"sales|revenue|\bdeal|account", "growing revenue by [X%]"),
     (r"\bcost|budget|vendor|procure", "saving [amount]"),
 ]
-PREFIXES = [(r"\bteam|engineers|developers|members|staff", "Led"), (r"dashboard|report", "Built"),
-            (r"pipeline|ci/?cd|automation|script", "Automated"), (r"\btest|\bqa\b|quality", "Tested"),
-            (r"\bapi|service|application|system|platform|\bapp\b|module|portal|feature", "Developed"),
-            (r"migration|upgrade", "Drove"), (r"design|\bui\b|\bux\b|wireframe", "Designed")]
+PREFIXES = [
+    (r"\bteam|engineers|developers|members|staff", "Led"),
+    (r"dashboard|report", "Built"),
+    (r"pipeline|ci/?cd|automation|script", "Automated"),
+    (r"\btest|\bqa\b|quality", "Tested"),
+    (r"\bapi|service|application|system|platform|\bapp\b|module|portal|feature", "Developed"),
+    (r"migration|upgrade", "Drove"),
+    (r"design|\bui\b|\bux\b|wireframe", "Designed"),
+]
 _NO_FIX_KEYS = {"email", "website", "linkedin", "github"}
 
 
@@ -85,14 +176,22 @@ def is_heading(text: str) -> bool:
     words = text.split()
     if not words:
         return False
-    if " | " in text or text.endswith(":") or re.match(
-        r"^(client|project|domain|environment|tech(nologies| stack)?|team size|tools)\s*:", text, re.I
+    if (
+        " | " in text
+        or text.endswith(":")
+        or re.match(r"^(client|project|domain|environment|tech(nologies| stack)?|team size|tools)\s*:", text, re.I)
     ):
         return True
     first = words[0].lower()
-    return (len(words) <= 6 and not re.search(r"\d", text) and not is_strong(text) and not words[0][:1].islower()
-            and not first.endswith(("ed", "ing")) and first not in PRESENT
-            and not any(re.match(p, text, re.I) for p, _ in VERB_SWAPS))  # fmt: skip
+    return (
+        len(words) <= 6
+        and not re.search(r"\d", text)
+        and not is_strong(text)
+        and not words[0][:1].islower()
+        and not first.endswith(("ed", "ing"))
+        and first not in PRESENT
+        and not any(re.match(p, text, re.I) for p, _ in VERB_SWAPS)
+    )
 
 
 def improve_bullet(bullet: str) -> str:
@@ -112,11 +211,16 @@ def improve_bullet(bullet: str) -> str:
     words = t.split()
     first = words[0].lower() if words else ""
     if not swapped and first in GERUNDS:
-        t = GERUNDS[first] + t[len(first):]
+        t = GERUNDS[first] + t[len(first) :]
     elif not swapped and first in PRESENT:
-        t = PRESENT[first] + t[len(first):]
-        t = re.sub(r"\band (" + "|".join(PRESENT_AND) + r")\b",
-                   lambda m: "and " + PRESENT_AND[m.group(1).lower()], t, count=1, flags=re.I)  # fmt: skip
+        t = PRESENT[first] + t[len(first) :]
+        t = re.sub(
+            r"\band (" + "|".join(PRESENT_AND) + r")\b",
+            lambda m: "and " + PRESENT_AND[m.group(1).lower()],
+            t,
+            count=1,
+            flags=re.I,
+        )
     elif not swapped and first.endswith("ed"):
         t = t[0].upper() + t[1:]
     if not t:
@@ -145,12 +249,17 @@ def improve_summary(data: dict) -> str:
     if level == "Fresher":
         edu = dicts(data.get("education"))
         degree = plain(edu[0].get("degree")).strip() if edu else ""
-        return (f"Motivated {head} with a {degree or '[degree]'} and hands-on project experience in {skills_text}. "
-                "Quick learner who enjoys solving real problems, works well in teams and is eager to contribute "
-                "from day one.")  # fmt: skip
+        return (
+            f"Motivated {head} with a {degree or '[degree]'} and hands-on project experience in {skills_text}. "
+            "Quick learner who enjoys solving real problems, works well in teams and is eager to contribute "
+            "from day one."
+        )
     years_text = f"{yrs}+ years" if yrs else "[N] years"
-    parts = [f"{head} with {years_text} of experience delivering reliable, high-impact work"
-             + (f" at companies like {company}" if company else "") + "."]  # fmt: skip
+    parts = [
+        f"{head} with {years_text} of experience delivering reliable, high-impact work"
+        + (f" at companies like {company}" if company else "")
+        + "."
+    ]
     highlight = ""
     if win:
         better = improve_bullet(win)
@@ -222,7 +331,9 @@ SECTION_RE = {
     "languages": r"languages",
     "achievements": r"achievements|awards|honou?rs|accomplishments",
 }
-MONTHS = {m: i + 1 for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"])}
+MONTHS = {
+    m: i + 1 for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"])
+}
 _MON = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?"
 _TOK = rf"(?:{_MON}\s*'?\d{{2,4}}|\d{{4}}\s*[-/.]\s*\d{{1,2}}(?!\d)|\d{{1,2}}\s*[-/.]\s*\d{{4}}|\d{{4}})"
 _NOW = r"(?:present|current|now|till date|to date|today|ongoing)"
@@ -252,13 +363,79 @@ def find_range(line: str) -> tuple[str, str, bool, tuple[int, int]] | None:
     return _tok_ym(m.group(1)), ("" if current else _tok_ym(m.group(2))), current, m.span()
 
 
+PHONE_RE = re.compile(r"\+?\d[\d\s\-()]{8,}\d")
+_YEAR = re.compile(r"(?:19|20)\d{2}")
+
+
+def find_phone(text: str) -> str:
+    """The first phone-number-like run that isn't a date range ("2016 - 2020"): one with at most half its digits in
+    4-digit years."""
+    for m in PHONE_RE.finditer(text):
+        groups = re.findall(r"\d+", m.group(0))
+        years = sum(len(g) for g in groups if _YEAR.fullmatch(g))
+        if 2 * years < sum(len(g) for g in groups):
+            return m.group(0).strip()
+    return ""
+
+
+_LIST_MARK = re.compile(r"^[•\-*▪●◦·]\s*")
+_ROLE_SPLIT = re.compile(r"\s*(?:\s(?:at|@)\s|\||,|\s–\s|\s-\s)\s*")
+
+
+def _role_company(head: str) -> tuple[str, str]:
+    """(role, company) from "Title, Company", "Title at Company" or "Title | Company"."""
+    parts = _ROLE_SPLIT.split(head, maxsplit=1)
+    role = parts[0].strip() if parts else ""
+    company = parts[1].strip(" ,|–-") if len(parts) > 1 else ""
+    return role, company
+
+
+def _is_date_line(line: str) -> bool:
+    """A line holding only a date range: "2016 - 2020", "(Jan 2019 – Present)"."""
+    found = None if _LIST_MARK.match(line) else find_range(line)
+    if not found:
+        return False
+    a, b = found[3]
+    return not re.sub(r"[\s()\[\]|,:–-]", "", line[:a] + line[b:])
+
+
+def _starts_role(line: str, next_line: str) -> bool:
+    """A role heading in the "Title, Company" then dates layout: a line that is not a bullet and not a sentence carried
+    over from one (lower-case start, or a trailing full stop or comma), directly above a line of dates only."""
+    if not next_line or _LIST_MARK.match(line) or line[0].islower() or line.endswith((".", ",", ";")):
+        return False
+    return _is_date_line(next_line)
+
+
+def _new_role(role: str, company: str = "", start: str = "", end: str = "", current: bool = False) -> dict:
+    return {
+        "role": role,
+        "company": company,
+        "location": "",
+        "start": start,
+        "end": end,
+        "current": current,
+        "bullets": [],
+    }
+
+
 PERSONAL_KEYS = ("name", "headline", "email", "phone", "location", "website", "linkedin", "github")
 
 
 def blank_data() -> dict:
-    return {"domain": "Technology", "level": "", "personal": dict.fromkeys(PERSONAL_KEYS, ""),
-            "summary": "", "experience": [], "education": [], "skills": [], "projects": [], "certifications": [],
-            "languages": [], "achievements": []}  # fmt: skip
+    return {
+        "domain": "Technology",
+        "level": "",
+        "personal": dict.fromkeys(PERSONAL_KEYS, ""),
+        "summary": "",
+        "experience": [],
+        "education": [],
+        "skills": [],
+        "projects": [],
+        "certifications": [],
+        "languages": [],
+        "achievements": [],
+    }
 
 
 def parse_resume_text(text: str) -> dict:
@@ -271,8 +448,7 @@ def parse_resume_text(text: str) -> dict:
     p = d["personal"]
     if m := re.search(r"[\w.+-]+@[\w-]+\.[\w.]+", text):
         p["email"] = m.group(0)
-    if m := re.search(r"\+?\d[\d\s\-()]{8,}\d", text):
-        p["phone"] = m.group(0).strip()
+    p["phone"] = find_phone(text)
     if m := re.search(r"(?:https?://)?(?:www\.)?linkedin\.com/in/[\w\-%]+", text, re.I):
         p["linkedin"] = re.sub(r"^https?://(www\.)?", "", m.group(0))
     if m := re.search(r"(?:https?://)?(?:www\.)?github\.com/[\w\-]+", text, re.I):
@@ -288,18 +464,34 @@ def parse_resume_text(text: str) -> dict:
             low = ln.lower().strip(" :")
             if any(re.fullmatch(pat, low) for pat in SECTION_RE.values()):
                 break
-        candidate = next((s for s in segments if s and len(s) <= 80 and "@" not in s
-                          and not re.search(r"\d{4}|https?:|www\.|linkedin|github", s, re.I)), "")  # fmt: skip
+        candidate = next(
+            (
+                s
+                for s in segments
+                if s
+                and len(s) <= 80
+                and "@" not in s
+                and not re.search(r"\d{4}|https?:|www\.|linkedin|github", s, re.I)
+            ),
+            "",
+        )
         if candidate:
             p["headline"] = candidate
             break
     for ln in lines[:5]:  # contact line: "email | phone | City, Country"
-        if "@" in ln or re.search(r"\+?\d[\d\s\-()]{8,}\d", ln):
+        if "@" in ln or find_phone(ln):
             for seg in re.split(r"\s*[|•·]\s*|\s{2,}", ln):
                 seg = seg.strip(" ,;")
-                if (seg and seg != p["headline"] and seg != p["name"] and "@" not in seg
-                        and not re.search(r"\d{5,}|\d{3}[\s-]\d{3}|https?:|www\.|linkedin|github|\.com", seg, re.I)
-                        and re.search(r"[A-Za-z]{3,}", seg) and len(seg) <= 50 and "," in seg):  # fmt: skip
+                if (
+                    seg
+                    and seg != p["headline"]
+                    and seg != p["name"]
+                    and "@" not in seg
+                    and not re.search(r"\d{5,}|\d{3}[\s-]\d{3}|https?:|www\.|linkedin|github|\.com", seg, re.I)
+                    and re.search(r"[A-Za-z]{3,}", seg)
+                    and len(seg) <= 50
+                    and "," in seg
+                ):
                     p["location"] = seg
                     break
             if p["location"]:
@@ -308,7 +500,9 @@ def parse_resume_text(text: str) -> dict:
     sections: dict[str, list[str]] = {}
     current = None
     for ln in lines[1:]:
-        key = next((k for k, pat in SECTION_RE.items() if re.fullmatch(r"(" + pat + r")\s*:?", ln.strip().lower())), None)
+        key = next(
+            (k for k, pat in SECTION_RE.items() if re.fullmatch(r"(" + pat + r")\s*:?", ln.strip().lower())), None
+        )
         if key:
             current = key
             sections.setdefault(key, [])
@@ -316,34 +510,40 @@ def parse_resume_text(text: str) -> dict:
             sections[current].append(ln)
 
     d["summary"] = " ".join(sections.get("summary", []))[:1200]
-    bullet = re.compile(r"^[•\-*▪●◦·]\s*")
-    for ln in sections.get("experience", []):
+    bullet = _LIST_MARK
+    exp_lines = sections.get("experience", [])
+    for i, ln in enumerate(exp_lines):
         dr = find_range(ln) if not bullet.match(ln) else None
         if dr:
             start, end, cur, (a, b) = dr
             head = (ln[:a] + " " + ln[b:]).strip()
             head = re.sub(r"[()\[\]]", " ", head).strip(" |,–-:")
-            parts = re.split(r"\s*(?:\s(?:at|@)\s|\||,|\s–\s|\s-\s)\s*", head, maxsplit=1)
-            role = parts[0].strip() if parts else ""
-            company = parts[1].strip(" ,|–-") if len(parts) > 1 else ""
+            role, company = _role_company(head)
             if not role and d["experience"] and not d["experience"][-1]["start"]:
                 d["experience"][-1].update({"start": start, "end": end, "current": cur})
                 continue
-            d["experience"].append({"role": role, "company": company, "location": "", "start": start,
-                                    "end": end, "current": cur, "bullets": []})  # fmt: skip
+            d["experience"].append(_new_role(role, company, start, end, cur))
+        elif _starts_role(ln, exp_lines[i + 1] if i + 1 < len(exp_lines) else ""):
+            # "Software Engineer, Beta Logistics" above "2016 - 2020": a new role, its dates on the next line.
+            d["experience"].append(_new_role(*_role_company(ln)))
         elif d["experience"]:
             d["experience"][-1]["bullets"].append(bullet.sub("", ln))
         else:
-            d["experience"].append({"role": ln, "company": "", "location": "", "start": "", "end": "",
-                                    "current": False, "bullets": []})  # fmt: skip
+            d["experience"].append(_new_role(ln))
     for ln in sections.get("education", []):
         yrs = re.findall(r"(?:19|20)\d{2}", ln)
         clean = re.sub(r"\(?(?:19|20)\d{2}\)?\s*(?:-|–|to)?\s*", "", ln).strip(" ,|–-")
         if yrs or not d["education"]:
             parts = re.split(r"\s*(?:,|\||–| - | at )\s*", clean, maxsplit=1)
-            d["education"].append({"degree": parts[0], "school": parts[1] if len(parts) > 1 else "",
-                                   "start": yrs[0] if len(yrs) > 1 else "", "end": yrs[-1] if yrs else "",
-                                   "score": ""})  # fmt: skip
+            d["education"].append(
+                {
+                    "degree": parts[0],
+                    "school": parts[1] if len(parts) > 1 else "",
+                    "start": yrs[0] if len(yrs) > 1 else "",
+                    "end": yrs[-1] if yrs else "",
+                    "score": "",
+                }
+            )
         elif d["education"] and not d["education"][-1]["school"]:
             d["education"][-1]["school"] = clean
     skills_text = " , ".join(sections.get("skills", []))
@@ -355,15 +555,33 @@ def parse_resume_text(text: str) -> dict:
             d["projects"][-1]["desc"] = (d["projects"][-1]["desc"] + " " + bullet.sub("", ln)).strip()
         else:
             name, _, desc = ln.partition(":")
-            d["projects"].append({"name": name.strip()[:80], "link": "", "role": "", "start": "", "end": "",
-                                  "current": False, "desc": desc.strip(), "responsibilities": [], "skills": []})  # fmt: skip
+            d["projects"].append(
+                {
+                    "name": name.strip()[:80],
+                    "link": "",
+                    "role": "",
+                    "start": "",
+                    "end": "",
+                    "current": False,
+                    "desc": desc.strip(),
+                    "responsibilities": [],
+                    "skills": [],
+                }
+            )
     for ln in sections.get("certifications", []):
         yr = re.search(r"(?:19|20)\d{2}", ln)
         name = re.sub(r"\(?(?:19|20)\d{2}\)?", "", ln).strip(" ,|–-")
         parts = re.split(r"\s+(?:-|–|\||,)\s+", name, maxsplit=1)
-        d["certifications"].append({"name": bullet.sub("", parts[0]), "issuer": parts[1] if len(parts) > 1 else "",
-                                    "year": yr.group(0) if yr else ""})  # fmt: skip
-    d["languages"] = [x.strip(" •-*") for x in re.split(r"[,;|\n]", "\n".join(sections.get("languages", []))) if x.strip(" •-*")]
+        d["certifications"].append(
+            {
+                "name": bullet.sub("", parts[0]),
+                "issuer": parts[1] if len(parts) > 1 else "",
+                "year": yr.group(0) if yr else "",
+            }
+        )
+    d["languages"] = [
+        x.strip(" •-*") for x in re.split(r"[,;|\n]", "\n".join(sections.get("languages", []))) if x.strip(" •-*")
+    ]
     d["achievements"] = [bullet.sub("", x) for x in sections.get("achievements", [])]
     d["level"] = infer_level(d)
     return d

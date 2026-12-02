@@ -87,14 +87,20 @@ export function gainLine(card: CheckinCard): string | null {
 
 const ACTION_VERBS = ["Built", "Automated", "Migrated", "Deployed", "Optimised"];
 const LEADING_VERBS = ["Led", "Owned", "Mentored", "Delivered", "Coordinated"];
+const TESTING_VERBS = ["Tested", "Wrote", "Automated", "Debugged", "Validated"];
+/** Testing skills and tools: "Unit testing", "xUnit", "JUnit", "pytest", "QA", "Selenium", "Playwright"... */
+const TESTING = /test|unit\b|\bqa\b|selenium|cypress|playwright|jest/i;
 
-/** Verbs to start "What did you do?" with: doing words for tools and skills, leading words for experience. */
-export const verbsFor = (kind?: BulletResult["kind"]) =>
-  kind === "experience" || kind === "soft_skill" ? LEADING_VERBS : ACTION_VERBS;
+/** Verbs to start "What did you do?" with: testing words for testing skills, doing words for other tools and
+ * skills, leading words for experience. */
+export function verbsFor(kind?: BulletResult["kind"], term = ""): string[] {
+  if (kind === "experience" || kind === "soft_skill") return LEADING_VERBS;
+  return TESTING.test(term) ? TESTING_VERBS : ACTION_VERBS;
+}
 
 /** "What did you do?" starting with `verb`, replacing a verb chip picked before. */
 export function withVerb(what: string, verb: string): string {
-  const chips = new Set([...ACTION_VERBS, ...LEADING_VERBS].map((v) => v.toLowerCase()));
+  const chips = new Set([...ACTION_VERBS, ...LEADING_VERBS, ...TESTING_VERBS].map((v) => v.toLowerCase()));
   const words = what.trim().split(/\s+/).filter(Boolean);
   if (words[0] && chips.has(words[0].toLowerCase())) words.shift();
   return [verb, ...words].join(" ") + (words.length ? "" : " ");
@@ -112,36 +118,58 @@ export function namesTerm(text: string, term: string): boolean {
 
 const tidy = (value: string) => value.replace(/\s+/g, " ").trim().replace(/[.;,\s]+$/, "");
 
-/** One bullet from the user's answer, always naming the job's term:
- * ("Kubernetes", "Deployed 40 services", "cut release time 30%") -> "• Deployed 40 services using Kubernetes, cut release time 30%".
- * A "Some" claims hands-on use, not ownership: "• Hands-on with Kubernetes while deploying staging services". */
-export function buildCheckinBullet(term: string, what: string, result = "", answer: SkillAnswer["answer"] = "yes"): string {
-  let text = tidy(what);
-  if (answer === "some") {
-    text = `Hands-on with ${term} while ${/^[A-Z][a-z]/.test(text) ? text.charAt(0).toLowerCase() + text.slice(1) : text}`;
-  } else {
-    text = text.charAt(0).toUpperCase() + text.slice(1);
-    if (!namesTerm(text, term)) text += ` using ${term}`;
-  }
-  const outcome = tidy(result);
-  // "Cut release time" reads as a new sentence after a comma; keep acronyms like "SLA" as written.
-  if (outcome) text += `, ${/^[A-Z][a-z]/.test(outcome) ? outcome.charAt(0).toLowerCase() + outcome.slice(1) : outcome}`;
-  return `• ${text}`;
+/** The term as the job writes it, wherever the user typed it in another case: "xunit" -> "xUnit". */
+const withTermCasing = (text: string, term: string) =>
+  term.trim() ? text.replace(new RegExp(`(?<![\\w])${escapeRegExp(term.trim())}(?![\\w])`, "gi"), term.trim()) : text;
+
+/** Lower-case a leading ordinary word ("Cut release time" after a comma); acronyms ("SLA"), product names with inner
+ * capitals ("xUnit", "GitHub") and the job's term keep their casing. */
+function lowerFirst(text: string, term: string): string {
+  const first = text.split(" ")[0] ?? "";
+  if (!/^[A-Z][a-z]+$/.test(first) || first.toLowerCase() === term.trim().split(" ")[0]?.toLowerCase()) return text;
+  return text.charAt(0).toLowerCase() + text.slice(1);
 }
 
-export const bulletOf = (card: CheckinCard, draft: CheckinDraft) =>
-  draft.bullet ?? buildCheckinBullet(card.term, draft.what, draft.result, draft.answer);
+/** The marker the resume's own bullets use ("-", "•", "*"...): its most common one, else "•". */
+export function bulletMarker(lines: string[]): string {
+  const counts = new Map<string, number>();
+  for (const line of lines) {
+    const marker = /^\s*([-*•▪◦·‣●○■►➢✓–])\s+\S/.exec(line)?.[1];
+    if (marker) counts.set(marker, (counts.get(marker) ?? 0) + 1);
+  }
+  return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "•";
+}
+
+/** One bullet from the user's answer, always naming the job's term in the job's casing:
+ * ("Kubernetes", "Deployed 40 services", "cut release time 30%") -> "• Deployed 40 services using Kubernetes, cut release time 30%".
+ * A "Some" claims hands-on use, not ownership: "• Hands-on with Kubernetes: deployed staging services". */
+export function buildCheckinBullet(term: string, what: string, result = "", answer: SkillAnswer["answer"] = "yes", marker = "•"): string {
+  let text = withTermCasing(tidy(what), term);
+  if (answer === "some") {
+    text = `Hands-on with ${term.trim()}: ${lowerFirst(text, term)}`;
+  } else {
+    if (!text.startsWith(term.trim())) text = text.charAt(0).toUpperCase() + text.slice(1);
+    if (!namesTerm(text, term)) text += ` using ${term.trim()}`;
+  }
+  const outcome = withTermCasing(tidy(result), term);
+  // "Cut release time" reads as a new sentence after a comma.
+  if (outcome) text += `, ${lowerFirst(outcome, term)}`;
+  return `${marker} ${text}`;
+}
+
+export const bulletOf = (card: CheckinCard, draft: CheckinDraft, marker = "•") =>
+  draft.bullet ?? buildCheckinBullet(card.term, draft.what, draft.result, draft.answer, marker);
 
 const said = (draft?: CheckinDraft) => draft?.answer === "yes" || draft?.answer === "some";
 
 /** What still stops a Yes or Some card from being applied; null when it is ready (or the card needs no bullet). */
-export function draftProblem(card: CheckinCard, draft: CheckinDraft | undefined, roles: ResumeMap["roles"]): string | null {
+export function draftProblem(card: CheckinCard, draft: CheckinDraft | undefined, roles: ResumeMap["roles"], marker = "•"): string | null {
   if (!said(draft)) return null;
   const what = draft!.what.trim();
   if (!roles[draft!.role]) return "Pick the role where you did it";
   if (what.length < WHAT_MIN) return `Say what you did in at least ${WHAT_MIN} characters`;
   if (what.length > WHAT_MAX) return `Keep "What did you do?" to ${WHAT_MAX} characters`;
-  const bullet = bulletOf(card, draft!).trim();
+  const bullet = bulletOf(card, draft!, marker).trim();
   if (!bullet) return "The bullet is empty";
   if (bullet.length > BULLET_MAX) return `Keep the bullet to ${BULLET_MAX} characters`;
   return null;
@@ -174,11 +202,12 @@ export function checkinSubmission(
   skillsLines: number[] = [],
 ): { answers: SkillAnswer[]; edits: ResumeEdit[] } {
   const answered = cards.filter((card) => drafts[card.id]?.answer);
-  const ready = answered.filter((card) => said(drafts[card.id]) && !draftProblem(card, drafts[card.id], roles));
+  const marker = bulletMarker(lines);
+  const ready = answered.filter((card) => said(drafts[card.id]) && !draftProblem(card, drafts[card.id], roles, marker));
   const bullets = ready.map((card): ResumeEdit => {
     const draft = drafts[card.id]!;
     const end = roles[draft.role]!.end_line;
-    return { type: "insert_after_line", line: end, old: lines[end] ?? "", text: bulletOf(card, draft).trim(), requirement_id: card.id };
+    return { type: "insert_after_line", line: end, old: lines[end] ?? "", text: bulletOf(card, draft, marker).trim(), requirement_id: card.id };
   });
   return {
     answers: answered.map((card) => ({ requirement_id: card.id, label: card.label, answer: drafts[card.id]!.answer! })),

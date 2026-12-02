@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import DbSession
+from app.engine.cover_letter import cover_letter as evidence_letter
 from app.limits import require_access, scan_quota, upload_quota
 from app.models import Audit, Resume, User, utcnow
 from app.parsing import UnreadableFile, UnsupportedFile, extract_text
@@ -36,12 +37,19 @@ from app.resume_schemas import (
     ScanOut,
     TextIn,
 )
+from app.scanner import run_scan
 from app.security import SeekerUser
-from app.services import add_scan_version, create_audit, version_summary
+from app.services import (
+    add_scan_version,
+    create_audit,
+    score_resume,
+    unchanged_version,
+    version_cover_letter,
+    version_summary,
+)
 from app.studio import ai, importers
 from app.studio.catalog import completeness, find_keywords, infer_level, match_roles, years_experience
 from app.studio.readiness import ats
-from app.studio.rules import parse_resume_text
 from app.studio.text import plain_data, render_text
 
 router = APIRouter(prefix="/api/resumes", tags=["resumes"])
@@ -95,11 +103,6 @@ def _out(db: Session, resume: Resume) -> ResumeOut:
     return ResumeOut(**_summary_fields(resume, audit), data=resume.data)
 
 
-def _score(resume: Resume) -> None:
-    resume.ats_score = ats(resume.data)["score"]
-    resume.completeness = completeness(resume.data)
-
-
 def _visible(db: Session, user: User, resume_id: int) -> Resume:
     resume = db.get(Resume, resume_id)
     # 404 rather than 403 for someone else's resume, so ids can't be probed. Admins may read any.
@@ -149,7 +152,8 @@ def import_text(body: TextIn, user: SeekerUser) -> ImportOut:
 
 
 @router.post("/import/linkedin", response_model=LinkedInOut)
-def import_linkedin(body: LinkedInIn, _: SeekerUser) -> LinkedInOut:
+def import_linkedin(body: LinkedInIn, user: SeekerUser) -> LinkedInOut:
+    require_access(user)
     try:
         return LinkedInOut(**importers.linkedin_import(body.url))
     except importers.BadLinkedInUrl as exc:
@@ -179,7 +183,8 @@ def improve(body: ImproveIn, user: SeekerUser) -> ImproveOut:
 
 
 @router.post("/ai/jd-match", response_model=JdMatchOut)
-def jd_match(body: JdMatchIn, _: SeekerUser) -> JdMatchOut:
+def jd_match(body: JdMatchIn, user: SeekerUser) -> JdMatchOut:
+    require_access(user)
     wanted = find_keywords(body.jd)
     text = render_text(body.data.model_dump())
     found = find_keywords(text)
@@ -190,41 +195,47 @@ def jd_match(body: JdMatchIn, _: SeekerUser) -> JdMatchOut:
 
 
 @router.post("/ai/cover-letter", response_model=CoverOut)
-def cover_letter(body: CoverIn, user: SeekerUser) -> CoverOut:
+def cover_letter(body: CoverIn, user: SeekerUser, db: DbSession) -> CoverOut:
+    """With a saved resume that has a scan (the one for this JD, if given) the letter is that scan's evidence-based
+    letter, the same as the audit report's, and free like it. With only a JD, the JD is scanned for the letter, which
+    counts as a scan. With neither, it is the writing-help letter (Claude when configured), which needs access."""
+    audit = _cover_audit(db, user, body.resume_id, body.jd) if body.resume_id is not None else None
+    if audit is not None:
+        letter = version_cover_letter(audit, audit.latest)
+        return CoverOut(
+            text=letter["text"],
+            mode="evidence",
+            audit_id=audit.id,
+            version_label=audit.latest.label,
+            claims=letter["claims"],
+        )
+    if body.jd:
+        scan_quota(user)
+        resume_text = render_text(plain_data(body.data.model_dump()))[: settings.max_text_chars]
+        metrics = run_scan(db, body.jd, resume_text, title=body.role)
+        letter = evidence_letter(
+            resume_text=resume_text, jd_text=body.jd, metrics=metrics, title=body.role, answers=[], name=user.name
+        )
+        return CoverOut(text=letter["text"], mode="evidence", claims=letter["claims"])
     require_access(user)
     return CoverOut(**ai.cover_letter(body.data.model_dump(), body.company, body.role))
+
+
+def _same(a: str, b: str) -> bool:
+    return " ".join(a.split()).casefold() == " ".join(b.split()).casefold()
+
+
+def _cover_audit(db: Session, user: User, resume_id: int, jd: str | None) -> Audit | None:
+    _own(db, user, resume_id)
+    audits = db.scalars(select(Audit).where(Audit.resume_id == resume_id).order_by(Audit.updated_at.desc()))
+    return next((a for a in audits if a.versions and (jd is None or _same(a.latest.jd_text, jd))), None)
 
 
 # ---------------------------------------------------------------- saved resumes
 
 
-def _adopt_audits(db: Session, user: User) -> None:
-    """Gives each of the user's audits made before the Resume builder (no resume_id) a resume built from its latest
-    resume text, so earlier scans appear in the Application Hub with edit, rescan, report and apply-jobs."""
-    loose = list(db.scalars(select(Audit).where(Audit.owner_id == user.id, Audit.resume_id.is_(None))))
-    for audit in loose:
-        if not audit.versions:
-            continue
-        resume = Resume(
-            owner_id=user.id,
-            title=audit.title[:200],
-            source="upload",
-            data=parse_resume_text(audit.latest.resume_text or ""),
-            open_to_employers=False,
-            created_at=audit.created_at,
-            updated_at=audit.updated_at,
-        )
-        _score(resume)
-        db.add(resume)
-        db.flush()
-        audit.resume_id = resume.id
-    if loose:
-        db.commit()
-
-
 @router.get("", response_model=list[ResumeSummary])
 def index(user: SeekerUser, db: DbSession) -> list[ResumeSummary]:
-    _adopt_audits(db, user)
     query = select(Resume).where(Resume.owner_id == user.id).order_by(Resume.updated_at.desc(), Resume.id.desc())
     resumes = list(db.scalars(query))
     audits = _last_audits(db, [r.id for r in resumes])
@@ -244,7 +255,7 @@ def create(body: ResumeIn, user: SeekerUser, db: DbSession) -> ResumeOut:
         created_at=now,
         updated_at=now,
     )
-    _score(resume)
+    score_resume(resume)
     db.add(resume)
     db.commit()
     return _out(db, resume)
@@ -268,7 +279,7 @@ def update(resume_id: int, body: ResumePatch, user: SeekerUser, db: DbSession) -
             setattr(resume, field, changes[field] or None)
     if changes.get("open_to_employers") is not None:
         resume.open_to_employers = changes["open_to_employers"]
-    _score(resume)
+    score_resume(resume)
     resume.updated_at = utcnow()
     db.commit()
     return _out(db, resume)
@@ -290,7 +301,7 @@ def duplicate(resume_id: int, user: SeekerUser, db: DbSession) -> ResumeOut:
         created_at=now,
         updated_at=now,
     )
-    _score(copy_)
+    score_resume(copy_)
     db.add(copy_)
     db.commit()
     return _out(db, copy_)
@@ -309,24 +320,27 @@ def delete(resume_id: int, user: SeekerUser, db: DbSession) -> Response:
 
 @router.post("/{resume_id}/scan", response_model=ScanOut)
 def scan(resume_id: int, body: ScanIn, user: SeekerUser, db: DbSession) -> ScanOut:
-    """Scans the resume's plain text against a job description. The first scan makes an audit linked to the resume;
-    later scans add a version to its latest linked audit, each with its own job description."""
+    """Scans the resume's plain text against a job description. A scan for the same job (title and JD) as one of the
+    resume's audits adds a version to it, or returns its latest version unchanged when nothing changed; a scan for
+    another job makes a new audit linked to the resume, so versions and Check-in answers stay with their job."""
     resume = _own(db, user, resume_id)
     resume_text = render_text(plain_data(resume.data))[: settings.max_text_chars]
     if len(resume_text) < MIN_SCAN_CHARS:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Add more to your resume before scanning it"
-        )
-    scan_quota(user)
-    audit = _last_audits(db, [resume.id]).get(resume.id)
-    if audit is None or audit.owner_id != user.id:
-        audit = create_audit(db, user, body.title, body.jd_text, resume_text)
-        audit.resume_id = resume.id
-        db.commit()
-        new_audit = True
-    else:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Add more to your resume before scanning it")
+    require_access(user)
+    query = select(Audit).where(Audit.resume_id == resume.id, Audit.owner_id == user.id)
+    audits = db.scalars(query.order_by(Audit.updated_at.desc(), Audit.id.desc()))
+    audit = next(
+        (a for a in audits if a.versions and _same(a.title, body.title) and _same(a.latest.jd_text, body.jd_text)), None
+    )
+    unchanged = audit is not None and unchanged_version(audit, body.jd_text, resume_text) is not None
+    new_audit = audit is None
+    if audit is None:
+        scan_quota(user)
+        audit = create_audit(db, user, body.title, body.jd_text, resume_text, resume_id=resume.id)
+    elif not unchanged:
+        scan_quota(user)
         add_scan_version(db, audit, body.jd_text, resume_text, f"Resume builder scan: {body.title}"[:255])
-        new_audit = False
     summary = version_summary(audit.latest)
     return ScanOut(
         audit_id=audit.id,
@@ -335,4 +349,6 @@ def scan(resume_id: int, body: ScanIn, user: SeekerUser, db: DbSession) -> ScanO
         ats=summary.ats_view,
         recruiter=summary.recruiter_view,
         new_audit=new_audit,
+        audit_title=audit.title,
+        unchanged=unchanged,
     )

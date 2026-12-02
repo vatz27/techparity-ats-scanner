@@ -24,6 +24,21 @@ export interface User {
   expiry_date: string | null;
   access: Access;
   can_scan: boolean;
+  /** The Google profile photo; null for an invited account that hasn't signed in yet, and for dev logins. */
+  avatar_url: string | null;
+}
+
+/** A sign-in provider from GET /api/auth/providers. Signing in is a full-page navigation to login_url. */
+export interface AuthProvider {
+  id: string;
+  name: string;
+  login_url: string;
+}
+
+export interface AuthProviders {
+  providers: AuthProvider[];
+  /** Local dev and QA only: POST /api/auth/dev/login signs in by email, with no provider. */
+  dev_login: boolean;
 }
 
 export interface AtsPart {
@@ -60,16 +75,14 @@ export interface AdminUserInput extends Partial<ProfileInput> {
   is_member?: boolean;
   is_recruiter?: boolean;
   is_job_seeker?: boolean;
-  expiry_date?: string;
+  /** null clears it (no end date). */
+  expiry_date?: string | null;
 }
 
-export interface RegisterInput extends ProfileInput {
+/** An account an admin invites by email; the person then signs in with Google using that email. Leaving expiry_date
+ * out gives the standard free trial; leaving name out lets their Google name fill it on first sign-in. */
+export interface AdminUserCreate extends Partial<ProfileInput> {
   email: string;
-  password: string;
-}
-
-/** An account an admin adds; leaving expiry_date out gives the standard free trial. */
-export interface AdminUserCreate extends RegisterInput {
   is_active: boolean;
   is_admin: boolean;
   is_member: boolean;
@@ -92,6 +105,8 @@ export interface Plans {
   monthly_price: number;
   yearly_price: number;
   payments_enabled: boolean;
+  /** Who to ask for a membership or employer access while there is no online payment; null when none is set. */
+  admin_contact: string | null;
 }
 
 export interface HelpAnswer {
@@ -105,11 +120,6 @@ export interface HelpReply {
   answer: HelpAnswer | null;
   related: HelpAnswer[];
   confident: boolean;
-}
-
-export interface Session {
-  token: string;
-  user: User;
 }
 
 export type TermStatus = "exact" | "implicit" | "missing";
@@ -247,6 +257,72 @@ export interface GapEstimate {
   category_after: number;
 }
 
+/** One fix in the lift plan. `gain` is measured on top of every earlier step (not an independent estimate). */
+export interface LiftStep {
+  id: string;
+  label: string;
+  category: string;
+  importance: "must" | "nice";
+  /** The requirement's status now. */
+  status: AiStatus;
+  action: "checkin" | "exact_word" | "add_evidence" | "qualification";
+  action_label: string;
+  /** Always phrased "If you have …": the plan only points at true facts the resume doesn't show. */
+  detail: string;
+  gain: number;
+  overall_after: number;
+}
+
+/** A met requirement with the resume line that proves it (null when the engine kept no usable quote). */
+export interface LiftStrength {
+  id: string;
+  label: string;
+  category: string;
+  importance: "must" | "nice";
+  proof: string | null;
+  proof_line: number | null;
+}
+
+/** metrics.lift. Scores here come from the requirements alone (before Resume health's title and format parts),
+ * so the report anchors them on metrics.overall and adds each step's gain. */
+export interface LiftPlan {
+  start: number;
+  /** 85, or the ceiling when that is lower. */
+  target: number;
+  /** The highest overall the scoring can give: the domain cap or the no-roles cap. */
+  ceiling: number;
+  projected: number;
+  reached: boolean;
+  limit: "domain" | "evidence" | null;
+  /** Why the target is below 85, kindly; null when it isn't. */
+  note: string | null;
+  steps: LiftStep[];
+  strengths: LiftStrength[];
+}
+
+/** One likely interview question. Talking points are only verified quotes from the resume. */
+export interface InterviewQuestion {
+  id: string;
+  label: string;
+  category: string;
+  importance: "must" | "nice";
+  status: AiStatus;
+  /** experience: a met must-have; probe: equivalent or partial; gap: a missing must-have (never claimed). */
+  type: "experience" | "probe" | "gap";
+  question: string;
+  talking_points: string[];
+  /** Situation, Task, Action, Result prompts; experience questions only. */
+  star: { step: "Situation" | "Task" | "Action" | "Result"; prompt: string }[];
+  /** An honest answer pattern; probe and gap questions only. */
+  answer: string | null;
+}
+
+/** metrics.interview: the most important questions (capped), and how many there were in all. */
+export interface InterviewPrep {
+  questions: InterviewQuestion[];
+  total: number;
+}
+
 /** Skill Check-in: "Have you done this?" for one requirement. "no" marks a genuine gap, never asked again. */
 export interface SkillAnswer {
   requirement_id: string;
@@ -299,6 +375,10 @@ export interface Metrics {
   ats?: AtsBreakdown;
   /** Skill Check-in's gain estimates, largest first; missing on versions saved before them. */
   gaps?: GapEstimate[];
+  /** Path to 85%: strengths and a greedy, cumulative lift plan. Missing on rule-engine scans and older versions. */
+  lift?: LiftPlan;
+  /** Interview prep from the evidence map. Missing on rule-engine scans and older versions. */
+  interview?: InterviewPrep;
   /** Resume health advice (never part of a score); missing on versions saved before it. */
   health?: ResumeHealth;
   /** Layout checks of the uploaded file, kept on later versions; missing when the resume was pasted. */
@@ -343,6 +423,8 @@ export interface AuditSummary {
   version_count: number;
   first: VersionSummary;
   latest: VersionSummary;
+  /** The Resume builder resume this audit scans, if any. */
+  resume_id?: number | null;
 }
 
 export interface Audit {
@@ -354,6 +436,12 @@ export interface Audit {
   updated_at: string;
   versions: AuditVersion[];
   answers: SkillAnswer[];
+  /** The Resume builder resume this audit scans, if any. */
+  resume_id?: number | null;
+  /** After a report edit or Auto-Merge: false when the change couldn't be placed in the linked saved resume. */
+  resume_updated?: boolean | null;
+  /** A rescan that would repeat the latest version says so here instead of making a new version. */
+  notice?: string | null;
 }
 
 export interface AuditInput {
@@ -362,22 +450,59 @@ export interface AuditInput {
   resume_text: string;
   /** The resume upload's layout checks, sent back so Resume health can show them. */
   file_check?: FileCheck | null;
+  /** The saved Resume builder resume the text came from, so the audit links to it. */
+  resume_id?: number | null;
 }
 
-export interface KbTerm {
-  id: string;
+/** A requirement the cover letter cites, with the resume line (0-based) quoted as its evidence. */
+export interface CoverLetterClaim {
+  requirement_id: string;
+  label: string;
+  status: "met" | "equivalent";
+  line: number;
+  evidence: string;
+}
+
+/** GET /api/audits/{id}/versions/{label}/cover-letter: a draft built only from the version's saved evidence. */
+export interface CoverLetter {
+  version_label: string;
+  role: string;
+  text: string;
+  word_count: number;
+  claims: CoverLetterClaim[];
+  /** The partial or equivalent skill the letter is honest about ("ramping up on"), if any. */
+  ramping: string | null;
+}
+
+/** One live source behind a technology insight; ok is false when it failed or had nothing usable. */
+export interface TechSource {
+  name: string;
+  url: string | null;
+  ok: boolean;
+}
+
+/** Live web facts about one technology (GET /api/tech/insights and /api/tech/lookup). */
+export interface TechInsight {
   name: string;
   category: string;
-  aliases: string[];
-  parity: string[];
-  modern: string;
-  description: string;
+  /** Lines of the user's resume that mention it; 0 for a looked-up technology they don't have. */
+  in_resume_lines: number;
+  summary: string | null;
+  url: string | null;
+  thumbnail: string | null;
+  popularity: { questions: number } | null;
+  /** Stack Overflow tags most often used with it, and those the user's resume also has. */
+  related: string[];
+  related_in_resume: string[];
+  sources: TechSource[];
 }
 
-export interface KbResult {
-  categories: string[];
-  total: number;
-  terms: KbTerm[];
+export interface TechInsights {
+  /** The resume the technologies came from: the newest audit version or Resume builder resume. Null: none yet. */
+  resume_source: { kind: "audit" | "resume"; title: string; updated_at: string } | null;
+  technologies: TechInsight[];
+  /** When the oldest fact shown was fetched (answers are cached for a day). */
+  fetched_at: string;
 }
 
 export interface FileText {

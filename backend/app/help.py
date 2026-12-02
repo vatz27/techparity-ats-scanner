@@ -5,6 +5,7 @@ the scan engine uses) plus a small bonus for shared words; below MIN_SCORE the b
 closest topics instead of guessing. To teach it something new, add an entry to KB.
 """
 
+import logging
 import re
 from dataclasses import dataclass
 from functools import lru_cache
@@ -13,9 +14,13 @@ import numpy as np
 
 from app.engine.semantic.embedder import embed
 
+log = logging.getLogger(__name__)
+
 MIN_SCORE = 0.72
 RELATED = 3
 WORD_BONUS = 0.08
+# Without the model: two shared words with an entry make a confident match, one makes it a related topic.
+WORDS_ONLY_BASE = MIN_SCORE - 2 * WORD_BONUS
 
 
 @dataclass(frozen=True)
@@ -37,7 +42,7 @@ KB: tuple[Entry, ...] = (
             "what is an ATS scan",
             "explain the tool",
         ),
-        "TechParity scores your resume against a job description the way two readers would: a keyword ATS (Applicant "
+        "Skora scores your resume against a job description the way two readers would: a keyword ATS (Applicant "
         "Tracking System) that looks for the job's exact words, and a recruiter who also credits equivalent skills. "
         "It shows every requirement, the resume line that proves it, what is missing, and how to fix it.",
         "/audits/new",
@@ -200,7 +205,9 @@ KB: tuple[Entry, ...] = (
             "expiry date",
         ),
         "New accounts get a free trial (7 days unless the admin changed it). Your profile shows the end date. After it "
-        "ends you can still sign in and read your saved reports, but new scans, uploads and triage need a membership.",
+        "ends you can still sign in, read your saved reports and resumes, edit resumes and change templates. Job "
+        "seekers need a membership for new scans, uploads, AI fixes and triage; employers need one to upload and rank "
+        "resumes in Talent Match.",
         "/profile",
         "My profile",
     ),
@@ -208,8 +215,8 @@ KB: tuple[Entry, ...] = (
         "Membership and pricing",
         ("how much does it cost", "membership", "pricing", "plans", "how to pay", "subscribe", "become a member"),
         "Membership removes the trial limit. The plans and prices are on the home page and your profile. Online "
-        "payment "
-        "is coming soon; until then an administrator can activate your membership.",
+        "payment is coming soon; until then an administrator activates your membership. Choosing a plan shows the "
+        "administrator's email address.",
         "/#membership",
         "See plans",
     ),
@@ -222,32 +229,154 @@ KB: tuple[Entry, ...] = (
         "My profile",
     ),
     Entry(
-        "Password and sign-in",
-        ("forgot password", "reset password", "can't log in", "account inactive", "locked out"),
-        "There is no self-service password reset yet: ask an administrator. If sign-in says your account is inactive, "
-        "an "
-        "administrator has to reactivate it.",
+        "Signing in with Google",
+        (
+            "how do I sign in",
+            "how do I create an account",
+            "sign up",
+            "forgot password",
+            "can't log in",
+            "account inactive",
+        ),
+        "Sign in with your Google account: there are no passwords to remember or reset. The first time, a new account "
+        "with a free trial is made for your Google email, or you are linked to the account an administrator invited "
+        "you to with that email. If sign-in says your account is inactive, an administrator has to reactivate it.",
+        "/login",
+        "Sign in",
     ),
     Entry(
         "Privacy",
         ("who can see my resume", "is my data private", "privacy", "data sharing", "do you send my resume to AI"),
-        "Your audits are visible to you and to the site administrators. Scans run on this server with an open-source "
-        "model; nothing is sent to an outside AI service unless the administrator turned on the optional Claude "
-        "engine.",
+        "Your audits and resumes are visible to you and to the site administrators. Employers see a resume only if "
+        "you tick 'Let employers on Skora find this resume' in the Resume builder (it's off by default): it can "
+        "then appear in their Suggested profiles, and an employer who emails you keeps a copy of its text in their "
+        "candidate pool for 180 days. Scans run on this server with an open-source model; nothing is sent to an "
+        "outside AI service unless the administrator turned on the optional Claude engine.",
     ),
     Entry(
         "Limits",
         ("file size limit", "daily limit", "how many scans per day", "quota", "too many requests"),
-        "Uploads can be up to 5 MB, and resume or job text up to 60,000 characters. Each account has daily limits on "
-        "scans (30), uploads (40) and triaged jobs (60); they reset at midnight UTC.",
+        "Uploads can be up to 5 MB, and resume or job text up to 60,000 characters. Each account has daily limits: "
+        "30 scans, 40 uploads, 60 triaged jobs, 40 Talent Match runs, and 40 Tech Search insight loads plus 60 "
+        "lookups. They reset at midnight UTC. A candidate pool holds up to 200 resumes.",
     ),
     Entry(
         "Tech Search",
-        ("what is tech search", "technology dictionary", "equivalent technologies", "parity"),
-        "Tech Search looks up the technology dictionary: each tool's aliases, its equivalents (which earn partial "
-        "credit) and modern replacements.",
+        (
+            "what is tech search",
+            "tech search",
+            "technology dictionary",
+            "equivalent technologies",
+            "parity",
+            "look up a technology",
+        ),
+        "Tech Search (any signed-in account) shows facts about the technologies in your latest resume: a Wikipedia "
+        "summary, Stack Overflow activity and related tools, and looks up any technology you type. Only technology "
+        "names are sent to those sites, never your resume. It also searches the built-in technology dictionary: each "
+        "tool's aliases, its equivalents (which earn partial credit) and modern replacements.",
         "/tech-search",
         "Open Tech Search",
+    ),
+    Entry(
+        "Resume builder (Resume Studio)",
+        (
+            "resume studio",
+            "resume builder",
+            "how do I build a resume",
+            "create a resume from a template",
+            "resume templates",
+            "let employers find my resume",
+        ),
+        "The Resume builder starts a resume five ways: upload a PDF, DOCX, TXT or MD file (up to 5 MB), paste text, "
+        "fill an 8-step form with a live preview, import the basics of a public LinkedIn profile, or copy a saved "
+        "resume. Pick one of 28 templates (each shows its ATS rating) and save it as a PDF from the print dialog. The "
+        "review page adds AI suggestions, tailoring to a job, a cover letter and suggested jobs.",
+        "/resumes/new",
+        "Open the resume builder",
+    ),
+    Entry(
+        "Live job search",
+        (
+            "job search",
+            "find jobs",
+            "suggested jobs",
+            "live jobs",
+            "jobs that match my resume",
+            "where do the jobs come from",
+        ),
+        "Suggested jobs, on a resume's review page and on a scan report, searches free job boards (Himalayas, "
+        "Remotive, Jobicy and Arbeitnow) by role, technology and country, and scores each job against your resume on "
+        "skills, title, level and years. Only the search words are sent, never your resume. Jobs you mark as applied "
+        "are remembered in this browser only. Links to LinkedIn, Indeed, Glassdoor and Google Jobs are there too.",
+        "/dashboard",
+        "Application Hub",
+    ),
+    Entry(
+        "Hiring Hub and job openings",
+        (
+            "hiring hub",
+            "how do I post a job",
+            "create a job opening",
+            "hiring dashboard",
+            "review my job description",
+            "suggested profiles",
+            "email a candidate",
+        ),
+        "Employer accounts open jobs in the Hiring Hub: role, client, location, status, expiry date, years, skills and "
+        "the job description, which Enhance with AI can tidy up. Jobs stay private to you; they aren't published to "
+        "job boards. Each job's review scores the description's quality (vague, inflated or biased wording) and the "
+        "keywords candidates are scored on. Suggested profiles ranks resumes from job seekers who chose to let "
+        "employers find them, plus your own candidate pool; emailing someone adds them to your pool as Contacted.",
+        "/hiring",
+        "Open the Hiring dashboard",
+    ),
+    Entry(
+        "Talent Match and candidate pool",
+        (
+            "what is talent match",
+            "talent match",
+            "rank resumes",
+            "candidate pool",
+            "upload candidate resumes",
+            "blind mode",
+        ),
+        "Talent Match, for employer accounts, ranks the resumes you received against one job description. Upload up "
+        "to 20 files at a time (5 MB each, 200 in your pool) after confirming you obtained them lawfully. Each run "
+        "ranks the whole pool with reasons: matched and missing skills, and total, relevant and required years. "
+        "Blind mode is on by default (Candidate #id until you shortlist), nobody is rejected automatically, and you "
+        "can compare up to three and export CSV. Uploaded resumes are deleted after 180 days.",
+        "/hire",
+        "Open Talent Match",
+    ),
+    Entry(
+        "Interview prep",
+        ("interview prep", "interview questions", "prepare for the interview", "STAR answers"),
+        "Every scan report has an Interview prep section: up to 8 questions the job is likely to raise, with talking "
+        "points quoted from your own resume. Met must-haves get a STAR outline, equivalents an honest bridge, and "
+        "missing must-haves a question about the gap with a learning plan. It is built from the saved scan, so it "
+        "uses no scan.",
+    ),
+    Entry(
+        "Path to 85%",
+        (
+            "path to 85",
+            "how do I reach 85",
+            "lift plan",
+            "which fixes raise my score the most",
+            "fewest changes for a strong match",
+        ),
+        "Path to 85% on a scan report shows what is already working, then the fewest fixes (at most 8) that would "
+        "lift your overall match to 85%, with an estimated before and after. Steps are things like answering Skill "
+        "Check-in, using the job's exact word, adding evidence under a role, or listing a skill you really have. If "
+        "your field differs from the job's, the target drops to the cap (75 or 35) and the plan says why.",
+    ),
+    Entry(
+        "Cover letter",
+        ("cover letter", "write a cover letter", "generate a cover letter"),
+        "There are two. On a scan report, Cover letter drafts a 180-250 word letter from the requirements you met, "
+        "quoting the resume lines that prove them and never mentioning gaps; download it as Word or text. On a "
+        "resume's review page, the Cover letter tab writes one for a company and role you enter; that one needs an "
+        "active trial or membership.",
     ),
     Entry(
         "Must-have vs nice-to-have",
@@ -267,9 +396,39 @@ KB: tuple[Entry, ...] = (
 
 _WORD = re.compile(r"[a-z0-9+#.]+")
 _STOP = {
-    "a", "an", "the", "is", "are", "do", "does", "i", "my", "me", "to", "of", "in", "on", "for", "and", "or", "what",
-    "how", "why", "can", "it", "this", "you", "your", "with", "be", "should", "when", "which", "who", "s",
-}  # fmt: skip
+    "a",
+    "an",
+    "the",
+    "is",
+    "are",
+    "do",
+    "does",
+    "i",
+    "my",
+    "me",
+    "to",
+    "of",
+    "in",
+    "on",
+    "for",
+    "and",
+    "or",
+    "what",
+    "how",
+    "why",
+    "can",
+    "it",
+    "this",
+    "you",
+    "your",
+    "with",
+    "be",
+    "should",
+    "when",
+    "which",
+    "who",
+    "s",
+}
 
 
 def _words(text: str) -> set[str]:
@@ -287,15 +446,27 @@ def _index() -> tuple[np.ndarray, list[int]]:
     return embed(texts), owners
 
 
-def ask(question: str) -> tuple[Entry | None, list[Entry], bool]:
-    """The best entry (None when nothing is close), up to RELATED other close entries, and whether the best is a
-    confident match."""
-    vectors, owners = _index()
-    sims = vectors @ embed([question])[0]
-    asked = _words(question)
+def _meaning_scores(question: str) -> dict[int, float]:
+    """Each entry's closest phrasing by meaning. When the model can't load or run, every entry scores
+    WORDS_ONLY_BASE instead, so the bot still answers by shared words rather than failing the request."""
+    try:
+        vectors, owners = _index()
+        sims = vectors @ embed([question])[0]
+    # Like the scan engine, the local model can fail in many ways (download, ONNX runtime); the help bot must not.
+    except Exception:
+        log.exception("Help bot model unavailable; matching by shared words only")
+        return dict.fromkeys(range(len(KB)), WORDS_ONLY_BASE)
     best: dict[int, float] = {}
     for row, owner in enumerate(owners):
         best[owner] = max(best.get(owner, -1.0), float(sims[row]))
+    return best
+
+
+def ask(question: str) -> tuple[Entry | None, list[Entry], bool]:
+    """The best entry (None when nothing is close), up to RELATED other close entries, and whether the best is a
+    confident match."""
+    asked = _words(question)
+    best = _meaning_scores(question)
     for i, entry in enumerate(KB):
         shared = asked & _words(" ".join((entry.title, *entry.asks)))
         best[i] += WORD_BONUS * min(len(shared), 2)

@@ -1,18 +1,28 @@
+import copy
+import hashlib
 import re
 
 from fastapi import HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.engine import ats
 from app.engine.assess import keyword_pattern
+from app.engine.cover_letter import cover_letter
 from app.engine.edits import StaleEdit, apply_edits
+from app.engine.gain import gains
 from app.engine.health import resume_health
+from app.engine.lift import lift_plan
 from app.engine.merge import auto_merge
 from app.engine.skills_line import answered_terms, appends_terms
-from app.models import Audit, AuditVersion, SkillAnswer, User, utcnow
-from app.scanner import run_scan
+from app.models import Audit, AuditVersion, Resume, SkillAnswer, User, utcnow
+from app.scanner import effective_engine, run_scan
 from app.schemas import AnswerOut, AuditOut, AuditSummary, VersionOut, VersionSummary
+from app.studio.catalog import completeness
+from app.studio.readiness import ats as readiness
+from app.studio.rules import parse_resume_text
+from app.studio.text import add_skills, apply_line_edits, plain_data, render_text
 
 
 def version_summary(version: AuditVersion) -> VersionSummary:
@@ -50,7 +60,7 @@ def audit_summary(audit: Audit) -> AuditSummary:
     )
 
 
-def audit_out(audit: Audit) -> AuditOut:
+def audit_out(audit: Audit, resume_updated: bool | None = None, notice: str | None = None) -> AuditOut:
     return AuditOut(
         id=audit.id,
         title=audit.title,
@@ -73,12 +83,20 @@ def audit_out(audit: Audit) -> AuditOut:
         ],
         answers=[AnswerOut.model_validate(answer) for answer in audit.answers],
         resume_id=audit.resume_id,
+        resume_updated=resume_updated,
+        notice=notice,
     )
 
 
+def _rows_from_bullets(bullets: list[dict]) -> list[dict]:
+    """The scan rows back from the report bullets (they keep every field the scoring reads)."""
+    return [{**b, "status": b["ai_status"], "label": b["terms"][0]["name"]} for b in bullets]
+
+
 def _with_health(metrics: dict, audit: Audit, jd_text: str, resume_text: str, file_check: dict | None) -> dict:
-    """Resume health advice next to the scores (it never changes them). Later versions keep the uploaded file's
-    layout checks, since the file is still the one the user sends."""
+    """Resume health next to the scores. For requirement-based engines its job-title and readable-format checks
+    are part of the ATS view, so the overall, the Check-in gain estimates and Path to 85% are re-scored with it.
+    Later versions keep the uploaded file's layout checks, since the file is still the one the user sends."""
     if file_check is None and audit.versions:
         file_check = audit.versions[-1].metrics.get("file_check")
     health = resume_health(resume_text, jd_text, audit.title, file_check)
@@ -89,6 +107,11 @@ def _with_health(metrics: dict, audit: Audit, jd_text: str, resume_text: str, fi
             metrics["stack_parity"], full["score"], metrics["domain"]["cap"], metrics.get("evidence_cap")
         )
         metrics = {**metrics, "ats": full, "overall": overall, "views": {**metrics["views"], "ats": full["score"]}}
+        rows, fit, cap = _rows_from_bullets(metrics["bullets"]), metrics["domain"]["fit"], metrics.get("evidence_cap")
+        if "gaps" in metrics:
+            metrics["gaps"] = gains(rows, fit, cap, health)
+        if "lift" in metrics:
+            metrics["lift"] = lift_plan(rows, metrics["domain"], resume_text, cap, health)
     return metrics
 
 
@@ -106,7 +129,9 @@ def _append_version(
         note=note,
         jd_text=jd_text,
         resume_text=resume_text,
-        metrics=_with_health(run_scan(db, jd_text, resume_text, engine), audit, jd_text, resume_text, file_check),
+        metrics=_with_health(
+            run_scan(db, jd_text, resume_text, engine, title=audit.title), audit, jd_text, resume_text, file_check
+        ),
     )
     audit.versions.append(version)
     audit.updated_at = utcnow()
@@ -121,8 +146,9 @@ def create_audit(
     resume_text: str,
     engine: str | None = None,
     file_check: dict | None = None,
+    resume_id: int | None = None,
 ) -> Audit:
-    audit = Audit(owner=owner, title=title)
+    audit = Audit(owner=owner, title=title, resume_id=resume_id)
     _append_version(db, audit, jd_text, resume_text, "Initial scan", engine, file_check)
     db.add(audit)
     db.commit()
@@ -155,11 +181,13 @@ def add_scan_version(db: Session, audit: Audit, jd_text: str, resume_text: str, 
     return version
 
 
-def merge_missing(db: Session, audit: Audit) -> list[str]:
+def merge_missing(db: Session, audit: Audit) -> tuple[list[str], bool | None]:
+    """The added names, and whether they also reached the linked saved resume (None: no linked resume)."""
     latest = audit.latest
-    resume_text, added = auto_merge(latest.resume_text, latest.metrics["missing"])
-    add_resume_version(db, audit, resume_text, f"Auto-Merge: added {len(added)} keywords")
-    return added
+    declined = frozenset(a.requirement_id for a in audit.answers if a.answer == "no")
+    resume_text, added = auto_merge(latest.resume_text, latest.metrics["missing"], declined)
+    add_resume_version(db, audit, resume_text, f"Auto-Merge: added {_plural(len(added), 'keyword')}")
+    return added, _sync_resume(db, audit, lambda data: [] if add_skills(data, added) else added)
 
 
 def _plural(count: int, word: str) -> str:
@@ -252,8 +280,9 @@ _NOTES = {
 }
 
 
-def apply_resume_edits(db: Session, audit: Audit, edits: list[dict], source: str) -> AuditVersion:
-    """Apply line edits to the latest resume text, then rescan it as the next version."""
+def apply_resume_edits(db: Session, audit: Audit, edits: list[dict], source: str) -> tuple[AuditVersion, bool | None]:
+    """Apply line edits to the latest resume text, then rescan it as the next version. Also returns whether the edits
+    reached the linked saved resume (None: no linked resume)."""
     if source == "checkin":
         _check_answered(audit, edits)
     elif source == "bridge":
@@ -274,7 +303,119 @@ def apply_resume_edits(db: Session, audit: Audit, edits: list[dict], source: str
     # A Check-in's skills-line edits belong to its bullets, so the note counts one per requirement.
     note = _NOTES[source](len({e["requirement_id"] for e in edits}) if source == "checkin" else len(edits))
     changes = [{**edit, "source": source} for edit in edits]
-    return add_resume_version(db, audit, resume_text, note, changes=changes)
+    version = add_resume_version(db, audit, resume_text, note, changes=changes)
+    return version, _sync_resume(db, audit, lambda data: apply_line_edits(data, *_line_changes(edits)))
+
+
+def _line_changes(edits: list[dict]) -> tuple[list[tuple[str, str]], list[tuple[str, list[str]]]]:
+    """Each replaced line's old and final text (several Parity Bridges on one line combine), and the bullets inserted
+    after each line, in order."""
+    replaced: dict[int, list[dict]] = {}
+    inserted: dict[int, list[dict]] = {}
+    for edit in edits:
+        (inserted if edit["type"] == "insert_after_line" else replaced).setdefault(edit["line"], []).append(edit)
+    lines = [
+        (group[0]["old"], apply_edits(group[0]["old"], [{**e, "line": 0} for e in group]))
+        for group in replaced.values()
+    ]
+    return lines, [(group[0]["old"], [e["text"] for e in group]) for group in inserted.values()]
+
+
+def _sync_resume(db: Session, audit: Audit, change) -> bool | None:
+    """Applies an accepted report change to the audit's linked saved resume, so its next scan keeps it. `change` edits
+    the resume data in place and returns what it couldn't place. True: all of it reached the resume; False: some of it
+    didn't (the audit keeps it anyway); None: no linked resume."""
+    resume = db.get(Resume, audit.resume_id) if audit.resume_id else None
+    if resume is None or resume.owner_id != audit.owner_id:
+        return None
+    data = copy.deepcopy(resume.data)
+    missed = change(data)
+    if data != resume.data:
+        resume.data = data
+        score_resume(resume)
+        resume.updated_at = utcnow()
+        db.commit()
+    return not missed
+
+
+def score_resume(resume: Resume) -> None:
+    resume.ats_score = readiness(resume.data)["score"]
+    resume.completeness = completeness(resume.data)
+
+
+def _same_text(a: str, b: str) -> bool:
+    return re.sub(r"\s+", " ", a).strip() == re.sub(r"\s+", " ", b).strip()
+
+
+def unchanged_version(audit: Audit, jd_text: str, resume_text: str, engine: str | None = None) -> AuditVersion | None:
+    """The latest version when scanning again would repeat it: same resume text, job description and engine (a scan
+    that fell back from Claude may be retried)."""
+    latest = audit.latest if audit.versions else None
+    if (
+        latest is None
+        or latest.metrics.get("ai_error")
+        or latest.metrics.get("engine") != (engine or effective_engine())
+    ):
+        return None
+    return latest if _same_text(latest.resume_text, resume_text) and _same_text(latest.jd_text, jd_text) else None
+
+
+def unchanged_notice(version: AuditVersion) -> str:
+    return f"Nothing changed since {version.label}: same resume, job description and engine, so no new scan was run"
+
+
+def _text_hash(text: str) -> str:
+    return hashlib.sha256(re.sub(r"\s+", " ", text).strip().casefold().encode()).hexdigest()
+
+
+def _resume_with_text(db: Session, owner: User, resume_text: str) -> Resume | None:
+    """The owner's saved resume this text already is: its rendering, or a text one of its audits scanned."""
+    wanted = _text_hash(resume_text)
+    for resume in db.scalars(select(Resume).where(Resume.owner_id == owner.id).order_by(Resume.id)):
+        if _text_hash(render_text(plain_data(resume.data))) == wanted:
+            return resume
+    scanned = select(Audit.resume_id, AuditVersion.resume_text).join(AuditVersion.audit)
+    for resume_id, text in db.execute(scanned.where(Audit.owner_id == owner.id, Audit.resume_id.is_not(None))):
+        if _text_hash(text) == wanted:
+            return db.get(Resume, resume_id)
+    return None
+
+
+def adopt_resume(db: Session, owner: User, resume_text: str, source: str) -> Resume:
+    """The saved resume for a pasted or uploaded text: an existing one with the same text, else a new one named after
+    the candidate, so the scan appears in the Application Hub."""
+    found = _resume_with_text(db, owner, resume_text)
+    if found is not None:
+        return found
+    data = parse_resume_text(resume_text)
+    personal = data["personal"]
+    title = " - ".join(x for x in (personal["name"], personal["headline"]) if x)
+    now = utcnow()
+    resume = Resume(
+        owner_id=owner.id,
+        title=(title or ("Uploaded resume" if source == "upload" else "Pasted resume"))[:200],
+        source=source,
+        data=data,
+        open_to_employers=False,
+        created_at=now,
+        updated_at=now,
+    )
+    score_resume(resume)
+    db.add(resume)
+    db.flush()
+    return resume
+
+
+def version_cover_letter(audit: Audit, version: AuditVersion) -> dict:
+    """The evidence-based cover letter for one saved version (both cover letter routes use this)."""
+    return cover_letter(
+        resume_text=version.resume_text,
+        jd_text=version.jd_text,
+        metrics=version.metrics,
+        title=audit.title,
+        answers=[{"requirement_id": a.requirement_id, "label": a.label, "answer": a.answer} for a in audit.answers],
+        name=audit.owner.name,
+    )
 
 
 def save_answers(db: Session, audit: Audit, answers: list[dict]) -> None:

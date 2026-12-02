@@ -65,19 +65,18 @@ def verdict(metrics: dict) -> dict:
     walls = [b for b in missing if b["kind"] in EXPERIENCE_KINDS and not _near_years(metrics, b)]
     if walls:
         return {"verdict": "Skip", "why": f"Skip: missing a hard must-have: {_names(walls)}"}
+    # With no must-haves parsed, "no must-have missing" or "every must-have is covered" would mislead.
+    no_musts = "the job description lists no clear requirements"
     if recruiter >= APPLY_NOW_MIN_RECRUITER and not missing:
-        return {
-            "verdict": "Apply now",
-            "why": f"Apply now: recruiter view {recruiter} (70+) and no must-have missing",
-        }
+        musts_note = no_musts if not musts else "no must-have missing"
+        return {"verdict": "Apply now", "why": f"Apply now: recruiter view {recruiter} (70+) and {musts_note}"}
     risk = set(metrics.get("wording_risk", []))
     gaps = [b for b in musts if b["ai_status"] in ("missing", "partial")]
     fixable = all((b["ai_status"] == "missing" and b.get("mergeable")) or b.get("id") in risk for b in gaps)
     if fit == "same" and fixable:
         if not gaps:
-            return {
-                "verdict": "Tailor first",
-                "why": f"Tailor first: every must-have is covered but recruiter view is {recruiter}, under 70",
-            }
+            covered = no_musts if not musts else "every must-have is covered"
+            why = f"Tailor first: {covered} but recruiter view is {recruiter}, under 70"
+            return {"verdict": "Tailor first", "why": why}
         return {"verdict": "Tailor first", "why": _tailor_why(gaps, risk)}
     return {"verdict": "Stretch", "why": _stretch_why(fit, gaps)}

@@ -1,17 +1,17 @@
-"""Job seeker / employer sides on accounts: is_job_seeker in the API, admin create/patch rules and the backfill."""
+"""Job seeker / employer sides on accounts: is_job_seeker in the API, admin create/patch rules."""
 
 from sqlalchemy import select
 
-from app.app_settings import bootstrap_accounts
 from app.db import SessionLocal
 from app.models import User
-from tests.conftest import login
+from app.sso.accounts import SignInProfile, sign_in
+from tests.conftest import headers_for
 
 NO_SIDE = "Choose For job seekers, For employers, or both"
 
 
 def new_user(client, admin_headers, email="pat@example.com", **sides):
-    body = {"name": "Pat Lee", "email": email, "password": "password123", **sides}
+    body = {"name": "Pat Lee", "email": email, **sides}
     return client.post("/api/admin/users", json=body, headers=admin_headers)
 
 
@@ -27,11 +27,12 @@ class TestUserOut:
         admin = client.get("/api/auth/me", headers=admin_headers).json()
         assert admin["is_job_seeker"] is True and admin["is_recruiter"] is True
 
-    def test_registered_user_is_a_job_seeker(self, client):
-        body = {"name": "New Person", "email": "new@example.com", "password": "password123"}
-        response = client.post("/api/auth/register", json=body)
-        assert response.status_code == 201, response.text
-        assert response.json()["user"]["is_job_seeker"] is True
+    def test_a_new_google_account_is_a_job_seeker(self, client):
+        with SessionLocal() as db:
+            user, created = sign_in(db, SignInProfile("google", "sub-new", "new@example.com", "New Person"))
+            assert created
+        me = client.get("/api/auth/me", headers=headers_for(user)).json()
+        assert me["is_job_seeker"] is True and me["is_recruiter"] is False
 
 
 class TestAdminCreate:
@@ -61,7 +62,7 @@ class TestAdminPatch:
         response = client.patch(f"/api/admin/users/{uid}", json=body, headers=admin_headers)
         assert response.status_code == 200, response.text
         assert response.json()["is_job_seeker"] is False
-        assert client.get("/api/resumes", headers=login(client, "sarah@cyber.io")).status_code == 403
+        assert client.get("/api/resumes", headers=headers_for("sarah@cyber.io")).status_code == 403
 
     def test_removing_the_only_side_is_422_and_changes_nothing(self, client, admin_headers):
         uid = user_id("sarah@cyber.io")
@@ -71,14 +72,3 @@ class TestAdminPatch:
         assert response.json()["detail"] == NO_SIDE
         user = client.get(f"/api/admin/users/{uid}", headers=admin_headers).json()
         assert user["is_job_seeker"] is True and user["name"] == "Sarah Chen"
-
-
-class TestBackfill:
-    def test_accounts_without_a_side_become_job_seekers(self, client):
-        with SessionLocal() as db:
-            user = db.scalar(select(User).where(User.email == "sarah@cyber.io"))
-            user.job_seeker_flag = None
-            db.commit()
-            bootstrap_accounts(db)
-            db.refresh(user)
-            assert user.job_seeker_flag is True

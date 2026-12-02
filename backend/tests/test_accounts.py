@@ -1,17 +1,17 @@
-"""Accounts: registration defaults, profiles, admin user management, settings, trial expiry, the help chatbot."""
+"""Accounts: profiles, admin invitations and user management, settings, trial expiry, the help chatbot."""
 
 from datetime import UTC, datetime, timedelta
 
-from app import app_settings
+from sqlalchemy import func, select
+
 from app.db import SessionLocal
-from app.models import User, find_user_by_email
+from app.models import UserIdentity, UserSession, find_user_by_email
 from app.seed import RESUME_V1, SAMPLE_JD
-from tests.conftest import login
+from tests.conftest import headers_for
 
 
-def register(client, email="new@example.com", **extra) -> dict:
-    body = {"name": "New Person", "email": email, "password": "longenough1", **extra}
-    response = client.post("/api/auth/register", json=body)
+def invite(client, admin_headers, email="new@example.com", **extra) -> dict:
+    response = client.post("/api/admin/users", json={"email": email, **extra}, headers=admin_headers)
     assert response.status_code == 201, response.text
     return response.json()
 
@@ -25,36 +25,6 @@ def scan(client, headers):
     return client.post("/api/audits", json=body, headers=headers)
 
 
-class TestRegistration:
-    def test_defaults_active_not_admin_not_member_trial_of_seven_days(self, client):
-        user = register(client)["user"]
-        assert user["is_active"] and not user["is_admin"] and not user["is_member"]
-        assert user["access"] == "trial" and user["can_scan"]
-        expires = datetime.fromisoformat(user["expiry_date"])
-        assert timedelta(days=6, hours=23) < expires - datetime.now(UTC) <= timedelta(days=7)
-
-    def test_trial_length_follows_the_setting(self, client, admin_headers):
-        current = client.get("/api/admin/settings", headers=admin_headers).json()
-        client.put("/api/admin/settings", json={**current, "trial_days": 14}, headers=admin_headers)
-        expires = datetime.fromisoformat(register(client)["user"]["expiry_date"])
-        assert expires - datetime.now(UTC) > timedelta(days=13)
-
-    def test_optional_contact_number_with_country_code(self, client):
-        user = register(client, phone_country_code="+91", phone="98765 43210")["user"]
-        assert (user["phone_country_code"], user["phone"]) == ("+91", "98765 43210")
-        assert register(client, email="nophone@example.com")["user"]["phone"] is None
-
-    def test_number_needs_a_country_code_and_a_valid_shape(self, client):
-        body = {"name": "New Person", "email": "x@example.com", "password": "longenough1"}
-        assert client.post("/api/auth/register", json={**body, "phone": "98765"}).status_code == 422
-        bad = {**body, "phone_country_code": "91", "phone": "98765"}
-        assert client.post("/api/auth/register", json=bad).status_code == 422
-        assert (
-            client.post("/api/auth/register", json={**body, "phone_country_code": "+91", "phone": "abc"}).status_code
-            == 422
-        )
-
-
 class TestProfile:
     def test_user_updates_own_details(self, client, user_headers):
         body = {"name": "Sarah C", "target_role": "CISO", "phone_country_code": "+65", "phone": "8123 4567"}
@@ -66,33 +36,60 @@ class TestProfile:
         me = client.put("/api/auth/me", json=body, headers=user_headers).json()
         assert not me["is_admin"] and not me["is_member"]
 
+    def test_number_needs_a_country_code_and_a_valid_shape(self, client, user_headers):
+        bad_numbers = [
+            {"phone": "98765"},
+            {"phone_country_code": "91", "phone": "98765"},
+            {"phone_country_code": "+91", "phone": "abc"},
+        ]
+        for bad in bad_numbers:
+            assert client.put("/api/auth/me", json={"name": "Sarah", **bad}, headers=user_headers).status_code == 422
+
+
+class TestAdminInvite:
+    def test_invite_by_email_with_first_sign_in_defaults(self, client, admin_headers):
+        user = invite(client, admin_headers, "Added.Person@Example.com")
+        assert user["email"] == "added.person@example.com"
+        assert user["name"] == "added.person"  # until they change it, or Google fills it in
+        assert user["is_active"] and not user["is_admin"] and not user["is_member"] and user["access"] == "trial"
+        expires = datetime.fromisoformat(user["expiry_date"])
+        assert timedelta(days=6, hours=23) < expires - datetime.now(UTC) <= timedelta(days=7)
+
+    def test_no_password_is_taken_or_kept(self, client, admin_headers):
+        invite(client, admin_headers, name="Added Person", password="ignored-now")
+        with SessionLocal() as db:
+            user = find_user_by_email(db, "new@example.com")
+            assert user.name == "Added Person"
+            assert not db.scalar(select(func.count(UserSession.id)).where(UserSession.user_id == user.id))
+
+    def test_trial_length_follows_the_setting(self, client, admin_headers):
+        current = client.get("/api/admin/settings", headers=admin_headers).json()
+        client.put("/api/admin/settings", json={**current, "trial_days": 14}, headers=admin_headers)
+        expires = datetime.fromisoformat(invite(client, admin_headers)["expiry_date"])
+        assert expires - datetime.now(UTC) > timedelta(days=13)
+
+    def test_admin_sets_access_and_details_when_inviting(self, client, admin_headers):
+        body = {"is_admin": True, "is_member": True, "phone_country_code": "+91", "phone": "98765 43210"}
+        user = invite(client, admin_headers, **body)
+        assert user["is_admin"] and user["is_member"] and user["role"] == "admin" and user["phone"] == "98765 43210"
+        assert invite(client, admin_headers, "nophone@example.com")["phone"] is None
+
+    def test_invite_needs_a_unique_valid_email_and_an_admin(self, client, admin_headers, user_headers):
+        body = {"email": "new@example.com"}
+        assert client.post("/api/admin/users", json=body, headers=user_headers).status_code == 403
+        taken = {"email": "SARAH@cyber.io"}
+        assert client.post("/api/admin/users", json=taken, headers=admin_headers).status_code == 409
+        for bad in ({"email": "not-an-email"}, {}, {"email": "x@example.com", "phone": "98765"}):
+            assert client.post("/api/admin/users", json=bad, headers=admin_headers).status_code == 422
+
+    def test_invited_account_works_once_signed_in(self, client, admin_headers):
+        invite(client, admin_headers)
+        headers = headers_for("new@example.com")
+        assert client.get("/api/auth/me", headers=headers).json()["email"] == "new@example.com"
+        assert scan(client, headers).status_code == 201
+
 
 class TestAdminUserManagement:
-    NEW = {"name": "Added Person", "email": "Added@Example.com", "password": "longenough1"}
-
-    def test_admin_adds_a_user_with_registration_defaults_who_can_sign_in(self, client, admin_headers):
-        response = client.post("/api/admin/users", json=self.NEW, headers=admin_headers)
-        assert response.status_code == 201, response.text
-        user = response.json()
-        assert user["email"] == "added@example.com"
-        assert user["is_active"] and not user["is_admin"] and not user["is_member"] and user["access"] == "trial"
-        assert datetime.fromisoformat(user["expiry_date"]) - datetime.now(UTC) > timedelta(days=6)
-        assert login(client, "added@example.com", "longenough1")
-
-    def test_admin_sets_access_when_adding(self, client, admin_headers):
-        body = {**self.NEW, "is_admin": True, "is_member": True, "phone_country_code": "+91", "phone": "98765 43210"}
-        user = client.post("/api/admin/users", json=body, headers=admin_headers).json()
-        assert user["is_admin"] and user["is_member"] and user["role"] == "admin" and user["phone"] == "98765 43210"
-
-    def test_adding_needs_a_unique_email_and_an_admin(self, client, admin_headers, user_headers):
-        assert client.post("/api/admin/users", json=self.NEW, headers=user_headers).status_code == 403
-        taken = {**self.NEW, "email": "sarah@cyber.io"}
-        assert client.post("/api/admin/users", json=taken, headers=admin_headers).status_code == 409
-        assert (
-            client.post("/api/admin/users", json={**self.NEW, "password": "short"}, headers=admin_headers).status_code
-            == 422
-        )
-
     def test_admin_edits_every_field(self, client, admin_headers):
         sarah = users_by_name(client, admin_headers)["Sarah Chen"]
         expiry = (datetime.now(UTC) + timedelta(days=30)).isoformat()
@@ -115,6 +112,40 @@ class TestAdminUserManagement:
         )
         assert response.status_code == 409
 
+    def test_email_of_an_unlinked_invite_can_be_corrected(self, client, admin_headers):
+        user = invite(client, admin_headers, "typo@exmaple.com")
+        response = client.patch(
+            f"/api/admin/users/{user['id']}", json={"email": "Fixed@Example.com"}, headers=admin_headers
+        )
+        assert response.status_code == 200
+        assert response.json()["email"] == "fixed@example.com"
+
+    def test_email_of_a_linked_account_cannot_change(self, client, admin_headers):
+        sarah = users_by_name(client, admin_headers)["Sarah Chen"]
+        with SessionLocal() as db:
+            db.add(
+                UserIdentity(user_id=sarah["id"], provider="google", subject="sarah-google-id", email=sarah["email"])
+            )
+            db.commit()
+        response = client.patch(
+            f"/api/admin/users/{sarah['id']}", json={"email": "new.sarah@example.com"}, headers=admin_headers
+        )
+        assert response.status_code == 409
+        assert "linked to a Google sign-in" in response.json()["detail"]
+        assert users_by_name(client, admin_headers)["Sarah Chen"]["email"] == "sarah@cyber.io"
+        # Other fields still change, and so does a resent unchanged email.
+        response = client.patch(
+            f"/api/admin/users/{sarah['id']}", json={"email": "sarah@cyber.io", "name": "Sarah"}, headers=admin_headers
+        )
+        assert response.status_code == 200 and response.json()["name"] == "Sarah"
+
+    def test_resending_the_same_email_is_not_a_change(self, client, admin_headers):
+        sarah = users_by_name(client, admin_headers)["Sarah Chen"]
+        response = client.patch(
+            f"/api/admin/users/{sarah['id']}", json={"email": "Sarah@Cyber.io", "name": "Sarah"}, headers=admin_headers
+        )
+        assert response.status_code == 200
+
     def test_admin_cannot_remove_own_admin_role(self, client, admin_headers):
         me = client.get("/api/auth/me", headers=admin_headers).json()
         assert (
@@ -128,6 +159,18 @@ class TestAdminUserManagement:
         assert client.delete(f"/api/admin/users/{users['Alex Mercer']['id']}", headers=admin_headers).status_code == 400
         assert client.delete(f"/api/admin/users/{users['Sarah Chen']['id']}", headers=admin_headers).status_code == 204
         assert "Sarah Chen" not in users_by_name(client, admin_headers)
+        assert client.get("/api/auth/me", headers=user_headers).status_code == 401
+        with SessionLocal() as db:
+            sessions = db.scalar(
+                select(func.count(UserSession.id)).where(UserSession.user_id == users["Sarah Chen"]["id"])
+            )
+            assert sessions == 0
+
+    def test_expiry_date_can_be_cleared(self, client, admin_headers):
+        sarah = users_by_name(client, admin_headers)["Sarah Chen"]
+        response = client.patch(f"/api/admin/users/{sarah['id']}", json={"expiry_date": None}, headers=admin_headers)
+        assert response.status_code == 200
+        assert response.json()["expiry_date"] is None
 
     def test_listing_has_audit_counts(self, client, admin_headers, user_headers):
         scan(client, user_headers)
@@ -181,22 +224,6 @@ class TestTrialExpiry:
         self.expire("alex.engineer@example.com")
         assert scan(client, admin_headers).status_code == 201
 
-    def test_bootstrap_makes_admins_and_backfills_expiry(self, client, monkeypatch):
-        from dataclasses import replace
-
-        import app.app_settings as module
-
-        monkeypatch.setattr(module, "settings", replace(module.settings, admin_emails=["sarah@cyber.io"]))
-        with SessionLocal() as db:
-            sarah = find_user_by_email(db, "sarah@cyber.io")
-            sarah.expiry_date = None
-            db.commit()
-            app_settings.bootstrap_accounts(db)
-            sarah = db.get(User, sarah.id)
-            assert sarah.is_admin
-            assert sarah.expires_at == (sarah.created_at.replace(tzinfo=UTC) + timedelta(days=7))
-        assert login(client, "sarah@cyber.io")
-
 
 class TestHelpBot:
     def test_answers_questions_about_the_app(self, client):
@@ -211,3 +238,19 @@ class TestHelpBot:
     def test_says_it_is_unsure_off_topic_and_offers_topics(self, client):
         body = client.post("/api/help/ask", json={"question": "recipe for pasta"}).json()
         assert not body["confident"] and body["answer"] is None and body["related"]
+
+    def test_answers_by_shared_words_when_the_model_fails(self, client, monkeypatch):
+        from app import help as kb
+
+        def broken(_texts):
+            raise RuntimeError("model download failed")
+
+        monkeypatch.setattr(kb, "embed", broken)
+        kb._index.cache_clear()
+        try:
+            body = client.post("/api/help/ask", json={"question": "how is the score calculated"}).json()
+            assert body["confident"] and body["answer"]["title"] == "How the scoring model works"
+            off_topic = client.post("/api/help/ask", json={"question": "recipe for pasta"}).json()
+            assert not off_topic["confident"] and off_topic["related"]
+        finally:
+            kb._index.cache_clear()

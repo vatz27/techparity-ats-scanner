@@ -1,10 +1,16 @@
-import { FitRingPv } from "@/components/pv";
+import { EyeOff, ShieldAlert } from "lucide-react";
+
+import { Badge, StatusChip } from "@/components/ui/primitives";
 import { formatYears } from "@/lib/experience";
-import { STATUS_LABEL, candidateName, employerLabel, isRevealed, type EmployerLabel } from "@/lib/talent";
+import { CANDIDATE_STATUS_TONE } from "@/lib/hiring";
+import { LABEL_TONE, STATUS_LABEL, candidateName, employerLabel, isRevealed, yearsAsked } from "@/lib/talent";
 import type { MatchCandidate } from "@/lib/talentTypes";
+import { cn } from "@/lib/utils";
 
-const BADGE: Record<EmployerLabel, string> = { Strong: "b-good", Good: "b-indigo", Stretch: "b-fair", Low: "" };
+import { FitRing } from "./FitRing";
+import { SkillChips } from "./SkillChips";
 
+/** One ranked candidate. The whole card opens the drawer (the name button stretches over it); the checkbox sits above. */
 export function CandidateRow({
   candidate: c,
   rank,
@@ -27,52 +33,56 @@ export function CandidateRow({
   const label = employerLabel(c.verdict, c.overall);
   const hidden = !isRevealed(c.status, blind);
   return (
-    <li className="card cand" style={selected ? { borderColor: "var(--pv-primary)" } : undefined}>
+    <li
+      className={cn(
+        "relative flex items-start gap-3 rounded-lg border bg-surface p-4 shadow-card transition-colors hover:bg-subtle/50",
+        selected ? "border-primary ring-1 ring-primary" : "border-line",
+      )}
+    >
       <input
         type="checkbox"
-        style={{ accentColor: "#6366f1", marginTop: 16 }}
+        className="relative z-10 mt-4 size-4 shrink-0 cursor-pointer rounded border-line-strong accent-[rgb(var(--tp-primary))]"
         checked={selected}
         disabled={selectDisabled && !selected}
         onChange={onToggleSelect}
         aria-label={`Compare ${name}`}
       />
-      <b className="muted" style={{ marginTop: 14 }} aria-label={`Rank ${rank}`}>
-        #{rank}
-      </b>
-      <FitRingPv value={c.overall} />
-      <button type="button" onClick={onOpen} aria-label={`Open ${name}, fit ${c.overall}%, ${label}`} style={{ minWidth: 0, textAlign: "left", background: "none", border: "none", padding: 0, cursor: "pointer" }}>
-        <div className="row" style={{ gap: 6 }}>
-          <b style={{ color: "#fff" }}>{name}</b>
-          {hidden && <span className="xs muted" aria-label="Name hidden (blind mode)">🙈</span>}
-          <span className={`badge ${BADGE[label]}`}>{label}</span>
-          {c.status !== "new" && <span className="badge b-cyan">{STATUS_LABEL[c.status]}</span>}
+      <div className="flex shrink-0 flex-col items-center gap-1 sm:flex-row sm:gap-3">
+        <span className="text-sm font-semibold tabular-nums text-muted sm:w-7" aria-label={`Rank ${rank}`}>
+          #{rank}
+        </span>
+        <FitRing value={c.overall} />
+      </div>
+      <div className="min-w-0 flex-1 space-y-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onOpen}
+            aria-label={`Open ${name}, fit ${c.overall}%, ${label}`}
+            className={
+              "text-left font-semibold text-fg hover:text-link focus-visible:outline-none " +
+              "after:absolute after:inset-0 after:rounded-lg after:content-[''] focus-visible:after:ring-2 focus-visible:after:ring-primary"
+            }
+          >
+            {name}
+          </button>
+          {hidden && <EyeOff className="size-3.5 text-faint" role="img" aria-label="Name hidden (blind mode)" />}
+          <Badge tone={LABEL_TONE[label]}>{label}</Badge>
+          {c.status !== "new" && <StatusChip tone={CANDIDATE_STATUS_TONE[c.status]}>{STATUS_LABEL[c.status]}</StatusChip>}
           {c.flags.length > 0 && (
-            <span className="badge b-fair" title={c.flags.join("\n")}>
+            <Badge tone="warning" className="relative z-10" title={c.flags.join("\n")}>
+              <ShieldAlert className="size-3" aria-hidden />
               {c.flags.length} to verify
-            </span>
+            </Badge>
           )}
-          <span className="xs muted">{c.origin}</span>
+          <span className="text-xs text-muted">{c.origin}</span>
         </div>
-        <div className="small muted">{c.why}</div>
-        <div className="xs" style={{ margin: "4px 0" }}>
-          Total / relevant / asked: {formatYears(c.years.total)} / {formatYears(c.years.relevant)} / {c.years.required === null ? "–" : `${c.years.required}y`}
-        </div>
-        {c.matched.map((k) => (
-          <span className="tag ok" key={`m-${k}`}>
-            ✓ {k}
-          </span>
-        ))}
-        {c.equivalent.map((k) => (
-          <span className="tag par" key={`e-${k}`}>
-            ≈ {k}
-          </span>
-        ))}
-        {c.missing_must.map((k) => (
-          <span className="tag bad" key={`x-${k}`}>
-            ✕ {k}
-          </span>
-        ))}
-      </button>
+        <p className="text-sm text-muted">{c.why}</p>
+        <p className="text-xs text-body">
+          Total / relevant / asked: {formatYears(c.years.total)} / {formatYears(c.years.relevant)} / {yearsAsked(c.years)}
+        </p>
+        <SkillChips matched={c.matched} equivalent={c.equivalent} missing={c.missing_must} max={Number.POSITIVE_INFINITY} />
+      </div>
     </li>
   );
 }

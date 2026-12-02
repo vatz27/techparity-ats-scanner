@@ -1,17 +1,19 @@
+import { Waypoints } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { BridgeAllDialog, BridgeDiff } from "@/components/BridgeAllDialog";
 import { Button } from "@/components/ui/button";
-import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/primitives";
+import { SectionHeader } from "@/components/ReportCard";
+import { Badge, Card, CardContent } from "@/components/ui/primitives";
 import { bulletId, bulletStatus, evidenceLine, resumeLines, supportedBy } from "@/lib/evidence";
 import type { AiStatus, AuditVersion, Bridge, BulletResult } from "@/lib/types";
 import { addedLines, cn } from "@/lib/utils";
 
 const STATUS: Record<AiStatus, { label: string; dot: string; tone: "good" | "cyan" | "fair" | "poor" }> = {
-  met: { label: "Met", dot: "bg-emerald-400", tone: "good" },
-  equivalent: { label: "Equivalent", dot: "bg-cyan-400", tone: "cyan" },
-  partial: { label: "Partial", dot: "bg-amber-400", tone: "fair" },
-  missing: { label: "Missing", dot: "bg-rose-400", tone: "poor" },
+  met: { label: "Met", dot: "bg-success", tone: "good" },
+  equivalent: { label: "Equivalent", dot: "bg-info", tone: "cyan" },
+  partial: { label: "Partial", dot: "bg-warning", tone: "fair" },
+  missing: { label: "Missing", dot: "bg-danger", tone: "poor" },
 };
 
 export type EvidenceFocus = { requirement: string } | { line: number };
@@ -24,8 +26,8 @@ function Filter({ on, onChange, children }: { on: boolean; onChange: (on: boolea
       aria-pressed={on}
       onClick={() => onChange(!on)}
       className={cn(
-        "rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        on ? "border-indigo-500 bg-indigo-950/70 text-indigo-200" : "border-slate-700 text-slate-300 hover:bg-slate-800/70",
+        "rounded-full border px-3 py-1 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+        on ? "border-primary/30 bg-primary-soft text-primary-soft-fg" : "border-line bg-surface text-body hover:bg-subtle",
       )}
     >
       {children}
@@ -60,7 +62,7 @@ function Requirement({
 }) {
   // Answered No but the resume still names it: the engine's status stands, but not as a green "Met" with no word on it.
   const listedNotDone = gap && bulletStatus(bullet) !== "missing";
-  const status = listedNotDone ? { ...STATUS[bulletStatus(bullet)], dot: "bg-amber-400", tone: "fair" as const } : STATUS[bulletStatus(bullet)];
+  const status = listedNotDone ? { ...STATUS[bulletStatus(bullet)], dot: "bg-warning", tone: "fair" as const } : STATUS[bulletStatus(bullet)];
   return (
     <li>
       <button
@@ -68,43 +70,43 @@ function Requirement({
         aria-pressed={selected}
         onClick={onSelect}
         className={cn(
-          "w-full space-y-1.5 rounded-md border px-3 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          selected || linked ? "border-indigo-500 bg-indigo-950/40" : "border-slate-800 hover:bg-slate-800/50",
+          "w-full space-y-1.5 rounded-lg border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+          selected || linked ? "border-primary/40 bg-primary-soft" : "border-line bg-surface hover:bg-subtle",
         )}
       >
         <span className="flex flex-wrap items-center gap-1.5">
           <span className={cn("size-2.5 shrink-0 rounded-full", status.dot)} aria-hidden />
-          <span className="font-mono text-xs text-slate-500">{id}</span>
-          <span className="text-sm font-semibold text-white">{bullet.terms[0]?.name ?? bullet.text}</span>
+          <span className="font-mono text-xs text-muted">{id}</span>
+          <span className="text-sm font-semibold text-fg">{bullet.terms[0]?.name ?? bullet.text}</span>
           <Badge tone={status.tone}>{status.label}</Badge>
           {bullet.importance && (
             <Badge tone={bullet.importance === "must" ? "indigo" : "neutral"}>{bullet.importance === "must" ? "Must-have" : "Nice to have"}</Badge>
           )}
-          {risky && <span className="text-xs text-amber-300">ATS can't see it</span>}
+          {risky && <span className="text-xs font-medium text-warning-fg">ATS can't see it</span>}
           {gap && (
             <Badge tone={listedNotDone ? "fair" : "neutral"}>
               {listedNotDone ? "Listed on your resume, but you said you haven't done it: remove it or back it up" : "You said you haven't done this"}
             </Badge>
           )}
         </span>
-        <span className="block text-xs text-slate-400">{bullet.text}</span>
+        <span className="block text-xs text-muted">{bullet.text}</span>
         {selected && (
           <span className="block space-y-1 pt-1">
-            {bullet.evidence?.[0] && <span className="block border-l-2 border-slate-600 pl-3 font-mono text-xs text-slate-300">“{bullet.evidence[0]}”</span>}
-            {bullet.reason && <span className="block text-xs text-slate-400">{bullet.reason}</span>}
+            {bullet.evidence?.[0] && <span className="block border-l-2 border-line-strong pl-3 font-mono text-xs text-body">“{bullet.evidence[0]}”</span>}
+            {bullet.reason && <span className="block text-xs text-muted">{bullet.reason}</span>}
             {!bullet.ai_status && (
-              <span className="block text-xs text-slate-400">{bullet.terms.map((t) => `${t.name}: ${t.status}`).join(" · ")}</span>
+              <span className="block text-xs text-muted">{bullet.terms.map((t) => `${t.name}: ${t.status}`).join(" · ")}</span>
             )}
             {line === null && bulletStatus(bullet) !== "missing" && (
-              <span className="block text-xs text-slate-500">No single resume line to point at.</span>
+              <span className="block text-xs text-muted">No single resume line to point at.</span>
             )}
           </span>
         )}
       </button>
       {bridge && onBridge && (
-        <div className="mt-1 space-y-1.5 rounded-md border border-cyan-900/70 bg-cyan-950/20 px-3 py-2">
+        <div className="mt-1 space-y-1.5 rounded-lg border border-pastel-sky-ink/20 bg-pastel-sky px-3 py-2">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-cyan-200">Bridge wording</span>
+            <span className="text-xs font-semibold text-pastel-sky-ink">Bridge wording</span>
             <Button variant="secondary" size="sm" className="h-7" onClick={() => onBridge([bridge])} loading={bridgeBusy}>
               Accept
             </Button>
@@ -178,13 +180,18 @@ export function EvidenceMap({
 
   return (
     <Card id="evidence-map">
-      <CardHeader>
-        <CardTitle>Evidence map</CardTitle>
-        <CardDescription>
-          Click a requirement to see the resume line that supports it, or a resume line to see which requirements it supports.
-          {previous && ` Lines added since ${previous.label} are green.`}
-        </CardDescription>
-        <div className="flex flex-wrap gap-2 pt-2">
+      <SectionHeader
+        icon={<Waypoints />}
+        tone="sky"
+        title="Evidence map"
+        description={
+          <>
+            Click a requirement to see the resume line that supports it, or a resume line to see which requirements it supports.
+            {previous && ` Lines added since ${previous.label} are green.`}
+          </>
+        }
+      />
+      <div className="flex flex-wrap items-center gap-2 px-5 pb-4">
           <Filter on={mustOnly} onChange={setMustOnly}>
             Must-have only
           </Filter>
@@ -196,12 +203,11 @@ export function EvidenceMap({
               Bridge wording for {bridges.length} requirements
             </Button>
           )}
-        </div>
-      </CardHeader>
+      </div>
       <CardContent className="grid gap-4 lg:grid-cols-2">
         <div className="max-h-[560px] overflow-auto pr-1">
           {shown.length === 0 ? (
-            <p className="text-sm text-slate-400">
+            <p className="text-sm text-muted">
               {m.bullets.length === 0 ? "No requirement in this job description names a known technology." : "No requirement matches these filters."}
             </p>
           ) : (
@@ -227,7 +233,7 @@ export function EvidenceMap({
         </div>
         <div className="space-y-2">
           {selection && "line" in selection && (
-            <p className="text-xs text-slate-300" role="status">
+            <p className="text-xs text-body" role="status">
               Line {selection.line + 1} supports{" "}
               {lineSupports.size
                 ? m.bullets
@@ -240,8 +246,8 @@ export function EvidenceMap({
           )}
           <div
             ref={resumeRef}
-            className="relative max-h-[560px] overflow-auto rounded-md bg-slate-950/70 p-3 font-mono text-xs leading-relaxed text-slate-300"
-            aria-label={`Resume text in ${version.label}, ${m.resume_word_count.toLocaleString()} words`}
+            className="relative max-h-[560px] overflow-auto rounded-lg border border-line bg-canvas p-3 font-mono text-xs leading-relaxed text-body"
+            aria-label={`Resume text in ${version.label}, ${m.resume_word_count.toLocaleString()} ${m.resume_word_count === 1 ? "word" : "words"}`}
           >
             {lines.map((line, index) => (
               <button
@@ -251,10 +257,10 @@ export function EvidenceMap({
                 data-active={activeLine === index || undefined}
                 onClick={() => setSelection({ line: index })}
                 className={cn(
-                  "block w-full whitespace-pre-wrap rounded-sm px-1 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                  added.has(line.trim()) && "bg-emerald-950/70 text-emerald-200",
-                  linkedLines.has(index) && "underline decoration-slate-600 decoration-dotted underline-offset-2",
-                  activeLine === index ? "bg-indigo-900/80 text-white ring-1 ring-indigo-400" : "hover:bg-slate-800/60",
+                  "block w-full whitespace-pre-wrap rounded-sm px-1 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary",
+                  added.has(line.trim()) && "bg-success-soft text-success-fg",
+                  linkedLines.has(index) && "underline decoration-line-strong decoration-dotted underline-offset-2",
+                  activeLine === index ? "bg-primary-soft text-fg ring-1 ring-primary" : "hover:bg-subtle",
                 )}
               >
                 {line || " "}

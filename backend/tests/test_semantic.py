@@ -45,6 +45,32 @@ class TestMeaningBasedMatching:
     def test_same_category_tool_counts(self):
         assert status(semantic_scan(JD, "Nurse\n- Daily documentation in Epic"), "Cerner") == "equivalent"
 
+    def test_same_family_framework_is_only_partial(self):
+        jd = "Frontend Engineer\nRequirements\n- Angular\n- Kubernetes"
+        metrics = semantic_scan(jd, "Engineer\n- Built React front ends\n- Ran production on OpenShift")
+        angular = next(b for b in metrics["bullets"] if b["terms"][0]["name"] == "Angular")
+        assert (angular["ai_status"], angular["equivalence_source"]) == ("partial", None)
+        assert status(metrics, "Kubernetes") == "equivalent"
+        assert all(b["requirement_id"] != angular["id"] for b in metrics["bridges"])
+
+    def test_a_true_equivalent_wins_over_a_same_family_one(self):
+        jd = "Frontend Engineer\nRequirements\n- React"
+        metrics = semantic_scan(jd, "Engineer\n- Built Angular dashboards\n- Shipped SPFx web parts")
+        assert status(metrics, "React") == "equivalent"
+
+    def test_appending_to_the_skills_line_never_lowers_another_requirement(self):
+        """Check-in appends the job's term to the skills line; the line's other skills must still count as before."""
+        jd = ".NET Developer\nRequirements\n- C# and ASP.NET Core\n- Data access with Entity Framework Core (EF)"
+        resume = (
+            "Priya Sharma\nSoftware Engineer\nEXPERIENCE\nSoftware Engineer, Acme Corp (Jan 2018 - Present)\n"
+            "- Built ASP.NET Core REST APIs in C# serving 2M requests a day\nSKILLS\n"
+            "C#, .NET Core, Entity Framework, SQL Server, React, Git"
+        )
+        credit = {"missing": 0, "partial": 1, "equivalent": 2, "met": 3}
+        before = {b["id"]: credit[b["ai_status"]] for b in semantic_scan(jd, resume)["bullets"]}
+        after = semantic_scan(jd, resume + ", xUnit, Jira, Docker")["bullets"]
+        assert all(credit[b["ai_status"]] >= before[b["id"]] for b in after)
+
     def test_exact_name_is_met_with_evidence(self):
         metrics = semantic_scan(JD, "Engineer\n- Ran Kubernetes clusters for 12 teams")
         bullet = next(b for b in metrics["bullets"] if b["terms"][0]["name"] == "Kubernetes")
@@ -162,6 +188,30 @@ class TestParsing:
         importance = {r.label: r.importance for r in parse_jd(JD).requirements}
         assert importance["Kubernetes"] == "must"
         assert importance["Terraform"] == "nice"
+
+    @pytest.mark.parametrize(
+        "jd",
+        [
+            "We need a backend engineer with 5+ years of Python, Django and PostgreSQL experience building APIs.",
+            "Requirements: 5+ years of Python, Django and PostgreSQL",
+            "Looking for a backend developer skilled in Python, Django and PostgreSQL to build our payment APIs",
+        ],
+    )
+    def test_a_one_paragraph_jd_keeps_its_requirements(self, jd):
+        musts = {r.label for r in parse_jd(jd).requirements if r.importance == "must"}
+        assert {"Python", "Django", "PostgreSQL"} <= musts
+
+    def test_a_short_first_line_is_only_the_title(self):
+        parsed = parse_jd("Senior Backend Engineer\nRequirements\n- Python")
+        assert parsed.title == "Senior Backend Engineer"
+        assert [r.label for r in parsed.requirements] == ["Python"]
+
+    def test_a_section_word_before_a_colon_is_the_section_not_a_requirement(self):
+        jd = "Backend Engineer\nRequirements: 5+ years of Python\nNice to have: Go and Kubernetes, 2 years of Rust"
+        found = {r.label: (r.importance, r.years) for r in parse_jd(jd).requirements}
+        assert "Requirements" not in found and "Nice to have" not in found
+        assert found["5+ years of Python"] == ("must", 5)
+        assert found["Go"][0] == found["Kubernetes"][0] == "nice"
 
     def test_units_remember_their_source_line(self):
         resume = parse_resume("Asha\n\n- Led a team\n- Led a team\nShort. Too short.")
@@ -325,9 +375,87 @@ class TestParsing:
     def test_glossary_expansion(self):
         assert expand("EMR system") == "EMR (electronic medical record) system"
 
+    def test_tools_in_requirement_lines_and_inline_headings(self):
+        jd = "Developer\nRequirements\n- Agile delivery with Jira\nNice to have: Docker"
+        found = {r.label: r.importance for r in parse_jd(jd).requirements}
+        assert found["Jira"] == "must" and found["Docker"] == "nice"
+
+    def test_vendor_listed_tools_go_by_their_common_name(self):
+        found = [spelling for _, spelling, _ in onet.find_tools("Tracked work in Jira, built Looker dashboards")]
+        assert found == ["Jira", "Looker"]
+
     def test_generic_onet_descriptions_are_not_tools(self):
         found = [spelling for _, spelling, _ in onet.find_tools("Scheduling software, Workday and Cerner")]
         assert found == ["Workday", "Cerner"]
+
+
+DOTNET_JD = """Senior .NET Developer
+Requirements
+- 5+ years building web applications
+- REST API design and integration
+- SQL Server and Entity Framework Core for data access
+- Strong communication skills"""
+DOTNET_RESUME = """Priya Sharma
+Software Engineer
+EXPERIENCE
+Software Engineer, Acme Corp (Jan 2018 - Present)
+- Built 12 REST APIs in C# with ASP.NET Core serving 2M requests a day
+- Moved the billing jobs to Azure Functions
+SKILLS
+Web applications: ASP.NET Core, Angular, SQL Server, Entity Framework, xUnit"""
+
+
+def bullet(metrics: dict, label: str) -> dict:
+    return next(b for b in metrics["bullets"] if b["terms"][0]["name"] == label)
+
+
+class TestQaRegressions:
+    def test_plural_in_the_resume_meets_the_requirement_and_a_sub_term_is_not_a_second_requirement(self):
+        """QA B1: "API" was missing next to "Built 12 REST APIs", and was a duplicate of REST APIs from one line."""
+        metrics = semantic_scan(DOTNET_JD, DOTNET_RESUME)
+        labels = [b["terms"][0]["name"] for b in metrics["bullets"]]
+        assert "API" not in labels and "SQL" not in labels
+        assert bullet(metrics, "REST APIs")["ai_status"] == "met"
+
+    def test_a_term_named_alone_on_the_line_stays(self):
+        labels = [r.label for r in parse_jd("Dev\nRequirements\n- SQL and SQL Server tuning").requirements]
+        assert "SQL" in labels and "SQL Server" in labels
+
+    def test_sql_server_and_ef_core_are_two_data_tools_and_no_cut_line(self):
+        """QA B2: the line became "SQL Server and Entity Framework Core…" under Languages."""
+        requirements = parse_jd(DOTNET_JD).requirements
+        data_line = [r for r in requirements if r.text.startswith("SQL Server")]
+        assert [(r.label, r.kind) for r in data_line] == [("SQL Server", "tool"), ("Entity Framework Core", "tool")]
+        assert not any(r.label.endswith("…") for r in requirements)
+        metrics = semantic_scan(DOTNET_JD, DOTNET_RESUME)
+        assert {bullet(metrics, name)["category"] for name in ("SQL Server", "Entity Framework Core")} == {"Data"}
+        assert bullet(metrics, "Entity Framework Core")["ai_status"] == "met"  # "Entity Framework" is its alias
+
+    def test_years_evidence_is_a_dated_role_line_never_the_skills_list_or_a_heading(self):
+        """QA B3: "5+ years building web applications" cited the SKILLS line."""
+        metrics = semantic_scan(DOTNET_JD, DOTNET_RESUME)
+        cv = parse_resume(DOTNET_RESUME)
+        years = next(b for b in metrics["bullets"] if b["kind"] == "experience")
+        role_lines = {i for role in cv.roles for i in range(role.line, role.end_line + 1)}
+        assert years["evidence_line"] in role_lines
+        assert years["evidence_line"] not in {*cv.skills_lines, *cv.heading_lines}
+
+    def test_a_heading_is_never_evidence(self):
+        """ "Strong communication skills" was partial on the bare "SKILLS" heading."""
+        metrics = semantic_scan(DOTNET_JD, DOTNET_RESUME)
+        headings = set(parse_resume(DOTNET_RESUME).heading_lines)
+        assert all(b["evidence_line"] not in headings for b in metrics["bullets"])
+        assert all(
+            ev.strip().upper() not in {"SKILLS", "EXPERIENCE"} for b in metrics["bullets"] for ev in b["evidence"]
+        )
+
+    def test_years_without_dated_roles_never_come_from_the_skills_list(self):
+        resume = (
+            "Priya Sharma\nSUMMARY\n6 years of experience shipping software\nSKILLS\nWeb applications, ASP.NET Core"
+        )
+        metrics = semantic_scan(DOTNET_JD, resume)
+        years = next(b for b in metrics["bullets"] if b["kind"] == "experience")
+        assert years["evidence_line"] not in parse_resume(resume).skills_lines
 
 
 def test_scan_is_fast_once_warm():

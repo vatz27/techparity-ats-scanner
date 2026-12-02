@@ -1,58 +1,32 @@
-# ruff: noqa: E501
 """Job-role catalogue, career-level inference, role matching and completeness (ported from Profiletemplate)."""
 
+import json
 import re
 from datetime import date
+from pathlib import Path
 
 from app.studio.readiness import dicts
 from app.studio.text import lines_of, plain, plain_data
 
 LEVELS = ["Fresher", "Experienced", "Manager", "Director & Executive"]
-DOMAINS = ["Technology", "Engineering", "Finance", "Healthcare", "Creative & Design", "Sales & Marketing",
-           "HR & Operations", "Academic", "Legal & Consulting", "Education"]  # fmt: skip
+DOMAINS = [
+    "Technology",
+    "Engineering",
+    "Finance",
+    "Healthcare",
+    "Creative & Design",
+    "Sales & Marketing",
+    "HR & Operations",
+    "Academic",
+    "Legal & Consulting",
+    "Education",
+]
 
-# (title, domain, level, skills)
-ROLES = [
-    ("Senior Full-Stack Engineer", "Technology", "Experienced", ["React", "TypeScript", "Node.js", "Python", "PostgreSQL", "AWS", "Docker", "REST", "GraphQL", "CI/CD"]),
-    ("Backend Engineer (Python)", "Technology", "Experienced", ["Python", "FastAPI", "Django", "PostgreSQL", "Redis", "Docker", "AWS", "REST", "Kafka", "Microservices"]),
-    ("Backend Engineer (Java)", "Technology", "Experienced", ["Java", "Spring Boot", "Kafka", "PostgreSQL", "Microservices", "REST", "Docker", "Kubernetes", "AWS", "CI/CD"]),
-    ("Frontend Engineer", "Technology", "Experienced", ["React", "TypeScript", "JavaScript", "CSS", "Next.js", "Redux", "Testing", "Accessibility", "GraphQL", "Performance"]),
-    (".NET Developer", "Technology", "Experienced", [".NET", "C#", "ASP.NET", "SQL Server", "Entity Framework", "Web API", "Azure", "Microservices", "Azure DevOps", "REST"]),
-    (".NET Solution Architect", "Technology", "Manager", [".NET", "C#", "Azure", "Architecture", "Microservices", "ASP.NET", "SQL Server", "Azure DevOps", "Stakeholder Management", "Security"]),
-    ("Cloud Solutions Architect (Azure)", "Engineering", "Manager", ["Azure", "Architecture", "Azure Functions", "Kubernetes", "Terraform", "Networking", "Security", "Azure DevOps", "Cost Optimization", "Microservices"]),
-    ("Technical Lead", "Technology", "Manager", ["Leadership", "Architecture", "Code Reviews", "Mentoring", "Agile", "CI/CD", "Microservices", "Stakeholder Management", "Delivery", "Azure"]),
-    ("Data Engineer", "Technology", "Experienced", ["Python", "SQL", "Spark", "Airflow", "PostgreSQL", "AWS", "Kafka", "dbt", "ETL", "Data Modeling"]),
-    ("Machine Learning Engineer", "Technology", "Experienced", ["Python", "PyTorch", "TensorFlow", "MLOps", "SQL", "Docker", "AWS", "LLMs", "Statistics", "Pandas"]),
-    ("DevOps / Platform Engineer", "Engineering", "Experienced", ["AWS", "Docker", "Kubernetes", "Terraform", "CI/CD", "Linux", "Monitoring", "Python", "Bash", "Helm"]),
-    ("Solutions Architect", "Engineering", "Manager", ["AWS", "Architecture", "Microservices", "Kubernetes", "Security", "Docker", "Terraform", "Stakeholder Management", "Cost Optimization", "Networking"]),
-    ("Security Engineer", "Technology", "Experienced", ["Security", "SIEM", "Threat Modeling", "IAM", "AWS", "Python", "Incident Response", "Networking", "Compliance", "Vulnerability Management"]),
-    ("Mechanical Design Engineer", "Engineering", "Experienced", ["AutoCAD", "SolidWorks", "GD&T", "FEA", "Product Design", "Manufacturing", "Prototyping", "DFM", "Six Sigma", "MATLAB"]),
-    ("Engineering Manager", "Technology", "Manager", ["Leadership", "Hiring", "Mentoring", "Agile", "Architecture", "Stakeholder Management", "Roadmapping", "Code Reviews", "AWS", "Delivery"]),
-    ("Director of Engineering", "Technology", "Director & Executive", ["Leadership", "Strategy", "Budgeting", "Hiring", "Org Design", "Stakeholder Management", "Roadmapping", "Architecture", "Delivery", "P&L"]),
-    ("Chief Technology Officer", "Technology", "Director & Executive", ["Strategy", "Leadership", "Board Reporting", "Architecture", "Budgeting", "M&A", "Org Design", "Security", "Innovation", "P&L"]),
-    ("Product Manager", "Technology", "Manager", ["Product Strategy", "Roadmapping", "Analytics", "User Research", "Agile", "Stakeholder Management", "SQL", "A/B Testing", "PRD", "Go-to-market"]),
-    ("Financial Analyst", "Finance", "Experienced", ["Excel", "Financial Modeling", "Forecasting", "SQL", "Power BI", "Valuation", "Budgeting", "Accounting", "Variance Analysis", "Reporting"]),
-    ("Finance Manager", "Finance", "Manager", ["Budgeting", "Forecasting", "Financial Reporting", "IFRS", "Team Leadership", "Excel", "Cash Flow", "Audit", "Stakeholder Management", "ERP"]),
-    ("Chief Financial Officer", "Finance", "Director & Executive", ["Strategy", "Fundraising", "M&A", "Board Reporting", "P&L", "Risk Management", "Treasury", "Compliance", "Leadership", "Investor Relations"]),
-    ("Staff Nurse", "Healthcare", "Experienced", ["Patient Care", "Clinical Assessment", "Medication Administration", "EMR", "BLS", "Infection Control", "Care Planning", "Documentation", "Triage", "Patient Education"]),
-    ("Clinical Data Coordinator", "Healthcare", "Experienced", ["Clinical Trials", "GCP", "EDC", "Medical Terminology", "Data Management", "Excel", "Regulatory Compliance", "SAS", "Documentation", "HIPAA"]),
-    ("UI/UX Designer", "Creative & Design", "Experienced", ["Figma", "User Research", "Prototyping", "Design Systems", "Wireframing", "Accessibility", "Usability Testing", "Interaction Design", "CSS", "Visual Design"]),
-    ("Graphic Designer", "Creative & Design", "Fresher", ["Photoshop", "Illustrator", "InDesign", "Typography", "Branding", "Layout", "Figma", "Color Theory", "Print Design", "Social Media"]),
-    ("Sales Executive", "Sales & Marketing", "Experienced", ["Lead Generation", "CRM", "Negotiation", "Cold Calling", "Pipeline Management", "Closing", "Salesforce", "Account Management", "Presentation", "Forecasting"]),
-    ("Regional Sales Manager", "Sales & Marketing", "Manager", ["Team Leadership", "Sales Strategy", "Forecasting", "CRM", "Key Accounts", "Negotiation", "Territory Planning", "Coaching", "Revenue Growth", "Salesforce"]),
-    ("VP of Sales", "Sales & Marketing", "Director & Executive", ["Revenue Strategy", "Leadership", "Forecasting", "Enterprise Sales", "Go-to-market", "P&L", "Hiring", "Partnerships", "CRM", "Board Reporting"]),
-    ("Digital Marketing Manager", "Sales & Marketing", "Manager", ["SEO", "SEM", "Google Analytics", "Content Strategy", "Social Media", "Email Marketing", "A/B Testing", "CRM", "Copywriting", "Budgeting"]),
-    ("HR Business Partner", "HR & Operations", "Manager", ["Talent Acquisition", "Employee Relations", "HRIS", "Performance Management", "Onboarding", "Compliance", "Stakeholder Management", "Compensation", "Training", "Labour Law"]),
-    ("Operations Manager", "HR & Operations", "Manager", ["Process Improvement", "Lean", "Supply Chain", "Budgeting", "KPIs", "Vendor Management", "Team Leadership", "ERP", "Six Sigma", "Logistics"]),
-    ("Research Associate", "Academic", "Experienced", ["Research", "Statistics", "Python", "R", "Literature Review", "Academic Writing", "Data Analysis", "Experiment Design", "LaTeX", "Presentation"]),
-    ("Assistant Professor", "Academic", "Manager", ["Teaching", "Research", "Curriculum Design", "Publications", "Grant Writing", "Mentoring", "Academic Writing", "Statistics", "Presentation", "Peer Review"]),
-    ("Teacher", "Education", "Experienced", ["Lesson Planning", "Classroom Management", "Curriculum Design", "Assessment", "Differentiated Instruction", "EdTech", "Communication", "Mentoring", "Parent Engagement", "Child Development"]),
-    ("Management Consultant", "Legal & Consulting", "Experienced", ["Problem Solving", "Financial Modeling", "Stakeholder Management", "PowerPoint", "Market Research", "Strategy", "Excel", "Presentation", "Change Management", "Analytics"]),
-    ("Corporate Lawyer", "Legal & Consulting", "Experienced", ["Contract Drafting", "Legal Research", "Due Diligence", "M&A", "Compliance", "Negotiation", "Corporate Law", "Litigation", "Regulatory", "Client Advisory"]),
-    ("Graduate Software Trainee", "Technology", "Fresher", ["Java", "Python", "SQL", "Git", "Data Structures", "Algorithms", "HTML", "CSS", "JavaScript", "Problem Solving"]),
-    ("Graduate Engineer Trainee", "Engineering", "Fresher", ["AutoCAD", "MATLAB", "Problem Solving", "Teamwork", "Excel", "Technical Drawing", "Project Management", "Communication", "Quality Control", "Safety"]),
-    ("Management Trainee", "HR & Operations", "Fresher", ["Communication", "Excel", "Problem Solving", "Teamwork", "Presentation", "Analytics", "Project Management", "Time Management", "Leadership", "Adaptability"]),
-]  # fmt: skip
+# (title, domain, level, skills) for every role in the catalogue.
+ROLES: list[tuple[str, str, str, list[str]]] = [
+    (title, domain, level, skills)
+    for title, domain, level, skills in json.loads((Path(__file__).parent / "data" / "roles.json").read_text("utf-8"))
+]
 SKILL_DICT = sorted({s for r in ROLES for s in r[3]})
 DIRECTOR_RE = re.compile(
     r"\b(director|vp|vice president|head of|chief|cxo|ceo|cto|cfo|coo|cmo|founder|president|partner)\b", re.I
@@ -120,8 +94,16 @@ def match_roles(data: dict, top: int = 8) -> list[dict]:
             pct += 4
         if lvl == level:
             pct += 6
-        out.append({"title": title, "domain": domain, "level": lvl, "pct": min(98, round(pct)),
-                    "matched": matched, "missing": missing})  # fmt: skip
+        out.append(
+            {
+                "title": title,
+                "domain": domain,
+                "level": lvl,
+                "pct": min(98, round(pct)),
+                "matched": matched,
+                "missing": missing,
+            }
+        )
     out.sort(key=lambda r: -r["pct"])
     return out[:top]
 
@@ -139,8 +121,16 @@ def match_roles_for_job(role: str, skills: list[str], top: int = 8) -> list[dict
         title_words = {w for w in re.split(r"\W+", title.lower()) if len(w) > 2}
         if words and title_words:
             pct += 20 * len(words & title_words) / len(title_words)
-        out.append({"title": title, "domain": domain, "level": lvl, "pct": min(98, round(pct)), "matched": matched,
-                    "missing": [s for s in rskills if s not in matched]})  # fmt: skip
+        out.append(
+            {
+                "title": title,
+                "domain": domain,
+                "level": lvl,
+                "pct": min(98, round(pct)),
+                "matched": matched,
+                "missing": [s for s in rskills if s not in matched],
+            }
+        )
     out.sort(key=lambda r: -r["pct"])
     return [r for r in out[:top] if r["pct"] > 0]
 

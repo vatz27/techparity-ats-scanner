@@ -80,6 +80,14 @@ BRAND_WORDS = {
     "Ruby",
     "Swift",
     "Spark",
+    "Looker",
+}
+# Tools O*NET lists only under their vendor's name, and the name people actually write.
+COMMON_NAMES = {
+    "Atlassian JIRA": "Jira",
+    "Atlassian Confluence": "Confluence",
+    "Atlassian Bitbucket": "Bitbucket",
+    "Google Looker Analytics": "Looker",
 }
 
 _WORD_ENDINGS = ("ed", "ing", "ion", "ment", "ness", "ity", "ies", "al")
@@ -180,7 +188,7 @@ def _tool_spellings(tools: dict[str, set[str]]) -> dict[str, Tool]:
     spellings: dict[str, Tool] = {}
     for name, categories in tools.items():
         tool = Tool(name, frozenset(categories))
-        for spelling in (name, _short_name(name)):
+        for spelling in (name, _short_name(name), COMMON_NAMES.get(name)):
             if _usable(spelling, kb_spellings, words):
                 spellings.setdefault(spelling, tool)
 

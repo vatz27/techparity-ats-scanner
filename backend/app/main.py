@@ -1,14 +1,16 @@
 import logging
 import threading
 from contextlib import asynccontextmanager
+from urllib.parse import urlsplit
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
-from app.app_settings import bootstrap_accounts
+from app.cleanup import CleanupWorker
 from app.config import settings
-from app.db import Base, SessionLocal, add_new_columns, engine
-from app.routers import admin, audits, auth, help, hiring, jobs, resumes, talent, tools, triage
+from app.db import SessionLocal, engine, schema_problem
+from app.routers import admin, audits, auth, help, hiring, jobs, openings, resumes, sso, talent, tools, triage
 from app.scanner import effective_engine
 from app.seed import seed_if_empty
 
@@ -22,6 +24,30 @@ SECURITY_HEADERS = {
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "strict-origin-when-cross-origin",
 }
+
+# Methods that change state. With cookie sessions these need a same-site Origin, see _origin_allowed.
+UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def _origin_of(url: str) -> str:
+    parts = urlsplit(url.strip())
+    return f"{parts.scheme}://{parts.netloc}".lower() if parts.scheme and parts.netloc else ""
+
+
+def _allowed_origins() -> set[str]:
+    origins = {_origin_of(origin) for origin in settings.cors_origins}
+    origins.add(_origin_of(settings.public_base_url))
+    origins.discard("")
+    return origins
+
+
+def _origin_allowed(request: Request) -> bool:
+    """CSRF guard on top of SameSite=Lax: a browser always sends Origin on a cross-site POST, so an unsafe /api
+    request carrying a foreign Origin is refused. No Origin (server-to-server, curl, tests) passes."""
+    if request.method not in UNSAFE_METHODS or not request.url.path.startswith("/api/"):
+        return True
+    origin = request.headers.get("origin")
+    return origin is None or _origin_of(origin) in _allowed_origins()
 
 
 def _warm_up_local_engine() -> None:
@@ -37,24 +63,27 @@ def _warm_up_local_engine() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    # create_all plus new nullable columns is enough while every schema change is additive; switch to Alembic
-    # migrations before one isn't.
-    Base.metadata.create_all(engine)
-    add_new_columns(engine)
-    with SessionLocal() as db:
-        if settings.seed_demo_data:
-            seed_if_empty(db)
-        bootstrap_accounts(db)
+    # The schema is changed only by migrations, run as a deploy step (`alembic upgrade head`, see README), never by
+    # the app: a server never alters its own database, and several workers never race to migrate it.
+    problem = schema_problem(engine)
+    if problem:
+        raise RuntimeError(problem)
+    if settings.seed_demo_data:
+        with SessionLocal() as db:
+            seed_if_empty(db)  # every start, but it only ever writes to an empty database
     if effective_engine() != "rules":
         threading.Thread(target=_warm_up_local_engine, name="engine-warm-up", daemon=True).start()
+    cleanup = CleanupWorker(settings.cleanup_interval_hours)
+    cleanup.start()
     yield
+    cleanup.stop()
 
 
 def create_app() -> FastAPI:
     # The interactive docs map every route for an attacker, so production doesn't serve them.
     docs = not settings.is_production
     app = FastAPI(
-        title="TechParity AI - Audit Suite API",
+        title="Skora API",
         version="2.0.0",
         lifespan=lifespan,
         docs_url="/docs" if docs else None,
@@ -64,11 +93,18 @@ def create_app() -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
+        allow_credentials=True,  # the session cookie
         allow_methods=["*"],
-        allow_headers=["Authorization", "Content-Type"],
+        allow_headers=["Content-Type"],
     )
-    for module in (auth, audits, admin, help, tools, triage, talent, resumes, jobs, hiring):
+    for module in (auth, sso, audits, admin, help, tools, triage, talent, resumes, jobs, hiring, openings):
         app.include_router(module.router)
+
+    @app.middleware("http")
+    async def origin_check(request: Request, call_next):
+        if not _origin_allowed(request):
+            return JSONResponse({"detail": "Cross-site request refused"}, status_code=status.HTTP_403_FORBIDDEN)
+        return await call_next(request)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):

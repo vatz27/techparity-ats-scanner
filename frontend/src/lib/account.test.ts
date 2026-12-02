@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { dateInputValue, daysLeft, endOfDayIso, money, phoneText } from "./account";
+import { dateInputValue, daysLeft, endOfDayIso, initials, money, phoneText } from "./account";
 
 describe("account helpers", () => {
   const now = new Date("2026-11-27T10:00:00Z");
@@ -26,5 +26,15 @@ describe("account helpers", () => {
   it("formats prices and survives an unknown currency", () => {
     expect(money(9, "USD")).toMatch(/9/);
     expect(money(9, "ZZZ")).toMatch(/9/);
+  });
+});
+
+describe("initials", () => {
+  it("takes the first and last name's initials, or the email's first letter", () => {
+    expect(initials("Alex Mercer")).toBe("AM");
+    expect(initials("  asha  devi rao ")).toBe("AR");
+    expect(initials("sarah")).toBe("S");
+    expect(initials("", "j.doe@enterprise.com")).toBe("J");
+    expect(initials(null)).toBe("?");
   });
 });

@@ -1,19 +1,64 @@
-import { Fragment, useCallback, useEffect, useState } from "react";
+import { Briefcase, ChevronDown, Columns3, FileSearch, MapPin, Pencil, Plus, Star, Target, Trash2, UsersRound } from "lucide-react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/Layout";
-import { Modal, fmtD, tone } from "@/components/pv";
+import { fmtD, tone } from "@/components/pv";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
+import { IconAction } from "@/components/ui/icon-action";
+import { FilterBar, Pagination, popoverPanel } from "@/components/ui/page";
+import {
+  Badge,
+  Card,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  Checkbox,
+  Label,
+  SearchInput,
+  Select,
+  StatCard,
+  StatusChip,
+  type BadgeTone,
+} from "@/components/ui/primitives";
+import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { errorMessage } from "@/lib/api";
-import { DEFAULT_COLUMNS, EXTRA_COLUMNS, hiringStats, jdPreview, parseColumnPrefs, visibleColumns, type ColumnPrefs, type ExtraColumn } from "@/lib/hiring";
+import {
+  DEFAULT_COLUMNS,
+  EXTRA_COLUMNS,
+  hiringStats,
+  jdPreview,
+  jobStatusLabel,
+  parseColumnPrefs,
+  postingNote,
+  visibleColumns,
+  type ColumnPrefs,
+  type ExtraColumn,
+} from "@/lib/hiring";
 import { hiringApi } from "@/lib/hiringApi";
-import type { HiringJob } from "@/lib/hiringTypes";
+import { JOB_STATUSES, type HiringJob } from "@/lib/hiringTypes";
 import { useTalent } from "@/store/talent";
 
 const COLS_KEY = "techparity-hiring-columns";
 
-/** Preview STATUS_TONE. */
-export const STATUS_CLASS: Record<string, string> = { Draft: "", Open: "b-good", "In Progress": "b-cyan", Completed: "b-indigo" };
+/** Chip tone per shown status (lib/hiring jobStatusLabel). */
+export const STATUS_TONE: Record<string, BadgeTone> = { Draft: "neutral", Open: "success", "In Progress": "info", Completed: "primary", Expired: "warning" };
+
+/** Status filter options: every shown status (lib/hiring jobStatusLabel adds Expired). */
+const STATUS_FILTERS = [...JOB_STATUSES, "Expired"] as const;
+const PAGE_SIZE = 10;
+
+/** Jobs matching the status filter ("" = all) and the search text (role, client or location). */
+export function filterJobs(jobs: HiringJob[], status: string, query: string): HiringJob[] {
+  const q = query.trim().toLowerCase();
+  return jobs.filter(
+    (j) => (!status || jobStatusLabel(j) === status) && (!q || [j.role, j.client ?? "", j.location].some((v) => v.toLowerCase().includes(q))),
+  );
+}
+
+const dash = <span className="text-faint">–</span>;
 
 function readCols(): ColumnPrefs {
   try {
@@ -26,43 +71,35 @@ function readCols(): ColumnPrefs {
 function extraCell(col: ExtraColumn, j: HiringJob) {
   switch (col) {
     case "ranked":
-      return <td className="num">{j.candidates}</td>;
+      return <TD>{j.ranked === null ? dash : j.ranked}</TD>;
     case "strong":
-      return (
-        <td>
-          <span className={`badge ${j.strong ? "b-good" : ""}`}>{j.strong}</span>
-        </td>
-      );
+      return <TD>{j.strong === null ? dash : <Badge tone={j.strong ? "success" : "neutral"}>{j.strong}</Badge>}</TD>;
     case "best":
       return (
-        <td>
-          {j.best_fit === null ? (
-            <span className="muted">–</span>
-          ) : (
-            <span className={`badge ${j.best_fit >= 80 ? "b-good" : j.best_fit >= 65 ? "b-indigo" : "b-fair"}`}>{j.best_fit}%</span>
-          )}
-        </td>
+        <TD>
+          {j.best_fit === null ? dash : <Badge tone={j.best_fit >= 80 ? "success" : j.best_fit >= 65 ? "primary" : "warning"}>{j.best_fit}%</Badge>}
+        </TD>
       );
     case "quality":
-      return <td>{j.quality === null ? <span className="muted">–</span> : <span className={`badge b-${tone(j.quality)}`}>{j.quality}/100</span>}</td>;
+      return <TD>{j.quality === null ? dash : <Badge tone={tone(j.quality)}>{j.quality}/100</Badge>}</TD>;
     case "updated":
-      return (
-        <td className="small muted" style={{ whiteSpace: "nowrap" }}>
-          {fmtD(j.updated_at)}
-        </td>
-      );
+      return <TD className="whitespace-nowrap text-muted">{fmtD(j.updated_at)}</TD>;
   }
 }
 
-/** Port of the preview's V.empdash, on live data. */
+/** Employer home: stats, then the jobs table with filters, optional columns and pagination. */
 export default function HiringDashboard() {
   const navigate = useNavigate();
   const { pool, loadPool } = useTalent();
   const [jobs, setJobs] = useState<HiringJob[]>([]);
   const [cols, setCols] = useState<ColumnPrefs>(readCols);
   const [colMenu, setColMenu] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
   const [jdMore, setJdMore] = useState<HiringJob | null>(null);
   const [del, setDel] = useState<HiringJob | null>(null);
+  const [status, setStatus] = useState("");
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
 
   const load = useCallback(() => {
     hiringApi.list().then(setJobs, (e) => toast.error(errorMessage(e)));
@@ -70,9 +107,31 @@ export default function HiringDashboard() {
   }, [loadPool]);
   useEffect(load, [load]);
 
+  // The Columns menu closes on an outside click or Escape.
+  useEffect(() => {
+    if (!colMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setColMenu(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setColMenu(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [colMenu]);
+
   const stats = hiringStats(jobs);
   const shortlisted = (pool?.resumes ?? []).filter((c) => c.status === "shortlisted").length;
   const extra = visibleColumns(cols);
+  const filtered = useMemo(() => filterJobs(jobs, status, query), [jobs, status, query]);
+  const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const current = Math.min(page, pages);
+  const rows = filtered.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE);
+  const filtering = !!status || !!query.trim();
 
   const setCol = (key: ExtraColumn, on: boolean) => {
     const next = { ...cols, [key]: on };
@@ -98,183 +157,218 @@ export default function HiringDashboard() {
 
   return (
     <>
-      <PageHeader
-        title="Hiring dashboard"
-        description="Your job descriptions and how the candidates in your pool rank against each one."
-        actions={
-          <Link className="btn cyan" to="/hiring/jobs/new">
-            ＋ New job opening
+      <PageHeader title="Hiring dashboard" description="Your job descriptions and how the candidates in your pool rank against each one." />
+      <div className="mb-6 grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+        <StatCard label="Open jobs" value={stats.openJobs} pastel="peach" icon={<Briefcase />} />
+        <StatCard label="Candidates in pool" value={pool?.total ?? 0} pastel="sky" icon={<UsersRound />} />
+        <StatCard
+          label="Strong fits, all jobs (80%+)"
+          value={stats.strongFits ?? "–"}
+          pastel="mint"
+          icon={<Target />}
+          hint="From each job's last Suggested profiles run; one person can count for several jobs"
+        />
+        <StatCard label="Shortlisted" value={shortlisted} pastel="butter" icon={<Star />} />
+      </div>
+
+      <FilterBar
+        action={
+          <Link className={buttonVariants()} to="/hiring/jobs/new">
+            <Plus aria-hidden />
+            New job opening
           </Link>
         }
-      />
-      <div className="g4" style={{ marginBottom: 16 }}>
-        {(
-          [
-            ["Open jobs", stats.openJobs, "#fff"],
-            ["Candidates in pool", pool?.total ?? 0, "#22d3ee"],
-            ["Strong matches (80%+)", stats.strong, "#34d399"],
-            ["Shortlisted", shortlisted, "#818cf8"],
-          ] as const
-        ).map(([l, v, c]) => (
-          <div className="stat" key={l}>
-            <span className="small muted">{l}</span>
-            <div className="v num" style={{ color: c }}>
-              {v}
-            </div>
-          </div>
-        ))}
-      </div>
-      <div className="card">
-        <div className="pad row between" style={{ paddingBottom: 0 }}>
-          <div>
-            <h2 className="ch">My jobs</h2>
-            <p className="cd">Each job keeps its JD and its ranked shortlist. Use 🎯 Talent Match to rank candidates for a job.</p>
-          </div>
-          <div className="menu">
-            <button type="button" className="btn sec sm" aria-expanded={colMenu} onClick={() => setColMenu((v) => !v)}>
-              ⚙ Columns ▾
-            </button>
-            {colMenu && (
-              <div className="menu-l" style={{ minWidth: 220, padding: 10 }}>
-                {EXTRA_COLUMNS.map((c) => (
-                  <label className="sw" style={{ padding: "5px 4px" }} key={c.key}>
-                    <input type="checkbox" checked={cols[c.key]} onChange={(e) => setCol(c.key, e.target.checked)} />
-                    {c.label}
-                  </label>
-                ))}
-                <p className="xs muted" style={{ margin: "6px 4px 0" }}>
-                  Role, location, status, JD and actions are always shown.
-                </p>
-              </div>
-            )}
-          </div>
+      >
+        <div className="flex items-center gap-2">
+          <Label htmlFor="job-status" className="whitespace-nowrap">
+            Status:
+          </Label>
+          <Select
+            id="job-status"
+            className="flex-1 sm:w-44 sm:flex-none"
+            value={status}
+            onChange={(e) => {
+              setStatus(e.target.value);
+              setPage(1);
+            }}
+          >
+            <option value="">All statuses</option>
+            {STATUS_FILTERS.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </Select>
         </div>
-        <div className="sx pad">
-          <table className="tbl">
-            <thead>
-              <tr>
-                <th>Target role · client</th>
-                <th>Location</th>
-                <th>Status · expiry</th>
-                <th>Job description</th>
-                {extra.map((c) => (
-                  <th key={c.key}>{c.label}</th>
-                ))}
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {jobs.map((j) => {
-                const p = jdPreview(j.jd_text);
-                return (
-                  <tr key={j.id}>
-                    <td>
-                      <b style={{ color: "#fff" }}>{j.role}</b>
-                      <div className="xs muted">
-                        {j.client || "—"}
-                        {j.years ? ` · ${j.years}+ yrs` : ""}
-                      </div>
-                    </td>
-                    <td className="small">📍 {j.location}</td>
-                    <td style={{ whiteSpace: "nowrap" }}>
-                      <span className={`badge ${STATUS_CLASS[j.status] ?? ""}`}>{j.status}</span>
-                      <div className="xs muted" style={{ marginTop: 4 }}>
-                        {j.expiry_date ? `Expires ${fmtD(j.expiry_date)}` : "No expiry"}
-                      </div>
-                    </td>
-                    <td style={{ minWidth: 220, maxWidth: 340 }} className="small muted">
-                      {p.text}
-                      {p.more && (
-                        <>
-                          …{" "}
-                          <a
-                            href="#"
-                            onClick={(e) => {
-                              e.preventDefault();
-                              setJdMore(j);
-                            }}
-                          >
-                            more…
-                          </a>
-                        </>
-                      )}
-                    </td>
-                    {extra.map((c) => (
-                      <Fragment key={c.key}>{extraCell(c.key, j)}</Fragment>
-                    ))}
-                    <td>
-                      <div className="row" style={{ gap: 4, flexWrap: "nowrap" }}>
-                        <Link className="btn cyan sm ic" to={`/hire?job=${j.id}`} title="Talent Match: rank candidates for this job" aria-label="Talent Match">
-                          🎯
-                        </Link>
-                        <Link className="btn sec sm ic" to={`/hire/candidates?job=${j.id}`} title="View candidates" aria-label="View candidates">
-                          👥<span className="xs">{j.candidates}</span>
-                        </Link>
-                        <Link className="btn sec sm ic" to={`/hiring/jobs/${j.id}/review`} title="Review JD" aria-label="Review JD">
-                          📝
-                        </Link>
-                        <Link className="btn sec sm ic" to={`/hiring/jobs/${j.id}/edit`} title="Edit job" aria-label="Edit job">
-                          ✎
-                        </Link>
-                        <button type="button" className="btn ghost sm ic" title="Delete job" aria-label="Delete job" style={{ color: "var(--poor)" }} onClick={() => setDel(j)}>
-                          🗑
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-              {jobs.length === 0 && (
-                <tr>
-                  <td colSpan={10} className="muted" style={{ textAlign: "center", padding: 24 }}>
-                    No jobs yet. <Link to="/hiring/jobs/new">Create a job opening</Link>.
-                  </td>
-                </tr>
+        <SearchInput
+          className="w-full sm:w-72"
+          aria-label="Search jobs"
+          placeholder="Search role, client or location…"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setPage(1);
+          }}
+        />
+      </FilterBar>
+
+      <Card>
+        <CardHeader
+          actions={
+            <div className="relative" ref={menuRef}>
+              <Button variant="secondary" size="sm" aria-expanded={colMenu} onClick={() => setColMenu((v) => !v)}>
+                <Columns3 aria-hidden />
+                Columns
+                <ChevronDown aria-hidden />
+              </Button>
+              {colMenu && (
+                <div className={`${popoverPanel} w-60 space-y-1 p-3`}>
+                  {EXTRA_COLUMNS.map((c) => (
+                    <Checkbox key={c.key} className="w-full py-1" label={c.label} checked={cols[c.key]} onChange={(e) => setCol(c.key, e.target.checked)} />
+                  ))}
+                  <p className="pt-1 text-xs text-muted">Role, location, status, JD and actions are always shown.</p>
+                </div>
               )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <Modal open={!!jdMore} onClose={() => setJdMore(null)}>
-        {jdMore && (
-          <>
-            <h3>{jdMore.role}</h3>
-            <p className="cd">{[jdMore.client, jdMore.location].filter(Boolean).join(" · ")}</p>
-            <div className="entry small" style={{ marginTop: 12, whiteSpace: "pre-wrap", lineHeight: 1.7 }}>
-              {jdMore.jd_text}
             </div>
-            <div className="row end" style={{ marginTop: 16 }}>
-              <button type="button" className="btn out" onClick={() => setJdMore(null)}>
-                Close
-              </button>
-              <button type="button" className="btn" onClick={() => navigate(`/hiring/jobs/${jdMore.id}/edit`)}>
-                ✎ Edit job
-              </button>
-            </div>
-          </>
-        )}
-      </Modal>
-
-      <Modal open={!!del} onClose={() => setDel(null)}>
-        {del && (
-          <>
-            <h3>Delete "{del.role}"?</h3>
-            <p className="cd">
-              This removes the job, its JD review and its ranked shortlist. The {del.candidates} candidate{del.candidates === 1 ? "" : "s"} linked to it stay in
-              your candidate pool. This can't be undone.
+          }
+        >
+          <CardTitle>My jobs</CardTitle>
+          <CardDescription>
+            Each job keeps its JD and the counts from its last Suggested profiles run. Use Talent Match to rank your pool for a job; match results aren't saved.
+          </CardDescription>
+        </CardHeader>
+        <Table className="min-w-[980px]">
+          <THead>
+            <tr>
+              <TH>Target role · client</TH>
+              <TH>Location</TH>
+              <TH>Status · expiry</TH>
+              <TH>Applicants</TH>
+              <TH>Job description</TH>
+              {extra.map((c) => (
+                <TH key={c.key}>{c.label}</TH>
+              ))}
+              <TH className="text-right">Actions</TH>
+            </tr>
+          </THead>
+          <TBody>
+            {rows.map((j) => {
+              const p = jdPreview(j.jd_text);
+              const label = jobStatusLabel(j);
+              return (
+                <TR key={j.id}>
+                  <TD>
+                    <div className="font-semibold text-fg">{j.role}</div>
+                    <div className="text-xs text-muted">
+                      {j.client || "—"}
+                      {j.years ? ` · ${j.years}+ yrs` : ""}
+                    </div>
+                  </TD>
+                  <TD>
+                    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                      <MapPin className="size-3.5 shrink-0 text-faint" aria-hidden />
+                      {j.location}
+                    </span>
+                  </TD>
+                  <TD className="whitespace-nowrap">
+                    <StatusChip tone={STATUS_TONE[label] ?? "neutral"}>{label}</StatusChip>
+                    <div className="mt-1 text-xs text-muted">{j.expiry_date ? `Expires ${fmtD(j.expiry_date)}` : "No expiry"}</div>
+                  </TD>
+                  <TD className="whitespace-nowrap" title="Job seekers who applied through Job openings">
+                    {j.posted ? <span className="font-semibold text-fg">{j.applicants}</span> : <span className="text-xs text-muted">{postingNote(j)}</span>}
+                  </TD>
+                  <TD className="min-w-[220px] max-w-[340px] text-muted">
+                    {p.text}
+                    {p.more && (
+                      <>
+                        …{" "}
+                        <button type="button" className="font-medium text-link hover:underline" onClick={() => setJdMore(j)}>
+                          more…
+                        </button>
+                      </>
+                    )}
+                  </TD>
+                  {extra.map((c) => (
+                    <Fragment key={c.key}>{extraCell(c.key, j)}</Fragment>
+                  ))}
+                  <TD>
+                    <div className="flex flex-nowrap items-center justify-end gap-0.5">
+                      <IconAction to={`/hire?job=${j.id}`} label="Talent Match: rank candidates for this job" tone="primary" icon={<Target aria-hidden />} />
+                      <IconAction to={`/hire/candidates?job=${j.id}`} label="View candidates" icon={<UsersRound aria-hidden />} extra={j.candidates} />
+                      <IconAction to={`/hiring/jobs/${j.id}/review`} label="Review JD" icon={<FileSearch aria-hidden />} />
+                      <IconAction to={`/hiring/jobs/${j.id}/edit`} label="Edit job" icon={<Pencil aria-hidden />} />
+                      <IconAction onClick={() => setDel(j)} label="Delete job" tone="danger" align="end" icon={<Trash2 aria-hidden />} />
+                    </div>
+                  </TD>
+                </TR>
+              );
+            })}
+            {rows.length === 0 && (
+              <tr>
+                <TD colSpan={11} className="py-10 text-center text-muted">
+                  {jobs.length === 0 ? (
+                    <>
+                      No jobs yet. <Link to="/hiring/jobs/new">Create a job opening</Link>.
+                    </>
+                  ) : (
+                    "No jobs match these filters."
+                  )}
+                </TD>
+              </tr>
+            )}
+          </TBody>
+        </Table>
+        {filtered.length > PAGE_SIZE && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3">
+            <p className="text-xs text-muted tabular-nums">
+              Showing {(current - 1) * PAGE_SIZE + 1}–{Math.min(current * PAGE_SIZE, filtered.length)} of {filtered.length} jobs
+              {filtering ? " (filtered)" : ""}
             </p>
-            <div className="row end" style={{ marginTop: 16 }}>
-              <button type="button" className="btn out" onClick={() => setDel(null)}>
-                Cancel
-              </button>
-              <button type="button" className="btn danger" onClick={() => void doDel()}>
-                Delete job
-              </button>
-            </div>
-          </>
+            <Pagination page={current} pages={pages} onChange={setPage} label="Jobs pages" />
+          </div>
         )}
-      </Modal>
+      </Card>
+
+      <Dialog
+        open={!!jdMore}
+        onClose={() => setJdMore(null)}
+        title={jdMore?.role ?? ""}
+        description={jdMore ? [jdMore.client, jdMore.location].filter(Boolean).join(" · ") : undefined}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setJdMore(null)}>
+              Close
+            </Button>
+            <Button onClick={() => jdMore && navigate(`/hiring/jobs/${jdMore.id}/edit`)}>
+              <Pencil aria-hidden />
+              Edit job
+            </Button>
+          </>
+        }
+      >
+        {jdMore && <div className="whitespace-pre-wrap text-sm leading-relaxed text-body">{jdMore.jd_text}</div>}
+      </Dialog>
+
+      <Dialog
+        open={!!del}
+        onClose={() => setDel(null)}
+        title={del ? `Delete "${del.role}"?` : "Delete job?"}
+        description={
+          del
+            ? `This removes the job and its job description. The ${del.candidates} candidate${del.candidates === 1 ? "" : "s"} linked to it stay in your candidate pool, no longer linked to a job. This can't be undone.`
+            : undefined
+        }
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setDel(null)}>
+              Cancel
+            </Button>
+            <Button variant="destructive" onClick={() => void doDel()}>
+              Delete job
+            </Button>
+          </>
+        }
+      />
     </>
   );
 }

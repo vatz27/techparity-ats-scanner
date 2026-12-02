@@ -13,8 +13,25 @@ type Message =
 
 const STARTERS = ["How is my score calculated?", "Why is my ATS score low?", "How do I improve my match?", "What happens when my trial ends?"];
 
-/** The help chatbot: a floating button that opens a small chat answering questions about the app. */
-export function HelpChat() {
+/** Pages with a sticky right rail from xl up (the audit report's score and "On this page" links). */
+export function hasRightRail(pathname: string): boolean {
+  return /^\/audits\/\d+\/?$/.test(pathname);
+}
+
+/** Where the content area starts from xl up: after the open sidebar, the collapsed one, or at the page edge. */
+export type ContentStart = "sidebar" | "collapsed" | "edge";
+
+// From xl up on a right-rail page the button moves to the content area's bottom-left, 0.5rem in from the sidebar: in
+// the 2rem page gutter and a card's padding, so it covers neither the rail nor the text.
+const LEFT_DOCK: Record<ContentStart, string> = {
+  sidebar: "xl:left-[16.5rem]",
+  collapsed: "xl:left-[4.5rem]",
+  edge: "xl:left-2",
+};
+
+/** The help chatbot: a floating button that opens a small chat answering questions about the app. On a page with a
+ * right rail (`avoidRail`) it docks bottom-left of the content from xl up, and is smaller, so the rail stays clear. */
+export function HelpChat({ avoidRail = false, contentStart = "edge" }: { avoidRail?: boolean; contentStart?: ContentStart } = {}) {
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -57,24 +74,31 @@ export function HelpChat() {
   };
 
   return (
-    <div className="no-print fixed bottom-4 right-4 z-50 flex flex-col items-end gap-3 sm:bottom-6 sm:right-6">
+    // On a phone the button is a slim tab on the screen's right edge, inside the page gutter and card padding, so it
+    // never sits on a value at the end of a row ("Must-haves met 9 / 12"). From sm up it is the usual round button.
+    <div
+      className={cn(
+        "no-print fixed bottom-6 right-0 z-50 flex flex-col items-end gap-3 sm:right-6",
+        avoidRail && `xl:right-auto xl:items-start ${LEFT_DOCK[contentStart]}`,
+      )}
+    >
       {open && (
         <section
           aria-label="Help assistant"
-          className="flex h-[min(560px,calc(100vh-7rem))] w-[min(380px,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl"
+          className="mr-4 flex h-[min(560px,calc(100vh-7rem))] w-[min(380px,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-pop sm:mr-0"
         >
-          <header className="flex items-center justify-between gap-2 border-b border-slate-800 px-4 py-3">
-            <p className="flex items-center gap-2 font-semibold text-white">
-              <Bot className="size-5 text-indigo-300" aria-hidden />
-              TechParity help
+          <header className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
+            <p className="flex items-center gap-2 font-semibold text-fg">
+              <Bot className="size-5 text-link" aria-hidden />
+              Skora help
             </p>
-            <Button variant="ghost" size="icon" aria-label="Close help" onClick={() => setOpen(false)}>
+            <Button variant="ghost" size="icon-sm" aria-label="Close help" onClick={() => setOpen(false)}>
               <X />
             </Button>
           </header>
           <div className="flex-1 space-y-3 overflow-y-auto p-4 text-sm" aria-live="polite">
-            <p className="rounded-lg bg-slate-800/70 p-3 text-slate-200">
-              Hi! Ask me anything about TechParity: how scoring works, what a section of the report means, your trial or
+            <p className="rounded-lg bg-subtle p-3 text-body">
+              Hi! Ask me anything about Skora: how scoring works, what a section of the report means, your trial or
               membership.
             </p>
             {messages.length === 0 && (
@@ -84,7 +108,7 @@ export function HelpChat() {
                     key={q}
                     type="button"
                     onClick={() => ask(q)}
-                    className="rounded-full border border-slate-700 px-3 py-1 text-xs text-slate-300 hover:border-indigo-500 hover:text-white"
+                    className="rounded-full border border-line-strong px-3 py-1 text-xs text-body hover:border-primary hover:text-fg"
                   >
                     {q}
                   </button>
@@ -93,27 +117,27 @@ export function HelpChat() {
             )}
             {messages.map((m, i) =>
               m.from === "user" ? (
-                <p key={i} className="ml-8 rounded-lg bg-indigo-600 p-3 text-white">
+                <p key={i} className="ml-8 rounded-lg bg-primary p-3 text-primary-fg">
                   {m.text}
                 </p>
               ) : (
-                <div key={i} className="mr-4 space-y-2 rounded-lg bg-slate-800/70 p-3 text-slate-200">
-                  {m.answer && <p className="font-semibold text-white">{m.answer.title}</p>}
+                <div key={i} className="mr-4 space-y-2 rounded-lg bg-subtle p-3 text-body">
+                  {m.answer && <p className="font-semibold text-fg">{m.answer.title}</p>}
                   <p>{m.answer?.answer ?? m.text}</p>
                   {m.answer?.link && (
-                    <Link to={m.answer.link} className="inline-block font-semibold text-indigo-300 hover:underline" onClick={() => setOpen(false)}>
+                    <Link to={m.answer.link} className="inline-block font-semibold text-link hover:underline" onClick={() => setOpen(false)}>
                       {m.answer.link_label ?? "Open"} →
                     </Link>
                   )}
                   {m.related.length > 0 && (
                     <div className="flex flex-wrap gap-1.5 pt-1">
-                      {m.answer && <span className="w-full text-xs text-slate-400">Related:</span>}
+                      {m.answer && <span className="w-full text-xs text-muted">Related:</span>}
                       {m.related.map((r) => (
                         <button
                           key={r.title}
                           type="button"
                           onClick={() => ask(r.title)}
-                          className="rounded-full border border-slate-600 px-2.5 py-0.5 text-xs text-slate-300 hover:border-indigo-500 hover:text-white"
+                          className="rounded-full border border-line-strong px-2.5 py-0.5 text-xs text-body hover:border-primary hover:text-fg"
                         >
                           {r.title}
                         </button>
@@ -123,10 +147,10 @@ export function HelpChat() {
                 </div>
               ),
             )}
-            {busy && <p className="mr-4 w-16 animate-pulse rounded-lg bg-slate-800/70 p-3 text-slate-400">…</p>}
+            {busy && <p className="mr-4 w-16 animate-pulse rounded-lg bg-subtle p-3 text-muted">…</p>}
             <div ref={end} />
           </div>
-          <form onSubmit={submit} className="flex gap-2 border-t border-slate-800 p-3">
+          <form onSubmit={submit} className="flex gap-2 border-t border-line p-3">
             <label htmlFor="help-question" className="sr-only">
               Your question
             </label>
@@ -137,9 +161,9 @@ export function HelpChat() {
               maxLength={500}
               onChange={(e) => setInput(e.target.value)}
               placeholder="Ask a question…"
-              className="h-10 flex-1 rounded-md border border-input bg-slate-950/70 px-3 text-sm text-slate-100 placeholder:text-slate-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="h-10 flex-1 rounded-lg border border-line-strong bg-surface px-3 text-sm text-fg placeholder:text-faint focus-visible:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/25"
             />
-            <Button type="submit" size="icon" aria-label="Send" disabled={!input.trim() || busy}>
+            <Button type="submit" size="icon" className="rounded-full" aria-label="Send" disabled={!input.trim() || busy}>
               <Send />
             </Button>
           </form>
@@ -151,11 +175,13 @@ export function HelpChat() {
         aria-label={open ? "Close help" : "Open help"}
         onClick={() => setOpen(!open)}
         className={cn(
-          "flex size-14 items-center justify-center rounded-full bg-indigo-600 text-white shadow-lg shadow-indigo-900/50 transition-transform hover:scale-105 " +
-            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+          "flex h-12 w-8 items-center justify-center rounded-l-full bg-primary text-primary-fg shadow-pop transition-colors hover:bg-primary-hover " +
+            "sm:size-14 sm:rounded-full " +
+            (avoidRail ? "xl:size-11 " : "") +
+            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-canvas",
         )}
       >
-        {open ? <X className="size-6" aria-hidden /> : <MessageCircleQuestion className="size-6" aria-hidden />}
+        {open ? <X className="size-5 sm:size-6" aria-hidden /> : <MessageCircleQuestion className="size-5 sm:size-6" aria-hidden />}
       </button>
     </div>
   );

@@ -1,22 +1,42 @@
+from collections.abc import Collection
 from datetime import UTC, date, datetime
 from enum import StrEnum
 
 from sqlalchemy import (
     JSON,
     Boolean,
+    CheckConstraint,
     Date,
-    DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
     UniqueConstraint,
+    false,
     select,
+    true,
+    update,
 )
 from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 
-from app.db import Base
+from app.db import Base, UTCDateTime
+
+# The allowed values of each string "enum" column, enforced by a CHECK constraint. The API's Literal types must list
+# the same values (tests/test_schema.py checks they match).
+ROLES = ("admin", "user")
+RESUME_SOURCES = ("form", "upload", "paste", "linkedin", "sample", "copy")
+# "applied": a job seeker applied to one of the employer's posted jobs (Job openings).
+CANDIDATE_STATUSES = ("new", "applied", "shortlisted", "contacted", "interviewing", "rejected", "hired")
+JOB_STATUSES = ("Draft", "Open", "In Progress", "Completed")
+ANSWERS = ("yes", "some", "no")
+
+
+def one_of(column: str, values: tuple[str, ...], name: str) -> CheckConstraint:
+    """CHECK (column IN (...)): plain SQL, the same on SQLite and Postgres."""
+    allowed = ", ".join("'" + value.replace("'", "''") + "'" for value in values)
+    return CheckConstraint(f"{column} IN ({allowed})", name=name)
 
 
 def utcnow() -> datetime:
@@ -30,29 +50,30 @@ class Role(StrEnum):
 
 class User(Base):
     __tablename__ = "users"
+    __table_args__ = (one_of("role", ROLES, "ck_users_role"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(120))
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
-    password_hash: Mapped[str] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(16), default=Role.USER)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     target_role: Mapped[str | None] = mapped_column(String(160), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    # Added after launch, so nullable: add_new_columns can only add nullable columns to an existing table.
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
     phone_country_code: Mapped[str | None] = mapped_column(String(8), nullable=True)
     phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    is_member: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
-    # End of the free trial (registration + the configured trial days). None: no end date (accounts made before
-    # trials existed get one at startup, see backfill_accounts).
-    expiry_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # Talent Match (employer side) access, set by an admin. Admins are recruiters whatever this says.
-    recruiter_flag: Mapped[bool | None] = mapped_column("is_recruiter", Boolean, nullable=True, default=False)
-    # Job-seeker side (Application Hub, Resume builder). Accounts made before sides existed are backfilled to True at
-    # startup (bootstrap_accounts). Admins are job seekers whatever this says.
-    job_seeker_flag: Mapped[bool | None] = mapped_column("is_job_seeker", Boolean, nullable=True, default=True)
+    is_member: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # End of the free trial (registration + the configured trial days). None: no end date, an admin's choice.
+    expiry_date: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    # Profile picture from the sign-in provider, refreshed on every sign-in. None: no picture.
+    avatar_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    # Talent Match (employer side) access, set by an admin. Admins are recruiters whatever this says (is_recruiter).
+    recruiter_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # Job-seeker side (Application Hub, Resume builder). Admins are job seekers whatever this says (is_job_seeker).
+    job_seeker_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
 
     audits: Mapped[list["Audit"]] = relationship(back_populates="owner", cascade="all, delete-orphan")
+    sessions: Mapped[list["UserSession"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+    identities: Mapped[list["UserIdentity"]] = relationship(back_populates="user", cascade="all, delete-orphan")
     talent_resumes: Mapped[list["TalentResume"]] = relationship(cascade="all, delete-orphan", passive_deletes=True)
     resumes: Mapped[list["Resume"]] = relationship(back_populates="owner", cascade="all, delete-orphan")
     hiring_jobs: Mapped[list["HiringJob"]] = relationship(cascade="all, delete-orphan")
@@ -63,18 +84,11 @@ class User(Base):
 
     @property
     def is_recruiter(self) -> bool:
-        return self.is_admin or bool(self.recruiter_flag)
+        return self.is_admin or self.recruiter_enabled
 
     @property
     def is_job_seeker(self) -> bool:
-        return self.is_admin or self.job_seeker_flag is not False
-
-    @property
-    def expires_at(self) -> datetime | None:
-        # SQLite drops the timezone on read; stored times are UTC.
-        if self.expiry_date is None:
-            return None
-        return self.expiry_date if self.expiry_date.tzinfo else self.expiry_date.replace(tzinfo=UTC)
+        return self.is_admin or self.job_seeker_enabled
 
     @property
     def access(self) -> str:
@@ -83,7 +97,7 @@ class User(Base):
             return "admin"
         if self.is_member:
             return "member"
-        if self.expires_at is None or self.expires_at >= utcnow():
+        if self.expiry_date is None or self.expiry_date >= utcnow():
             return "trial"
         return "expired"
 
@@ -100,20 +114,23 @@ class AppSetting(Base):
 
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     value: Mapped[dict | list | str | int | float | bool | None] = mapped_column(JSON, nullable=True)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)
 
 
 class Audit(Base):
     __tablename__ = "audits"
+    # Dashboards list one owner's audits, newest first.
+    __table_args__ = (Index("ix_audits_owner_id_updated_at", "owner_id", "updated_at"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     owner_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     title: Mapped[str] = mapped_column(String(200))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
-    # The Resume builder resume this audit scans, if any. Deleting the resume deletes its audits (routers/resumes.py).
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)
+    # The Resume builder resume this audit scans, if any. Deleting the resume deletes its audits (routers/resumes.py);
+    # the database only unlinks them, should a resume ever go some other way.
     resume_id: Mapped[int | None] = mapped_column(
-        ForeignKey("resumes.id", ondelete="SET NULL"), nullable=True, index=True
+        ForeignKey("resumes.id", ondelete="SET NULL", name="fk_audits_resume_id_resumes"), nullable=True, index=True
     )
 
     owner: Mapped[User] = relationship(back_populates="audits")
@@ -141,8 +158,9 @@ class AuditVersion(Base):
     resume_text: Mapped[str] = mapped_column(Text)
     metrics: Mapped[dict] = mapped_column(JSON)
     # The line edits that made this version, each with its source (checkin, bridge); None for scans and Auto-Merge.
-    changes: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # none_as_null: None is stored as SQL NULL, not the JSON text 'null'.
+    changes: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
     audit: Mapped[Audit] = relationship(back_populates="versions")
 
@@ -155,14 +173,17 @@ class SkillAnswer(Base):
     """Skill Check-in: the user's answer to "Have you done this?" for one requirement of an audit."""
 
     __tablename__ = "skill_answers"
-    __table_args__ = (UniqueConstraint("audit_id", "requirement_id", name="uq_skill_answer_requirement"),)
+    __table_args__ = (
+        UniqueConstraint("audit_id", "requirement_id", name="uq_skill_answer_requirement"),
+        one_of("answer", ANSWERS, "ck_skill_answers_answer"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     audit_id: Mapped[int] = mapped_column(ForeignKey("audits.id", ondelete="CASCADE"), index=True)
     requirement_id: Mapped[str] = mapped_column(String(16))
     label: Mapped[str] = mapped_column(String(200))
     answer: Mapped[str] = mapped_column(String(8))  # yes, some or no
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
 class AiCache(Base):
@@ -173,7 +194,8 @@ class AiCache(Base):
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     kind: Mapped[str] = mapped_column(String(32))
     payload: Mapped[dict] = mapped_column(JSON)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Indexed for the daily cleanup, which deletes old rows (app/cleanup.py).
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
 
 
 class TalentResume(Base):
@@ -181,7 +203,10 @@ class TalentResume(Base):
     after the retention period. Only text is kept: never a photo or date of birth."""
 
     __tablename__ = "talent_resumes"
-    __table_args__ = (UniqueConstraint("owner_id", "email", name="uq_talent_owner_email"),)
+    __table_args__ = (
+        UniqueConstraint("owner_id", "email", name="uq_talent_owner_email"),
+        one_of("status", CANDIDATE_STATUSES, "ck_talent_resumes_status"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     owner_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
@@ -194,9 +219,9 @@ class TalentResume(Base):
     total_years: Mapped[float] = mapped_column(Float, default=0.0)
     status: Mapped[str] = mapped_column(String(16), default="new")
     notes: Mapped[str] = mapped_column(Text, default="")
-    consent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    consent_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime(), index=True)
     # The hiring job this person was contacted for (Hiring Hub email), if any.
     job_id: Mapped[int | None] = mapped_column(
         ForeignKey("hiring_jobs.id", ondelete="SET NULL"), nullable=True, index=True
@@ -214,6 +239,10 @@ class Resume(Base):
     completeness are recomputed from it on every save."""
 
     __tablename__ = "resumes"
+    __table_args__ = (
+        one_of("source", RESUME_SOURCES, "ck_resumes_source"),
+        Index("ix_resumes_owner_id_updated_at", "owner_id", "updated_at"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     owner_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
@@ -225,10 +254,10 @@ class Resume(Base):
     data: Mapped[dict] = mapped_column(JSON)
     ats_score: Mapped[int] = mapped_column(Integer, default=0)
     completeness: Mapped[int] = mapped_column(Integer, default=0)
-    # Employers on TechParity may see this resume in Suggested profiles only while this is true.
+    # Employers on Skora may see this resume in Suggested profiles only while this is true.
     open_to_employers: Mapped[bool] = mapped_column(Boolean, default=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
     owner: Mapped[User] = relationship(back_populates="resumes")
 
@@ -237,6 +266,10 @@ class HiringJob(Base):
     """An employer's job opening (Hiring dashboard). Private to its owner."""
 
     __tablename__ = "hiring_jobs"
+    __table_args__ = (
+        one_of("status", JOB_STATUSES, "ck_hiring_jobs_status"),
+        Index("ix_hiring_jobs_owner_id_updated_at", "owner_id", "updated_at"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     owner_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
@@ -253,16 +286,52 @@ class HiringJob(Base):
     jd_text: Mapped[str] = mapped_column(Text, default="")
     enhanced: Mapped[bool] = mapped_column(Boolean, default=False)
     quality: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    # From the last Suggested profiles run.
+    # From the last Suggested profiles run; cleared when the JD or the owner's pool changes (clear_profile_stats).
     ranked: Mapped[int | None] = mapped_column(Integer, nullable=True)
     strong: Mapped[int | None] = mapped_column(Integer, nullable=True)
     best_fit: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    # Job openings (job-seeker side): an Open, unexpired job shows to job seekers only while `posted` is true; with
+    # `show_company` off they see "Confidential company" instead of the client or the employer's name.
+    posted: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    show_company: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
 
     @property
     def location(self) -> str:
         return f"{self.city.strip()}, {self.country}" if self.city and self.city.strip() else self.country
+
+    def forget_profile_stats(self) -> None:
+        """The last Suggested profiles numbers no longer describe this job (its JD or its owner's pool changed)."""
+        self.ranked = self.strong = self.best_fit = None
+
+
+class JobApplication(Base):
+    """A job seeker's application to a posted job (Job openings). The resume they chose is copied into the
+    employer's candidate pool as `talent_resume`; this row remembers the application itself, one per seeker and job."""
+
+    __tablename__ = "job_applications"
+    __table_args__ = (UniqueConstraint("job_id", "user_id", name="uq_job_applications_job_user"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("hiring_jobs.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    resume_id: Mapped[int | None] = mapped_column(ForeignKey("resumes.id", ondelete="SET NULL"), nullable=True)
+    talent_resume_id: Mapped[int | None] = mapped_column(
+        ForeignKey("talent_resumes.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+def clear_profile_stats(db: Session, owner_ids: Collection[int]) -> None:
+    """Forgets the Suggested profiles numbers of these owners' jobs, whose pools changed, so the Hiring dashboard
+    never adds up stale counts. The next Suggested profiles run sets them again."""
+    if owner_ids:
+        db.execute(
+            update(HiringJob)
+            .where(HiringJob.owner_id.in_(list(owner_ids)))
+            .values(ranked=None, strong=None, best_fit=None)
+        )
 
 
 def find_user_by_email(db: Session, email: str) -> User | None:
@@ -280,3 +349,48 @@ def list_audits(db: Session, owner_id: int | None) -> list[Audit]:
     if owner_id is not None:
         query = query.where(Audit.owner_id == owner_id)
     return list(db.scalars(query))
+
+
+class UserSession(Base):
+    """One signed-in browser. Only the SHA-256 of the cookie token is stored; see app/sessions.py."""
+
+    __tablename__ = "user_sessions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    # Indexed for the daily cleanup of expired sessions (app/cleanup.py).
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime(), index=True)
+    last_seen_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    user_agent: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    user: Mapped[User] = relationship(back_populates="sessions")
+
+
+class UserIdentity(Base):
+    """A sign-in provider account (Google today) linked to a user. One user can have several; (provider, subject)
+    is the provider's stable id for the account, so a changed email at the provider still finds the same user."""
+
+    __tablename__ = "user_identities"
+    __table_args__ = (UniqueConstraint("provider", "subject", name="uq_user_identity_provider_subject"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    provider: Mapped[str] = mapped_column(String(32))
+    subject: Mapped[str] = mapped_column(String(255))
+    # The email the provider verified at the last sign-in.
+    email: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    last_login_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+    user: Mapped[User] = relationship(back_populates="identities")
+
+
+def find_identity(db: Session, provider: str, subject: str) -> UserIdentity | None:
+    return db.scalar(select(UserIdentity).where(UserIdentity.provider == provider, UserIdentity.subject == subject))
+
+
+def has_identity(db: Session, user_id: int) -> bool:
+    return db.scalar(select(UserIdentity.id).where(UserIdentity.user_id == user_id).limit(1)) is not None

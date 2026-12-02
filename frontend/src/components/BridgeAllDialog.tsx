@@ -13,9 +13,9 @@ export const MAX_BRIDGES_AT_ONCE = 10;
 export function BridgeDiff({ bridge }: { bridge: Bridge }) {
   return (
     <span className="block space-y-1">
-      <del className="block font-mono text-xs text-rose-200/80 decoration-rose-400/60">{bridge.old}</del>
-      <ins className="block font-mono text-xs text-emerald-200 no-underline">{bridge.new}</ins>
-      <span className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
+      <del className="block font-mono text-xs text-danger-fg decoration-danger/60">{bridge.old}</del>
+      <ins className="block font-mono text-xs text-success-fg no-underline">{bridge.new}</ins>
+      <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
         <Badge tone="cyan">{BRIDGE_SOURCE[bridge.source]}</Badge>
         {bridge.why}
       </span>
@@ -68,16 +68,16 @@ export function BridgeAllDialog({
       <ul className="space-y-3" aria-label="Suggested rewording">
         {shown.map((bridge) => (
           <li key={bridge.requirement_id}>
-            <label className="flex gap-3 rounded-md border border-slate-800 p-3">
+            <label className="flex gap-3 rounded-lg border border-line p-3">
               <input
                 type="checkbox"
-                className="mt-0.5 size-4 shrink-0 accent-indigo-500"
+                className="mt-0.5 size-4 shrink-0 accent-[rgb(var(--tp-primary))]"
                 checked={selected.has(bridge.requirement_id)}
                 onChange={() => toggle(bridge.requirement_id)}
               />
               <span className="min-w-0 space-y-1.5">
-                <span className="block text-sm font-semibold text-white">
-                  {labelOf(bridge)} <span className="font-normal text-slate-500">· line {bridge.line + 1}</span>
+                <span className="block text-sm font-semibold text-fg">
+                  {labelOf(bridge)} <span className="font-normal text-muted">· line {bridge.line + 1}</span>
                 </span>
                 <BridgeDiff bridge={bridge} />
               </span>
@@ -86,7 +86,7 @@ export function BridgeAllDialog({
         ))}
       </ul>
       {bridges.length > shown.length && (
-        <p className="pt-3 text-xs text-slate-400">
+        <p className="pt-3 text-xs text-muted">
           Showing the first {MAX_BRIDGES_AT_ONCE} of {bridges.length}. The rest are offered again after the rescan.
         </p>
       )}

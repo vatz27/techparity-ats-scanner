@@ -53,7 +53,7 @@ class TestCreateAndRead:
     def test_admin_has_full_access_to_other_users_audits(self, client, admin_headers, user_headers):
         audit_id = new_audit(client, user_headers)["id"]
         assert client.get(f"/api/audits/{audit_id}", headers=admin_headers).status_code == 200
-        assert client.post(f"/api/audits/{audit_id}/rescan", headers=admin_headers).status_code == 200
+        assert client.post(f"/api/audits/{audit_id}/auto-merge", headers=admin_headers).status_code == 200
         assert client.get(f"/api/audits/{audit_id}", headers=user_headers).json()["versions"][-1]["label"] == "v1.1"
         assert client.delete(f"/api/audits/{audit_id}", headers=admin_headers).status_code == 204
         assert client.get(f"/api/audits/{audit_id}", headers=user_headers).status_code == 404
@@ -122,7 +122,10 @@ class TestLimits:
     def test_daily_scan_quota_covers_create_rescan_and_merge(self, client, user_headers, admin_headers, monkeypatch):
         monkeypatch.setattr("app.limits.settings", replace(settings, daily_scan_quota=2))
         audit_id = new_audit(client, user_headers)["id"]
+        assert client.post(f"/api/audits/{audit_id}/auto-merge", headers=user_headers).status_code == 200
+        # A rescan that would repeat the latest version uses no quota; one with another engine does.
         assert client.post(f"/api/audits/{audit_id}/rescan", headers=user_headers).status_code == 200
+        monkeypatch.setattr("app.scanner.settings", replace(settings, scan_engine="semantic"))
         for action in ("rescan", "auto-merge"):
             response = client.post(f"/api/audits/{audit_id}/{action}", headers=user_headers)
             assert response.status_code == 429
@@ -134,10 +137,20 @@ class TestLimits:
         assert client.get(f"/api/audits/{audit_id}", headers=user_headers).status_code == 200
         new_audit(client, admin_headers)
 
+    def test_rescan_with_nothing_changed_makes_no_version(self, client, user_headers, monkeypatch):
+        """Bug: the same text, JD and engine scanned again added an identical version and used scan quota."""
+        audit_id = new_audit(client, user_headers)["id"]
+        monkeypatch.setattr("app.limits.settings", replace(settings, daily_scan_quota=1))
+        response = client.post(f"/api/audits/{audit_id}/rescan", headers=user_headers)
+        assert response.status_code == 200
+        assert response.json()["notice"].startswith("Nothing changed since v1.0")
+        assert [v["label"] for v in response.json()["versions"]] == ["v1.0"]
+
     def test_versions_per_audit_are_capped(self, client, user_headers, monkeypatch):
         monkeypatch.setattr("app.services.settings", replace(settings, max_versions_per_audit=2))
         audit_id = new_audit(client, user_headers)["id"]
-        assert client.post(f"/api/audits/{audit_id}/rescan", headers=user_headers).status_code == 200
+        assert client.post(f"/api/audits/{audit_id}/auto-merge", headers=user_headers).status_code == 200
+        monkeypatch.setattr("app.scanner.settings", replace(settings, scan_engine="semantic"))
         response = client.post(f"/api/audits/{audit_id}/rescan", headers=user_headers)
         assert response.status_code == 409
         assert "limit of 2 versions" in response.json()["detail"]
@@ -413,6 +426,15 @@ class TestSkillCheckIn:
         with SessionLocal() as db:
             assert db.query(SkillAnswer).count() == 0
 
+    def test_auto_merge_skips_a_no_answer(self, client, user_headers, monkeypatch):
+        audit = self.audit(client, user_headers, monkeypatch)
+        assert [t["id"] for t in audit["versions"][0]["metrics"]["missing"]] == ["R1"]
+        self.answer(client, user_headers, audit["id"], "no")
+        response = client.post(f"/api/audits/{audit['id']}/auto-merge", headers=user_headers)
+        assert response.status_code == 409
+        assert "haven't done" in response.json()["detail"]
+        assert len(client.get(f"/api/audits/{audit['id']}", headers=user_headers).json()["versions"]) == 1
+
     def test_bridge_versions_record_their_cause(self, client, user_headers, monkeypatch):
         monkeypatch.setattr("app.scanner.settings", replace(settings, scan_engine="semantic"))
         body = {"title": "Platform", "jd_text": TestEdits.JD, "resume_text": TestEdits.RESUME}
@@ -432,3 +454,8 @@ def test_times_read_back_from_the_database_are_utc(client, user_headers):
     fetched = client.get(f"/api/audits/{audit['id']}", headers=user_headers).json()
     assert fetched["created_at"].endswith(("Z", "+00:00"))
     assert fetched["versions"][0]["created_at"].endswith(("Z", "+00:00"))
+    # The dashboard shows updated_at: without an offset the browser reads it as local time.
+    assert fetched["updated_at"].endswith(("Z", "+00:00"))
+    [summary] = [a for a in client.get("/api/audits", headers=user_headers).json() if a["id"] == audit["id"]]
+    assert summary["updated_at"].endswith(("Z", "+00:00"))
+    assert summary["latest"]["created_at"].endswith(("Z", "+00:00"))

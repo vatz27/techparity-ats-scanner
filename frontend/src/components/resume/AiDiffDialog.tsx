@@ -1,10 +1,15 @@
+import { Info } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/primitives";
 import { errorMessage } from "@/lib/api";
 import { applyImprove, type ImproveDiff } from "@/lib/resumeData";
 import { resumeApi } from "@/lib/resumeApi";
 import type { ImproveKind, ResumeData } from "@/lib/resumeTypes";
+import { pastelCallout } from "@/lib/reportTone";
+import { cn } from "@/lib/utils";
 
 import { Modal } from "./ui";
 
@@ -29,47 +34,52 @@ export function AiDiffDialog({
   acceptLabel?: string;
 }) {
   return (
-    <Modal open={!!diff} onClose={onClose} label={diff?.title}>
+    <Modal
+      open={!!diff}
+      onClose={onClose}
+      size="lg"
+      title={diff?.title ?? "AI suggestion"}
+      titleExtra={diff && <Badge tone="primary">{diff.mode === "claude" ? "Claude" : "Built-in rules"}</Badge>}
+      description="Review the suggestion before applying it. Your numbers are kept exactly; AI never invents facts. Fill the [placeholders] or delete them before you send the resume."
+      footer={
+        diff && (
+          <>
+            <Button variant="secondary" onClick={onClose}>
+              Discard
+            </Button>
+            <Button loading={busy} onClick={() => onAccept(diff.next)}>
+              {busy ? "Saving…" : acceptLabel}
+            </Button>
+          </>
+        )
+      }
+    >
       {diff && (
         <>
-          <div className="row between">
-            <h3>✨ {diff.title}</h3>
-            <span className="badge b-indigo">{diff.mode === "claude" ? "Claude" : "Built-in rules"}</span>
-          </div>
-          <p className="cd">
-            Review the suggestion before applying it. Your numbers are kept exactly; AI never invents facts. Fill the [placeholders] or delete them before you
-            send the resume.
-          </p>
-          <div className="diff">
-            <div className="bf">
-              <b className="small">Before</b>
-              <ul>{diff.before.length ? diff.before.map((b, i) => <li key={i}>{b}</li>) : <li className="muted">(empty)</li>}</ul>
-            </div>
-            <div className="af">
-              <b className="small">Suggestion</b>
-              <ul>
-                {diff.after.map((b, i) => (
-                  <li key={i}>{b}</li>
-                ))}
-              </ul>
-            </div>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <DiffSide title="Before" tone="rose" items={diff.before} />
+            <DiffSide title="Suggestion" tone="mint" items={diff.after} />
           </div>
           {note && (
-            <div className="note" style={{ marginTop: 12 }}>
+            <p className={cn("mt-3 flex items-start gap-2 rounded-lg border p-3 text-sm", pastelCallout.lavender)}>
+              <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
               {note}
-            </div>
+            </p>
           )}
-          <div className="row end" style={{ marginTop: 14 }}>
-            <button type="button" className="btn out" onClick={onClose}>
-              Discard
-            </button>
-            <button type="button" className="btn" disabled={busy} onClick={() => onAccept(diff.next)}>
-              {busy ? "Saving…" : acceptLabel}
-            </button>
-          </div>
         </>
       )}
     </Modal>
+  );
+}
+
+function DiffSide({ title, tone, items }: { title: string; tone: "rose" | "mint"; items: string[] }) {
+  return (
+    <div className={cn("rounded-lg border p-3 text-sm", pastelCallout[tone])}>
+      <h3 className="text-xs font-semibold uppercase tracking-wide">{title}</h3>
+      <ul className="mt-2 list-disc space-y-1 pl-4 text-fg">
+        {items.length ? items.map((b, i) => <li key={i}>{b}</li>) : <li className="list-none text-muted">(empty)</li>}
+      </ul>
+    </div>
   );
 }
 

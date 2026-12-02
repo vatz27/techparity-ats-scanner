@@ -11,6 +11,8 @@ from app.engine.techkb import ARCHITECTURE, LANGUAGES, LEADERSHIP
 MAX_REQUIREMENTS = 40
 LONG_LINE_CHARS = 220
 MIN_RESIDUAL_WORDS = 3
+# A first line longer than this is a sentence or a list, not a job title.
+TITLE_MAX_WORDS = 10
 
 _BULLET = re.compile(r"^\s*(?:[-*•▪◦·‣>]|\d+[.)])\s*")
 _SENTENCE_END = re.compile(r"(?<=[.;])\s+")
@@ -52,6 +54,15 @@ _SKIP = re.compile(
 _MUST = re.compile(
     r"requirement|qualification|responsibilit|duties|what you(?:'ll| will) do|must|skills|competenc|"
     r"you (?:have|bring)|key|experience required|role",
+    re.I,
+)
+# A first line with these reads as requirement text, not a job title: years, experience, a "Label:" or a list.
+_REQUIREMENT_CUE = re.compile(r"\b(?:years?|yrs?|experience)\b|[:;]|,.*,", re.I)
+# A section word before a colon ("Requirements: 5+ years of Python") names the section, not a requirement.
+_SECTION_LABEL = re.compile(
+    r"(?:(?:key|core|technical|required|preferred|minimum|basic|desired|essential|additional)\s+)?"
+    r"(?:requirements?|responsibilit(?:y|ies)|qualifications?|skills?(?: required)?|must[- ]haves?|"
+    r"nice[- ]to[- ]haves?|good[- ]to[- ]haves?|duties|preferred|bonus(?: points)?)",
     re.I,
 )
 _META = re.compile(r"^(job title|department|employment type|location|reports to|salary|position field)\b", re.I)
@@ -202,34 +213,81 @@ def _content_words(text: str) -> list[str]:
     return [w for w in re.findall(r"[A-Za-z][A-Za-z'-]+", text) if len(w) > 3 and w.lower() not in _STOPWORDS]
 
 
+def _is_title(line: str) -> bool:
+    return len(line.split()) <= TITLE_MAX_WORDS and not _REQUIREMENT_CUE.search(line)
+
+
+def _parts(line: str, importance: str) -> list[tuple[str, str]]:
+    parts = _SENTENCE_END.split(line) if len(line) > LONG_LINE_CHARS else [line]
+    return [(part.strip(), importance) for part in parts if part.strip()]
+
+
 def _requirement_lines(jd_text: str) -> tuple[str, list[str], list[tuple[str, str]]]:
-    """Title, intro lines, and (line, importance) for every requirement line."""
+    """Title, intro lines, and (line, importance) for every requirement line. A first line that reads as a sentence
+    or a list (a one-paragraph JD) is the title and requirement text too; a JD with no requirement lines at all
+    uses its intro lines as must-haves."""
     raw_lines = [line for line in jd_text.splitlines() if line.strip()]
     title = _clean(raw_lines[0]) if raw_lines else ""
     intro: list[str] = []
     out: list[tuple[str, str]] = []
     section = "intro"
-    for raw in raw_lines[1:]:
+    for raw in raw_lines[1:] if _is_title(title) else raw_lines:
         line = _clean(raw)
         if _META.match(line):
             continue
-        if _is_header(raw, line) and not _YEARS.search(line):
-            section = _section(line, "must")
-            continue
+        head, colon, rest = line.partition(":")
+        if colon and not _BULLET.match(raw) and _SECTION_LABEL.fullmatch(head.strip()):
+            section = _section(head, "must")
+            line = rest.strip()
+            if not line:
+                continue
+        elif _is_header(raw, line) and not _YEARS.search(line):
+            # "Nice to have: Docker" is a heading and its first requirement.
+            head, _, line = line.partition(":")
+            section = _section(head, "must")
+            line = line.strip()
+            if not line:
+                continue
         if section == "skip":
             continue
         if section == "intro" and not _BULLET.match(raw) and not _YEARS.search(line):
             intro.append(line)
             continue
-        importance = "nice" if section == "nice" else "must"
-        parts = _SENTENCE_END.split(line) if len(line) > LONG_LINE_CHARS else [line]
-        out.extend((part.strip(), importance) for part in parts if part.strip())
+        out.extend(_parts(line, "nice" if section == "nice" else "must"))
+    if not out:
+        out = [part for line in intro for part in _parts(line, "must")]
     return title, intro, out
+
+
+def _mentions(spelling: str, line: str) -> list[tuple[int, int]]:
+    pattern = rf"(?<![A-Za-z0-9+#]){re.escape(spelling)}(?![A-Za-z0-9+#])"
+    return [m.span() for m in re.finditer(pattern, line, re.I)] if spelling.strip() else []
+
+
+def _without_sub_terms(named: list[JdRequirement], line: str) -> list[JdRequirement]:
+    """Drops a named requirement whose every mention on the line is part of a longer requirement's name on the same
+    line: "API" in "REST API design" (REST APIs), "SQL" in "SQL Server". One the line also names alone stays."""
+    spans = [[span for keyword in req.keywords for span in _mentions(keyword, line)] for req in named]
+
+    def inside(index: int, start: int, end: int) -> bool:
+        return any(
+            other != index and lo <= start and end <= hi and hi - lo > end - start
+            for other, found in enumerate(spans)
+            for lo, hi in found
+        )
+
+    kept = []
+    for index, req in enumerate(named):
+        own = _mentions(req.label, line)
+        if not own or not all(inside(index, start, end) for start, end in own):
+            kept.append(req)
+    return kept
 
 
 def parse_jd(jd_text: str) -> ParsedJd:
     title, intro, lines = _requirement_lines(jd_text)
-    parsed = ParsedJd(text=jd_text, title=title, profile=" ".join([title, *intro[:3]]))
+    # dict.fromkeys: a first line that is both the title and intro text is in the profile once.
+    parsed = ParsedJd(text=jd_text, title=title, profile=" ".join(dict.fromkeys([title, *intro[:3]])))
     seen: dict[str, JdRequirement] = {}
     long_forms = {acr: long for long, acr in _LONG_FORM.findall(jd_text)}
 
@@ -243,6 +301,7 @@ def parse_jd(jd_text: str) -> ParsedJd:
         parsed.requirements.append(req)
 
     for line, importance in lines:
+        named: list[JdRequirement] = []
         covered: list[str] = []
         spans: list[tuple[int, int]] = []
         for term_id, hit in find_terms(line).items():
@@ -253,7 +312,7 @@ def parse_jd(jd_text: str) -> ParsedJd:
             names_term = bool(re.search(rf"(?<![A-Za-z0-9]){re.escape(term.name)}(?![A-Za-z0-9])", line, re.I))
             if hit.via_alias and not names_term and not is_synonym(hit.spelling, term.name):
                 siblings = [s for s in term.aliases if s.lower() != hit.spelling.lower()]
-                add(
+                named.append(
                     JdRequirement(
                         "",
                         line,
@@ -268,12 +327,14 @@ def parse_jd(jd_text: str) -> ParsedJd:
                     )
                 )
             else:
-                add(JdRequirement("", line, term.name, kind, importance, list(term.spellings), "kb", term_id=term_id))
+                named.append(
+                    JdRequirement("", line, term.name, kind, importance, list(term.spellings), "kb", term_id=term_id)
+                )
             covered.append(hit.spelling)
         for tool, found, start in onet.find_tools(line):
             if any(lo <= start < hi for lo, hi in spans):
                 continue  # already covered by the tech dictionary ("GitHub" inside "GitHub Actions")
-            add(JdRequirement("", line, found, "tool", importance, [found], "tool", tool=tool))
+            named.append(JdRequirement("", line, found, "tool", importance, [found], "tool", tool=tool))
             covered.append(found)
         for acronym in [*_ACRONYM.findall(line), *_CAMEL.findall(line)]:
             if acronym in _STOP_ACRONYMS or any(acronym in c for c in covered):
@@ -281,11 +342,13 @@ def parse_jd(jd_text: str) -> ParsedJd:
             long_form = long_forms.get(acronym)
             keywords = [acronym, long_form] if long_form else [acronym]
             kind = "certification" if _CERT.search(line) else "domain_knowledge"
-            add(JdRequirement("", line, acronym, kind, importance, keywords, "acronym", long_form=long_form))
+            named.append(JdRequirement("", line, acronym, kind, importance, keywords, "acronym", long_form=long_form))
             covered.append(acronym)
 
+        for req in _without_sub_terms(named, line):
+            add(req)
         residual = line
-        for spelling in covered:
+        for spelling in sorted(covered, key=len, reverse=True):  # "SQL Server" before the "SQL" inside it
             residual = residual.replace(spelling, " ")
         years = _YEARS.search(line)
         if years or not covered or len(_content_words(residual)) >= MIN_RESIDUAL_WORDS:

@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from app.config import settings
 from app.schemas import UtcDatetime
 
-CandidateStatus = Literal["new", "shortlisted", "contacted", "interviewing", "rejected", "hired"]
+CandidateStatus = Literal["new", "applied", "shortlisted", "contacted", "interviewing", "rejected", "hired"]
 JdText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=30, max_length=settings.max_text_chars)]
 OptionalTitle = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
 
@@ -130,11 +130,8 @@ class MatchIn(BaseModel):
     title: OptionalTitle | None = None
     # None: the whole pool (up to TALENT_MAX_POOL resumes).
     resume_ids: list[int] | None = Field(default=None, max_length=1000)
-
-
-class JdIn(BaseModel):
-    jd_text: JdText
-    title: OptionalTitle | None = None
+    # The job's location when matching a Hiring Hub job, so the JD review's location check knows it.
+    location: Annotated[str, StringConstraints(strip_whitespace=True, max_length=160)] | None = None
 
 
 class DetailIn(BaseModel):

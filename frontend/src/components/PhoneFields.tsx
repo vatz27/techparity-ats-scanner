@@ -1,20 +1,13 @@
 import { forwardRef, type SelectHTMLAttributes } from "react";
 
+import { Select } from "@/components/ui/primitives";
 import { COUNTRY_CODES } from "@/lib/account";
-import { cn } from "@/lib/utils";
 
-/** Country calling-code select, styled like Input. `current` keeps a stored code that isn't in the list. */
+/** Country calling-code select, the shared Select. `current` keeps a stored code that isn't in the list. `className`
+ * sizes the field (w-44). */
 export const CountryCodeSelect = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSelectElement> & { current?: string | null }>(
-  ({ className, current, ...props }, ref) => (
-    <select
-      ref={ref}
-      className={cn(
-        "h-10 rounded-md border border-input bg-slate-950/70 px-2 text-sm text-slate-100 " +
-          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        className,
-      )}
-      {...props}
-    >
+  ({ current, ...props }, ref) => (
+    <Select ref={ref} {...props}>
       <option value="">Code</option>
       {current && !COUNTRY_CODES.some((c) => c.code === current) && <option value={current}>{current}</option>}
       {COUNTRY_CODES.map((c) => (
@@ -22,7 +15,7 @@ export const CountryCodeSelect = forwardRef<HTMLSelectElement, SelectHTMLAttribu
           {c.label}
         </option>
       ))}
-    </select>
+    </Select>
   ),
 );
 CountryCodeSelect.displayName = "CountryCodeSelect";

@@ -22,24 +22,38 @@ _ROLE_SCOPE_PARTS = {"Experience", "Soft skills", LEADERSHIP}
 
 def _merged(category: str) -> str:
     return ROLE_SCOPE if category in _ROLE_SCOPE_PARTS else category
+
+
 # A category whose score is this or higher is not called the biggest gap.
 BIGGEST_GAP_BELOW = 60
 _ONET_SUFFIX = " software"
 _PRESENT = {"met", "equivalent"}
+_PROJECT_MANAGEMENT = "Project management software"
+_COLLABORATION = {
+    "Content workflow software",
+    "Cloud-based data access and sharing software",
+    "Network conferencing software",
+    "Calendar and scheduling software",
+}
 
 
 def onet_category(tool: onet.Tool) -> str:
-    """The tool's first specific O*NET category without the trailing "software": "Medical software" -> "Medical"."""
+    """The tool's first specific O*NET category without the trailing "software": "Medical software" -> "Medical".
+    A project-management tool whose other categories are only about collaboration (Jira: content workflow,
+    Confluence: data sharing) is filed as project management, which is what a job ad lists it for."""
+    if _PROJECT_MANAGEMENT in tool.categories and tool.specific_categories <= _COLLABORATION:
+        return _PROJECT_MANAGEMENT.removesuffix(_ONET_SUFFIX)
     name = sorted(tool.specific_categories or tool.categories)[0]
     return name.removesuffix(_ONET_SUFFIX) or name
 
 
 def kb_category(*texts: str) -> str | None:
-    """Category of the first Tech KB term found, trying each text in turn."""
+    """Category of the first Tech KB term found, trying each text in turn. At the same position the longer name
+    wins: "SQL Server and ..." is Data, not the Languages of the "SQL" inside it."""
     for text in texts:
-        hits = find_terms(text)
+        hits = find_terms(text).values()
         if hits:
-            return next(iter(hits.values())).term.category
+            return min(hits, key=lambda hit: (hit.position, -len(hit.spelling))).term.category
     return None
 
 

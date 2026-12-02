@@ -1,22 +1,32 @@
+import { CircleCheck, CircleX, Eye, EyeOff, Filter, Target, Trash2, Upload, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/Layout";
-import { Modal } from "@/components/pv";
+import { CandidateDrawer } from "@/components/talent/CandidateDrawer";
+import { Button, buttonVariants, focusRing } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
+import { IconAction } from "@/components/ui/icon-action";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle, Checkbox, Label, Select, StatusChip } from "@/components/ui/primitives";
+import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { errorMessage } from "@/lib/api";
+import { CANDIDATE_STATUS_TONE } from "@/lib/hiring";
+import { hiringApi } from "@/lib/hiringApi";
 import { formatYears } from "@/lib/experience";
 import { STATUS_LABEL, daysUntil, displayName, isRevealed } from "@/lib/talent";
 import { MAX_UPLOAD_FILES, ORIGINS, UPLOAD_ACCEPT } from "@/lib/talentApi";
 import type { PoolResume, UploadOut } from "@/lib/talentTypes";
+import { pastelCallout } from "@/lib/reportTone";
+import { cn } from "@/lib/utils";
 import { useTalent } from "@/store/talent";
 
 const MAX_BYTES = 5 * 1024 * 1024;
 const EXT = /\.(pdf|docx|txt|md)$/i;
 
-/** Port of the preview's V.cands: upload resumes and manage the private candidate pool. */
+/** Upload resumes and manage the private candidate pool. */
 export default function TalentPool() {
-  const { pool, loadPool, upload, removeResume, removeAll, blind, setBlind } = useTalent();
+  const { pool, loadPool, upload, updateResume, removeResume, removeAll, blind, setBlind } = useTalent();
   const [files, setFiles] = useState<File[]>([]);
   const [origin, setOrigin] = useState<string>("Applicant");
   const [consent, setConsent] = useState(false);
@@ -24,6 +34,8 @@ export default function TalentPool() {
   const [lastUpload, setLastUpload] = useState<UploadOut | null>(null);
   const [confirmAll, setConfirmAll] = useState(false);
   const [confirmOne, setConfirmOne] = useState<PoolResume | null>(null);
+  const [openId, setOpenId] = useState<number | null>(null);
+  const [jobName, setJobName] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [params, setParams] = useSearchParams();
   const jobFilter = Number(params.get("job")) || null;
@@ -31,6 +43,20 @@ export default function TalentPool() {
   useEffect(() => {
     loadPool().catch((e) => toast.error(errorMessage(e)));
   }, [loadPool]);
+
+  // Name the job from the jobs API, so the banner never falls back to "job #2".
+  useEffect(() => {
+    setJobName(null);
+    if (!jobFilter) return;
+    let live = true;
+    hiringApi.get(jobFilter).then(
+      (j) => live && setJobName(j.role),
+      () => live && setJobName("a job that no longer exists"),
+    );
+    return () => {
+      live = false;
+    };
+  }, [jobFilter]);
 
   const add = (list: FileList | null | undefined) => {
     if (!list) return;
@@ -47,7 +73,7 @@ export default function TalentPool() {
   const submit = async () => {
     setUploading(true);
     try {
-      const out = await upload(files, origin, consent);
+      const out = await upload(files, origin, consent, jobFilter);
       setLastUpload(out);
       setFiles([]);
       toast(`${out.added} added, ${out.updated} updated`);
@@ -60,8 +86,34 @@ export default function TalentPool() {
 
   const all = pool?.resumes ?? [];
   const rows = jobFilter ? all.filter((r) => r.job_id === jobFilter) : all;
-  const jobRole = all.find((r) => r.job_id === jobFilter)?.job_role ?? `job #${jobFilter}`;
+  const jobRole = jobName ?? all.find((r) => r.job_id === jobFilter)?.job_role ?? "this job";
+  const opened = all.find((r) => r.id === openId) ?? null;
   const byOrigin = pool ? Object.entries(pool.by_origin).map(([o, n]) => `${o} ${n}`).join(" · ") : "";
+
+  const clearJob = () =>
+    setParams((p) => {
+      const n = new URLSearchParams(p);
+      n.delete("job");
+      return n;
+    });
+
+  const deleteAll = () =>
+    removeAll().then(
+      () => {
+        toast("All resumes deleted");
+        setConfirmAll(false);
+      },
+      (e) => toast.error(errorMessage(e)),
+    );
+
+  const deleteOne = (c: PoolResume) =>
+    removeResume(c.id).then(
+      () => {
+        toast("Resume deleted");
+        setConfirmOne(null);
+      },
+      (e) => toast.error(errorMessage(e)),
+    );
 
   return (
     <>
@@ -69,210 +121,232 @@ export default function TalentPool() {
         title="Candidate pool"
         description="Resumes you upload stay private to your account and are only ranked against your own job descriptions."
         actions={
-          <Link className="btn cyan" to={jobFilter ? `/hire?job=${jobFilter}` : "/hire"}>
-            🔍 Match a JD
+          <Link className={buttonVariants()} to={jobFilter ? `/hire?job=${jobFilter}` : "/hire"}>
+            <Target aria-hidden />
+            Match a JD
           </Link>
         }
       />
-      <div className="g2" style={{ gridTemplateColumns: "minmax(0,1fr) minmax(0,1.6fr)", alignItems: "start" }}>
-        <div className="card pad">
-          <h2 className="ch">Add resumes</h2>
-          <p className="cd">Resumes with the same email replace the earlier copy.</p>
-          <label
-            className="drop"
-            style={{ marginTop: 12 }}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              e.preventDefault();
-              add(e.dataTransfer.files);
-            }}
-          >
-            <b>Drop resumes here or click to choose</b>
-            <div className="xs muted">Up to {MAX_UPLOAD_FILES} files · PDF, DOCX, TXT or MD · 5 MB each</div>
-            <input ref={inputRef} type="file" multiple accept={UPLOAD_ACCEPT} hidden onChange={(e) => add(e.target.files)} />
-          </label>
-          {files.map((f) => (
-            <div className="row between xs" key={`${f.name}-${f.size}`} style={{ marginTop: 6 }}>
-              <span>{f.name}</span>
-              <button type="button" className="btn ghost sm ic" aria-label={`Remove ${f.name}`} title="Remove" onClick={() => setFiles((x) => x.filter((y) => y !== f))}>
-                ✕
-              </button>
-            </div>
-          ))}
-          <div className="fld" style={{ marginTop: 12 }}>
-            <label className="lbl" htmlFor="pool-origin">
-              Where they came from
-            </label>
-            <select className="sel" id="pool-origin" value={origin} onChange={(e) => setOrigin(e.target.value)}>
-              {ORIGINS.map((o) => (
-                <option key={o}>{o}</option>
-              ))}
-            </select>
-          </div>
-          <label className="sw" style={{ marginTop: 12 }}>
-            <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />I obtained these resumes lawfully for recruiting.
-          </label>
-          <div>
-            <button type="button" className="btn cyan" style={{ marginTop: 12 }} disabled={!files.length || !consent || uploading} onClick={() => void submit()}>
-              ⬆ Upload resumes
-            </button>
-          </div>
-          {lastUpload && (
-            <div className="small" style={{ marginTop: 10 }} aria-live="polite">
-              {lastUpload.results.map((r) => (
-                <div key={r.file} className={r.ok ? "" : "muted"}>
-                  {r.ok ? "✓" : "✕"} {r.file} <span className="muted">{r.ok ? (r.updated ? "updated (same email)" : "added") : r.error}</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-        <div className="card pad">
-          <div className="row between">
-            <h2 className="ch">Your pool ({pool?.total ?? 0})</h2>
-            <div className="row">
-              <button type="button" className="btn sec sm" aria-pressed={blind} onClick={() => setBlind(!blind)}>
-                👁 Blind mode {blind ? "on" : "off"}
-              </button>
-              <button type="button" className="btn danger sm" disabled={!all.length} onClick={() => setConfirmAll(true)}>
-                🗑 Delete all
-              </button>
-            </div>
-          </div>
-          <p className="cd">
-            Resumes are deleted automatically after {pool?.retention_days ?? 180} days. {byOrigin}
-          </p>
-          {jobFilter && (
-            <div className="cyanbox row between" style={{ marginTop: 10 }}>
-              <span>
-                Showing candidates for <b>{jobRole}</b>
+      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,340px)_minmax(0,1fr)]">
+        <Card>
+          <CardHeader>
+            <CardTitle>Add resumes</CardTitle>
+            <CardDescription>
+              Resumes with the same email replace the earlier copy.{jobFilter ? ` New people are linked to ${jobRole}.` : ""}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <label
+              className={
+                "flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-pastel-mint-ink/35 bg-pastel-mint/40 px-4 py-8 " +
+                "text-center transition-colors hover:border-pastel-mint-ink/60 hover:bg-pastel-mint/70 " +
+                "focus-within:ring-2 focus-within:ring-primary focus-within:ring-offset-2 focus-within:ring-offset-surface"
+              }
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                add(e.dataTransfer.files);
+              }}
+            >
+              <span className="flex size-10 items-center justify-center rounded-full bg-pastel-mint text-pastel-mint-ink">
+                <Upload className="size-[18px]" aria-hidden />
               </span>
-              <button
-                type="button"
-                className="btn ghost sm"
-                onClick={() =>
-                  setParams((p) => {
-                    const n = new URLSearchParams(p);
-                    n.delete("job");
-                    return n;
-                  })
-                }
-              >
-                Show all jobs ✕
-              </button>
+              <b className="font-semibold text-fg">Drop resumes here or click to choose</b>
+              <span className="text-xs text-muted">Up to {MAX_UPLOAD_FILES} files · PDF, DOCX, TXT or MD · 5 MB each</span>
+              <input ref={inputRef} type="file" multiple accept={UPLOAD_ACCEPT} className="sr-only" onChange={(e) => add(e.target.files)} />
+            </label>
+            {files.length > 0 && (
+              <ul className="divide-y divide-line rounded-lg border border-line">
+                {files.map((f) => (
+                  <li className="flex items-center justify-between gap-2 py-1 pl-3 pr-1 text-xs text-body" key={`${f.name}-${f.size}`}>
+                    <span className="min-w-0 truncate">{f.name}</span>
+                    <IconAction label={`Remove ${f.name}`} tone="danger" align="end" icon={<X aria-hidden />} onClick={() => setFiles((x) => x.filter((y) => y !== f))} />
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="space-y-1.5">
+              <Label htmlFor="pool-origin" className="block">
+                Where they came from
+              </Label>
+              <Select id="pool-origin" value={origin} onChange={(e) => setOrigin(e.target.value)}>
+                {ORIGINS.map((o) => (
+                  <option key={o}>{o}</option>
+                ))}
+              </Select>
             </div>
-          )}
-          <div className="sx">
-            <table className="tbl">
-              <thead>
-                <tr>
-                  <th>Candidate</th>
-                  <th>Job</th>
-                  <th>Origin</th>
-                  <th>Years</th>
-                  <th>Status</th>
-                  <th>Expires</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((c) => {
-                  const days = daysUntil(c.expires_at);
-                  return (
-                    <tr key={c.id}>
-                      <td>
-                        <b style={{ color: "#fff" }}>{displayName(c, blind)}</b>
-                        {isRevealed(c.status, blind) && c.email && <div className="xs muted">{c.email}</div>}
-                        {c.status === "contacted" && c.job_id ? (
-                          <div className="xs" style={{ color: "var(--cy300)" }}>
-                            Emailed from JD review
-                          </div>
-                        ) : (
-                          <div className="xs muted">{c.file_name}</div>
-                        )}
-                      </td>
-                      <td className="small">{c.job_role || "—"}</td>
-                      <td>{c.origin}</td>
-                      <td>{formatYears(c.total_years)}</td>
-                      <td>
-                        <span className={`badge ${c.status === "new" ? "" : "b-cyan"}`}>{STATUS_LABEL[c.status] ?? c.status}</span>
-                      </td>
-                      <td style={{ color: days <= 14 ? "var(--fair)" : undefined }}>{days === 0 ? "today" : `in ${days} days`}</td>
-                      <td>
-                        <button type="button" className="btn ghost sm" aria-label={`Delete ${displayName(c, blind)}`} title="Delete" onClick={() => setConfirmOne(c)}>
-                          🗑
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-                {rows.length === 0 && (
-                  <tr>
-                    <td colSpan={7} className="muted" style={{ textAlign: "center", padding: 24 }}>
-                      {jobFilter ? "No one is linked to this job yet." : "No resumes yet. Add some on the left, then match them against a JD."}
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-
-      <Modal open={confirmAll} onClose={() => setConfirmAll(false)}>
-        <h3>Delete every resume?</h3>
-        <p className="cd">This permanently deletes all {pool?.total ?? 0} resumes and their notes. It cannot be undone.</p>
-        <div className="row end" style={{ marginTop: 16 }}>
-          <button type="button" className="btn out" onClick={() => setConfirmAll(false)}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="btn danger"
-            onClick={() =>
-              removeAll().then(
-                () => {
-                  toast("All resumes deleted");
-                  setConfirmAll(false);
-                },
-                (e) => toast.error(errorMessage(e)),
-              )
+            <Checkbox label="I obtained these resumes lawfully for recruiting." checked={consent} onChange={(e) => setConsent(e.target.checked)} />
+            <div>
+              <Button disabled={!files.length || !consent} loading={uploading} onClick={() => void submit()}>
+                {!uploading && <Upload aria-hidden />}
+                Upload resumes
+              </Button>
+            </div>
+            {lastUpload && (
+              <ul className="space-y-1 text-sm" aria-live="polite">
+                {lastUpload.results.map((r) => (
+                  <li key={r.file} className={cn("flex items-start gap-1.5", r.ok ? "text-body" : "text-muted")}>
+                    {r.ok ? (
+                      <CircleCheck className="mt-0.5 size-4 shrink-0 text-success-fg" role="img" aria-label="Done" />
+                    ) : (
+                      <CircleX className="mt-0.5 size-4 shrink-0 text-danger-fg" role="img" aria-label="Failed" />
+                    )}
+                    <span className="min-w-0 break-words">
+                      {r.file} <span className="text-muted">{r.ok ? (r.updated ? "updated (same email)" : "added") : r.error}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
+        <Card className="min-w-0">
+          <CardHeader
+            actions={
+              <>
+                <Button variant="secondary" size="sm" aria-pressed={blind} onClick={() => setBlind(!blind)}>
+                  {blind ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
+                  Blind mode {blind ? "on" : "off"}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="text-danger-fg hover:bg-danger-soft hover:text-danger-fg"
+                  disabled={!all.length}
+                  onClick={() => setConfirmAll(true)}
+                >
+                  <Trash2 aria-hidden />
+                  Delete all
+                </Button>
+              </>
             }
           >
-            Delete all
-          </button>
-        </div>
-      </Modal>
-      <Modal open={!!confirmOne} onClose={() => setConfirmOne(null)}>
-        {confirmOne && (
-          <>
-            <h3>Delete this resume?</h3>
-            <p className="cd">
-              {displayName(confirmOne, blind)} ({confirmOne.file_name}) and its notes will be deleted.
-            </p>
-            <div className="row end" style={{ marginTop: 16 }}>
-              <button type="button" className="btn out" onClick={() => setConfirmOne(null)}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn danger"
-                onClick={() =>
-                  removeResume(confirmOne.id).then(
-                    () => {
-                      toast("Resume deleted");
-                      setConfirmOne(null);
-                    },
-                    (e) => toast.error(errorMessage(e)),
-                  )
-                }
-              >
-                Delete
-              </button>
+            <CardTitle>Your pool ({pool?.total ?? 0})</CardTitle>
+            <CardDescription>
+              Resumes are deleted automatically after {pool?.retention_days ?? 180} days. {byOrigin}
+            </CardDescription>
+          </CardHeader>
+          {jobFilter && (
+            <div className={cn("mx-5 mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border py-1.5 pl-3.5 pr-1.5 text-sm", pastelCallout.mint)}>
+              <span className="inline-flex items-center gap-2">
+                <Filter className="size-4 shrink-0" aria-hidden />
+                <span>
+                  Showing candidates for <b className="font-semibold">{jobRole}</b>
+                </span>
+              </span>
+              <Button variant="ghost" size="sm" className="text-pastel-mint-ink hover:bg-surface/60 hover:text-pastel-mint-ink" onClick={clearJob}>
+                Show all jobs
+                <X aria-hidden />
+              </Button>
             </div>
+          )}
+          <Table className="min-w-[640px]">
+            <THead>
+              <tr>
+                <TH>Candidate</TH>
+                <TH>Job</TH>
+                <TH>Origin</TH>
+                <TH>Years</TH>
+                <TH>Status</TH>
+                <TH>Expires</TH>
+                <TH>
+                  <span className="sr-only">Actions</span>
+                </TH>
+              </tr>
+            </THead>
+            <TBody>
+              {rows.map((c) => {
+                const days = daysUntil(c.expires_at);
+                const name = displayName(c, blind);
+                return (
+                  <TR key={c.id}>
+                    <TD className="min-w-[200px] max-w-[260px]">
+                      <button
+                        type="button"
+                        onClick={() => setOpenId(c.id)}
+                        aria-label={`Open ${name}: status and notes`}
+                        className={cn("rounded-sm text-left font-semibold text-fg hover:text-link hover:underline", focusRing)}
+                      >
+                        {name}
+                      </button>
+                      {isRevealed(c.status, blind) && c.email && <div className="text-xs text-muted [overflow-wrap:anywhere]">{c.email}</div>}
+                      {c.status === "contacted" && c.job_id ? (
+                        <div className="text-xs text-info-fg">Emailed from JD review</div>
+                      ) : c.status === "applied" ? (
+                        <div className="text-xs text-info-fg">Applied through Job openings</div>
+                      ) : (
+                        <div className="text-xs text-muted [overflow-wrap:anywhere]">{c.file_name}</div>
+                      )}
+                    </TD>
+                    <TD className="min-w-[120px] text-sm">{c.job_role || "—"}</TD>
+                    <TD>{c.origin}</TD>
+                    <TD className="whitespace-nowrap">{formatYears(c.total_years)}</TD>
+                    <TD>
+                      <StatusChip tone={CANDIDATE_STATUS_TONE[c.status] ?? "neutral"}>{STATUS_LABEL[c.status] ?? c.status}</StatusChip>
+                    </TD>
+                    <TD className={cn("whitespace-nowrap", days <= 14 ? "font-medium text-warning-fg" : "text-muted")}>
+                      {days === 0 ? "today" : `in ${days} days`}
+                    </TD>
+                    <TD className="text-right">
+                      <IconAction label={`Delete ${name}`} tone="danger" align="end" icon={<Trash2 aria-hidden />} onClick={() => setConfirmOne(c)} />
+                    </TD>
+                  </TR>
+                );
+              })}
+              {rows.length === 0 && (
+                <tr>
+                  <TD colSpan={7} className="py-10 text-center text-muted">
+                    {jobFilter ? "No one is linked to this job yet." : "No resumes yet. Add some on the left, then match them against a JD."}
+                  </TD>
+                </tr>
+              )}
+            </TBody>
+          </Table>
+        </Card>
+      </div>
+
+      <CandidateDrawer
+        candidate={null}
+        resume={opened}
+        detail={null}
+        error={null}
+        blind={blind}
+        onClose={() => setOpenId(null)}
+        onUpdate={(id, patch) => updateResume(id, patch)}
+      />
+
+      <Dialog
+        open={confirmAll}
+        onClose={() => setConfirmAll(false)}
+        title="Delete every resume?"
+        description={`This permanently deletes all ${pool?.total ?? 0} resumes and their notes. It cannot be undone.`}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setConfirmAll(false)}>
+              Cancel
+            </Button>
+            <Button variant="destructive" onClick={() => void deleteAll()}>
+              Delete all
+            </Button>
           </>
-        )}
-      </Modal>
+        }
+      />
+      <Dialog
+        open={!!confirmOne}
+        onClose={() => setConfirmOne(null)}
+        title="Delete this resume?"
+        description={confirmOne ? `${displayName(confirmOne, blind)} (${confirmOne.file_name}) and its notes will be deleted.` : undefined}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setConfirmOne(null)}>
+              Cancel
+            </Button>
+            <Button variant="destructive" onClick={() => confirmOne && void deleteOne(confirmOne)}>
+              Delete
+            </Button>
+          </>
+        }
+      />
     </>
   );
 }

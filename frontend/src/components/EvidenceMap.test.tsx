@@ -43,10 +43,10 @@ describe("EvidenceMap", () => {
     const html = renderToStaticMarkup(<EvidenceMap version={version} riskOnly={false} onRiskOnlyChange={() => {}} genuineGaps={new Set(["R1"])} />);
     expect(html).toContain("Listed on your resume, but you said you haven&#x27;t done it: remove it or back it up");
     expect(html).not.toContain("You said you haven&#x27;t done this");
-    expect(html).not.toContain("text-emerald-300\">Met<");
+    expect(html).not.toContain("text-success-fg\">Met<");
     expect(html).toContain(">Met<");
     const plain = renderToStaticMarkup(<EvidenceMap version={version} riskOnly={false} onRiskOnlyChange={() => {}} />);
-    expect(plain).toContain("text-emerald-300\">Met<");
+    expect(plain).toContain("text-success-fg\">Met<");
   });
 
   describe("Parity Bridge", () => {

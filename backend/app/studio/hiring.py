@@ -14,7 +14,7 @@ from app.models import HiringJob, Resume, TalentResume, User
 from app.studio import ai, fit
 from app.studio.catalog import match_roles_for_job
 from app.studio.rules import parse_resume_text
-from app.studio.text import html_to_text, plain, sanitize_html, text_to_html
+from app.studio.text import html_to_text, plain, render_text, sanitize_html, text_to_html
 
 log = logging.getLogger(__name__)
 
@@ -22,11 +22,16 @@ log = logging.getLogger(__name__)
 def _esc(text: str) -> str:
     return html.escape(text, quote=False)
 
+
 SEVERITY = {"high": "high", "medium": "med", "med": "med", "low": "low"}
 ENHANCED_HEADINGS = ("What you'll do", "What you'll bring (must have)", "Nice to have", "What we offer")
 _TERM_CATEGORY = {term.name: term.category for term in techkb.TERMS}
 _PHRASE = r"(?<![A-Za-z]){}(?![A-Za-z])"
 MAX_PROFILES = 100
+STRONG_FIT = 80
+EMAIL_SKILL_WORDS = 3
+# Template text left in a JD, e.g. "[Add the salary range, benefits and working pattern]".
+_PLACEHOLDER = re.compile(r"\[(?:add|insert|enter|tbd|todo)\b[^\]]*\]", re.I)
 
 
 def is_heading(line: str) -> bool:
@@ -50,10 +55,40 @@ def html_of(text: str) -> str:
 # ---------------------------------------------------------------- review
 
 
+def shared_review(jd_text: str, title: str | None, location: str = "") -> dict:
+    """engine/jd_quality.review plus the checks both JD reviewers share (Hiring Hub and Talent Match), so a JD gets
+    the same suggestions in both: the location check knows the job's own location, and [placeholders] are flagged."""
+    base = jd_quality.review(jd_text, title)
+    suggestions, strengths = list(base["suggestions"]), list(base["strengths"])
+    places = [p.strip() for p in location.split(",") if p.strip()]
+    found = next((i for i, s in enumerate(suggestions) if s["id"] == "location"), None)
+    if found is not None and places:
+        if any(re.search(_PHRASE.format(re.escape(p)), jd_text, re.I) for p in places):
+            suggestions.pop(found)  # e.g. the title line already says "· Chennai, India"
+            strengths.append("Location is stated")
+        elif not suggestions[found]["fixes"]:
+            suggestions[found] = {**suggestions[found], "fixes": [{"op": "append", "to": f"Location: {location}"}]}
+    placeholders = list(dict.fromkeys(m.group(0) for m in _PLACEHOLDER.finditer(jd_text)))
+    if placeholders:
+        suggestions.append(
+            {
+                "id": "placeholders",
+                "severity": "high",
+                "title": "Fill in the [placeholders]",
+                "desc": "The JD still has template text in square brackets. Replace it with the real details, or "
+                "remove it, before you post.",
+                "evidence": "\n".join(placeholders[:5]),
+                "fixes": [],
+            }
+        )
+    quality = max(10, 100 - sum(jd_quality.SEVERITY_COST[s["severity"]] for s in suggestions))
+    return {**base, "suggestions": suggestions, "strengths": strengths, "quality": quality}
+
+
 def review(job: HiringJob) -> dict:
-    """The Hiring review of a job's JD, built on engine/jd_quality.review (deterministic, no AI)."""
+    """The Hiring review of a job's JD, built on shared_review (deterministic, no AI)."""
     jd = job.jd_text or ""
-    base = jd_quality.review(jd, job.role)
+    base = shared_review(jd, job.role, job.location)
     skills = list(base["skills"])
     for extra in (s.strip() for s in (job.skills or "").split(",")):
         if extra and extra.lower() not in {s.lower() for s in skills}:
@@ -64,17 +99,17 @@ def review(job: HiringJob) -> dict:
     suggestions = []
     for item in base["suggestions"]:
         evidence = item.get("evidence")
-        fixes = list(item.get("fixes") or [])
-        if item["id"] == "location" and not fixes and job.location:
-            fixes = [{"op": "append", "to": f"Location: {job.location}"}]
-        suggestions.append({
-            "id": item["id"],
-            "severity": SEVERITY.get(item["severity"], "low"),
-            "title": item["title"],
-            "desc": item["desc"],
-            "evidence": [e for e in evidence.split("\n") if e] if isinstance(evidence, str) else list(evidence or []),
-            "fixes": fixes,
-        })  # fmt: skip
+        evidence = [e for e in evidence.split("\n") if e] if isinstance(evidence, str) else list(evidence or [])
+        suggestions.append(
+            {
+                "id": item["id"],
+                "severity": SEVERITY.get(item["severity"], "low"),
+                "title": item["title"],
+                "desc": item["desc"],
+                "evidence": evidence,
+                "fixes": list(item.get("fixes") or []),
+            }
+        )
     role_skills = list(dict.fromkeys(skills + fit.extract_skills(f"{job.role}\n{jd}")))
     return {
         "quality": base["quality"],
@@ -96,11 +131,16 @@ def review(job: HiringJob) -> dict:
 
 def _strip_bullet(line: str) -> tuple[str, str]:
     match = jd_quality.BULLET_RE.match(line)
-    return (match.group(0), line[match.end():]) if match else ("", line)
+    return (match.group(0), line[match.end() :]) if match else ("", line)
 
 
 def _same_case(found: str, replacement: str) -> str:
     return replacement[:1].upper() + replacement[1:] if found[:1].isupper() else replacement
+
+
+def _dedupe(line: str) -> str:
+    """ "rockstar ninja" both become "skilled": keep one of the repeated words."""
+    return re.sub(r"\b(\w+)(?:\s+\1\b)+", r"\1", line, flags=re.I)
 
 
 def apply_fixes(jd_text: str, suggestions: list[dict], ids: list[str]) -> str:
@@ -130,7 +170,7 @@ def apply_fixes(jd_text: str, suggestions: list[dict], ids: list[str]) -> str:
             elif op == "word" and find:
                 pattern = re.compile(_PHRASE.format(re.escape(find)), re.I)
                 if to:
-                    lines = [pattern.sub(lambda m, to=to: _same_case(m.group(0), to), line) for line in lines]
+                    lines = [_dedupe(pattern.sub(lambda m, to=to: _same_case(m.group(0), to), line)) for line in lines]
                 else:  # no neutral rewording (an age or gender condition): the line goes
                     lines = [line for line in lines if not pattern.search(line)]
     text = "\n".join(lines)
@@ -153,7 +193,7 @@ def _neutral(lines: list[str]) -> list[str]:
     out = []
     for line in lines:
         cleaned = jd_quality._neutral(line)
-        cleaned = (cleaned or "").strip().rstrip(";")
+        cleaned = _dedupe((cleaned or "").strip().rstrip(";"))
         if cleaned:
             out.append(cleaned[:1].upper() + cleaned[1:])
     return list(dict.fromkeys(out))
@@ -194,13 +234,13 @@ def _rules_enhance(role: str, location: str, jd_html: str, skills: list[str], ye
         must = [f"Hands-on experience with {', '.join(found)}"] if found else ["[Add 4–6 must-have skills]"]
 
     intro_lines = _neutral(intro)[:3] or [f"We're hiring a {role} to join our team."]
+    offer = _neutral(secs.get("benefits", []))[:8] or ["[Add the salary range, benefits and working pattern]"]
     sections = [
         ("What you'll do", _neutral(resp)[:10] or ["[Add 4–6 day-to-day responsibilities]"]),
         ("What you'll bring (must have)", _neutral(must)[:10]),
         ("Nice to have", _neutral(nice)[:6]),
-        ("What we offer", _neutral(secs.get("benefits", []))[:8]
-         or ["[Add the salary range, benefits and working pattern]"]),
-    ]  # fmt: skip
+        ("What we offer", offer),
+    ]
     title = f"<b>{_esc(role)}</b>" + (f" · {_esc(location)}" if location else "")
     parts = [f"<p>{title}</p>", *(f"<p>{_esc(x)}</p>" for x in intro_lines)]
     for heading, items in sections:
@@ -221,7 +261,7 @@ def enhance(role: str, location: str, jd_html: str, skills: list[str], years: in
         f"Target role: {role}\nLocation: {location or 'not given'}\nYears: {years or 'not given'}\n"
         f"Key skills: {', '.join(skills) or 'not given'}\n\nJob description:\n{text[:12000]}\n\n"
         "Rewrite it as simple HTML (only <p>, <b>, <ul>, <li>) with a title line, a short intro, then the sections "
-        "\"What you'll do\", \"What you'll bring (must have)\", \"Nice to have\" and \"What we offer\". "
+        '"What you\'ll do", "What you\'ll bring (must have)", "Nice to have" and "What we offer". '
         "Remove biased or exclusionary wording. Keep every fact and never invent salary, benefits or company "
         "details: write [placeholders] for anything missing.",
         _Enhanced,
@@ -232,11 +272,6 @@ def enhance(role: str, location: str, jd_html: str, skills: list[str], years: in
 
 
 # ---------------------------------------------------------------- suggested profiles
-
-
-def _fit_summary(index: fit.ResumeIndex, job: HiringJob) -> dict:
-    text = job.jd_text + ("\nSkills: " + job.skills if job.skills else "")
-    return fit.job_fit(index, {"title": job.role, "text": text, "level": ""})
 
 
 def _personal(data: dict) -> dict:
@@ -251,7 +286,7 @@ def _pool_rows(db: Session, owner: User) -> list[TalentResume]:
 
 
 def platform_candidates(db: Session, owner: User) -> list[tuple[Resume, User]]:
-    """Job-seeker resumes on TechParity that are open to employers (never any other resume), the employer's own
+    """Job-seeker resumes on Skora that are open to employers (never any other resume), the employer's own
     excluded."""
     query = (
         select(Resume, User)
@@ -261,74 +296,93 @@ def platform_candidates(db: Session, owner: User) -> list[tuple[Resume, User]]:
     return [(r, u) for r, u in db.execute(query) if u.is_job_seeker]
 
 
-def resume_email(resume: Resume, user: User) -> str:
-    return plain(_personal(resume.data).get("email")).strip().lower() or user.email
+def resume_email(resume: Resume) -> str:
+    """Only the email written on the resume: never the seeker's sign-in email."""
+    return plain(_personal(resume.data).get("email")).strip().lower()
+
+
+def fit_label(score: int) -> str:
+    """The employer bands Talent Match uses (80 / 65 / 50)."""
+    return "Strong" if score >= STRONG_FIT else "Good" if score >= 65 else "Stretch" if score >= 50 else "Low"
+
+
+def match_text(job: HiringJob) -> str:
+    """The JD text a job is scored with; Talent Match opened from the job scores the same text."""
+    return (job.jd_text or "").strip()
+
+
+def _scores(jd: str, resume_text: str, required: int | None, resume_years: float) -> dict:
+    """Fit from the Talent Match engine (fit.match_scan, cached), so a person and job show one number everywhere.
+    Raises fit.EngineNotReady when the local engine isn't ready."""
+    from app.routers.talent import evidence, years_summary
+
+    metrics = fit.match_scan(jd, resume_text)
+    matched, equivalents, missing = evidence(metrics)
+    years = years_summary(metrics, resume_years, required)
+    return {
+        "fit": metrics["overall"],
+        "label": fit_label(metrics["overall"]),
+        "matched": matched,
+        "partial": [{"skill": need, "via": tool} for tool, need in equivalents],
+        "missing": missing,
+        "total_years": round(float(years["total"]), 1),
+        "relevant_years": round(float(years["relevant"]), 1),
+    }
 
 
 def score_profiles(db: Session, owner: User, job: HiringJob) -> list[dict]:
     """Suggested profiles for a job, best fit first, and the job's ranked / strong / best_fit updated."""
+    jd = match_text(job)
+    required = jd_quality.review(jd, job.role)["years_required"]
     pool = _pool_rows(db, owner)
     by_email = {row.email.lower(): row for row in pool if row.email}
     profiles: list[dict] = []
     best_platform: dict[int, dict] = {}
     for resume, user in platform_candidates(db, owner):
         data = resume.data if isinstance(resume.data, dict) else {}
-        index = fit.ResumeIndex(data)
-        f = _fit_summary(index, job)
+        scores = _scores(jd, render_text(data), required, 0.0)
         current = best_platform.get(user.id)
-        if current and current["fit"] >= f["score"]:
+        if current and current["fit"] >= scores["fit"]:
             continue
         personal = _personal(data)
-        email = resume_email(resume, user)
-        row = by_email.get(email)
+        email = resume_email(resume)
+        row = by_email.get(email) if email else None
         best_platform[user.id] = {
             "key": f"platform:{resume.id}",
             "source": "platform",
             "name": plain(personal.get("name")).strip() or user.name,
             "headline": plain(personal.get("headline")).strip(),
             "location": plain(personal.get("location")).strip(),
-            "email": email,
-            "fit": f["score"],
-            "label": f["label"],
-            "matched": f["matched"],
-            "partial": f["partial"],
-            "missing": f["missing"],
-            "total_years": round(float(index.years), 1),
-            "relevant_years": round(float(f["years"]["relevant"]), 1),
+            "email": email or None,
+            **scores,
             "contacted": bool(row and row.job_id == job.id),
         }
     profiles += best_platform.values()
-    platform_emails = {p["email"] for p in profiles}
+    platform_emails = {p["email"] for p in profiles if p["email"]}
     for row in pool:
         if row.email and row.email.lower() in platform_emails:
             continue  # the same person on the platform: their own resume is the one shown
         data = parse_resume_text(row.resume_text)
-        index = fit.ResumeIndex(data, years=row.total_years or None)
-        f = _fit_summary(index, job)
         personal = _personal(data)
         headline = plain(personal.get("headline")).strip() or next(
             (plain(e.get("role")) for e in data.get("experience", []) if plain(e.get("role")).strip()), ""
         )
-        profiles.append({
-            "key": f"pool:{row.id}",
-            "source": "pool",
-            "name": row.name,
-            "headline": headline,
-            "location": plain(personal.get("location")).strip(),
-            "email": row.email,
-            "fit": f["score"],
-            "label": f["label"],
-            "matched": f["matched"],
-            "partial": f["partial"],
-            "missing": f["missing"],
-            "total_years": round(float(row.total_years or index.years), 1),
-            "relevant_years": round(float(f["years"]["relevant"]), 1),
-            "contacted": row.job_id == job.id,
-        })  # fmt: skip
+        profiles.append(
+            {
+                "key": f"pool:{row.id}",
+                "source": "pool",
+                "name": row.name,
+                "headline": headline,
+                "location": plain(personal.get("location")).strip(),
+                "email": row.email,
+                **_scores(jd, row.resume_text, required, row.total_years),
+                "contacted": row.job_id == job.id,
+            }
+        )
     profiles.sort(key=lambda p: (-p["fit"], p["name"].lower(), p["key"]))
     profiles = profiles[:MAX_PROFILES]
     job.ranked = len(profiles)
-    job.strong = sum(1 for p in profiles if p["fit"] >= 80)
+    job.strong = sum(1 for p in profiles if p["fit"] >= STRONG_FIT)
     job.best_fit = profiles[0]["fit"] if profiles else None
     db.commit()
     return profiles
@@ -340,26 +394,43 @@ def find_profile(db: Session, owner: User, job: HiringJob, key: str) -> dict | N
     if not raw_id.isdigit():
         return None
     item_id = int(raw_id)
+    jd = match_text(job)
+    required = jd_quality.review(jd, job.role)["years_required"]
     if kind == "pool":
         row = next((r for r in _pool_rows(db, owner) if r.id == item_id), None)
         if row is None:
             return None
-        data = parse_resume_text(row.resume_text)
-        f = _fit_summary(fit.ResumeIndex(data, years=row.total_years or None), job)
-        return {"source": "pool", "row": row, "name": row.name, "email": row.email, "matched": f["matched"],
-                "location": plain(_personal(data).get("location")).strip()}  # fmt: skip
+        matched = _scores(jd, row.resume_text, required, row.total_years)["matched"]
+        return {"source": "pool", "row": row, "name": row.name, "email": row.email, "matched": matched}
     if kind == "platform":
         match = next(((r, u) for r, u in platform_candidates(db, owner) if r.id == item_id), None)
         if match is None:
             return None
         resume, user = match
         data = resume.data if isinstance(resume.data, dict) else {}
-        personal = _personal(data)
-        f = _fit_summary(fit.ResumeIndex(data), job)
-        return {"source": "platform", "resume": resume, "user": user,
-                "name": plain(personal.get("name")).strip() or user.name, "email": resume_email(resume, user),
-                "matched": f["matched"], "location": plain(personal.get("location")).strip()}  # fmt: skip
+        return {
+            "source": "platform",
+            "resume": resume,
+            "user": user,
+            "name": plain(_personal(data).get("name")).strip() or user.name,
+            "email": resume_email(resume),
+            "matched": _scores(jd, render_text(data), required, 0.0)["matched"],
+        }
     return None
+
+
+def join_list(items: list[str]) -> str:
+    """ "a, b and c", like the email preview (lib/hiring.ts joinList)."""
+    if len(items) <= 1:
+        return items[0] if items else ""
+    return f"{', '.join(items[:-1])} and {items[-1]}"
+
+
+def matched_skills(matched: list[str], role: str) -> str:
+    """{matched_skills} in outreach email: the first three matched skills (short names, not whole requirement lines),
+    else the role, so the sentence never has an empty gap. Same rule as lib/hiring.ts fillTemplate."""
+    skills = [m for m in matched if len(m.split()) <= EMAIL_SKILL_WORDS]
+    return join_list(skills[:3]) or role
 
 
 def fill(template: str, values: dict[str, str]) -> str:

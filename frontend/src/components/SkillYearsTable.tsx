@@ -15,9 +15,9 @@ function MiniBar({ have, required, short }: { have: number; required: number; sh
   const max = Math.max(have, required, 1) * 1.15;
   const pct = (y: number) => `${Math.min(100, (y / max) * 100)}%`;
   return (
-    <div className="relative h-1.5 w-full rounded-full bg-slate-800" aria-hidden>
-      <div className={cn("absolute inset-y-0 left-0 rounded-full", short ? "bg-rose-400" : "bg-emerald-400")} style={{ width: pct(have) }} />
-      {required > 0 && <div className="absolute -inset-y-1 w-0.5 rounded bg-white" style={{ left: pct(required) }} />}
+    <div className="relative h-1.5 w-full rounded-full bg-subtle" aria-hidden>
+      <div className={cn("absolute inset-y-0 left-0 rounded-full", short ? "bg-danger" : "bg-success")} style={{ width: pct(have) }} />
+      {required > 0 && <div className="absolute -inset-y-1 w-0.5 rounded bg-fg" style={{ left: pct(required) }} />}
     </div>
   );
 }
@@ -34,7 +34,7 @@ export function SkillYearsTable({ lines: all }: { lines: ExperienceLine[] }) {
   const lines = all.filter((l) => !seen.has(key(l)) && !!seen.add(key(l)));
   if (!lines.length) return null;
   return (
-    <ul className="divide-y divide-slate-800" aria-label="Years per requirement">
+    <ul className="divide-y divide-line" aria-label="Years per requirement">
       {lines.map((line) => {
         const short = line.verdict === "short";
         const used = lastUsedText(line.last_used);
@@ -44,26 +44,26 @@ export function SkillYearsTable({ lines: all }: { lines: ExperienceLine[] }) {
             key={line.requirement_id}
             className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-2 text-sm"
           >
-            <span className="min-w-0 truncate text-slate-200" title={line.label}>
+            <span className="min-w-0 truncate text-fg" title={line.label}>
               {line.term ?? line.label}
             </span>
             <MiniBar have={line.have} required={line.required} short={short} />
-            <span className={cn("inline-flex items-center gap-1 whitespace-nowrap font-semibold tabular-nums", short ? "text-rose-400" : "text-emerald-400")}>
+            <span className={cn("inline-flex items-center gap-1 whitespace-nowrap font-semibold tabular-nums", short ? "text-danger-fg" : "text-success-fg")}>
               {formatYears(line.have)}
-              <span className="font-normal text-slate-500">/ {line.required}+</span>
+              <span className="font-normal text-muted">/ {line.required}+</span>
               <Icon className="size-3.5" aria-hidden />
               <span className="sr-only">{verdictText(line.verdict, line.short_by)}</span>
             </span>
             {(used || !!line.equivalent_years || line.listed_only || short) && (
-              <span className="col-span-3 flex flex-wrap gap-x-3 text-xs text-slate-400">
-                {short && <span className="text-rose-300">{verdictText(line.verdict, line.short_by)}</span>}
+              <span className="col-span-3 flex flex-wrap gap-x-3 text-xs text-muted">
+                {short && <span className="text-danger-fg">{verdictText(line.verdict, line.short_by)}</span>}
                 {used && <span>{used}</span>}
                 {!!line.equivalent_years && (
-                  <span className="text-cyan-300" title="Years earned with an equivalent technology the Tech KB backs">
+                  <span className="text-info-fg" title="Years earned with an equivalent technology the Tech KB backs">
                     ≈ {formatYears(line.equivalent_years)} via equivalent
                   </span>
                 )}
-                {line.listed_only && <span className="text-amber-300">listed only, not shown in a role</span>}
+                {line.listed_only && <span className="text-warning-fg">listed only, not shown in a role</span>}
               </span>
             )}
           </li>

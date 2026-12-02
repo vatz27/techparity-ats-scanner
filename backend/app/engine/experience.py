@@ -295,7 +295,15 @@ def experience_summary(metrics: dict) -> dict | None:
     }
     if out["required"] is None and block.get("lines"):
         # The JD states years only per skill ("5+ years ... Java"): summarise with the line that matters most,
-        # the largest shortfall first, then the largest requirement.
+        # the largest shortfall first, then the largest requirement. `have` and `term` are that skill's own years
+        # and name, so a chip compares like with like ("Java: 2 / 5+ yrs"), not the overall relevant years.
         line = max(block["lines"], key=lambda ln: (ln["short_by"], ln["required"]))
-        out.update(required=line["required"], verdict=line["verdict"], short_by=line["short_by"], label=line["label"])
+        out.update(
+            required=line["required"],
+            verdict=line["verdict"],
+            short_by=line["short_by"],
+            label=line["label"],
+            have=line["have"],
+            term=line["term"],
+        )
     return out

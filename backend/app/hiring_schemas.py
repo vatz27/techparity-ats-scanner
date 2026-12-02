@@ -29,6 +29,9 @@ class HiringJobIn(BaseModel):
     jd_html: JdHtml
     # Set by the form after "Enhance with AI".
     enhanced: bool | None = None
+    # Job openings: shown to job seekers while Open and unexpired; the company name or "Confidential company".
+    posted: bool = True
+    show_company: bool = True
 
 
 class HiringJobPatch(BaseModel):
@@ -42,6 +45,8 @@ class HiringJobPatch(BaseModel):
     skills: Skills | None = None
     jd_html: JdHtml | None = None
     enhanced: bool | None = None
+    posted: bool | None = None
+    show_company: bool | None = None
 
 
 class HiringJobOut(BaseModel):
@@ -60,6 +65,10 @@ class HiringJobOut(BaseModel):
     enhanced: bool
     quality: int | None
     candidates: int
+    posted: bool
+    show_company: bool
+    # Job seekers who applied through Job openings.
+    applicants: int
     ranked: int | None
     strong: int | None
     best_fit: int | None
@@ -159,6 +168,8 @@ class Profile(BaseModel):
 
 class ProfilesOut(BaseModel):
     profiles: list[Profile]
+    # "log": SMTP isn't set up, so outreach email is only written to the server log.
+    email_mode: Literal["smtp", "log"]
 
 
 class EmailIn(BaseModel):
@@ -166,6 +177,8 @@ class EmailIn(BaseModel):
     subject: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=200)]
     body: Annotated[str, StringConstraints(strip_whitespace=True, min_length=10, max_length=10_000)]
     from_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = ""
+    # {company}; empty: the job's client, else the employer's name.
+    company: Annotated[str, StringConstraints(strip_whitespace=True, max_length=160)] = ""
     # Empty: the employer's account email.
     reply_to: Annotated[str, StringConstraints(strip_whitespace=True, max_length=254)] = ""
 

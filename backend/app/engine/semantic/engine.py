@@ -33,6 +33,7 @@ from app.engine.semantic.parse import (
     parse_resume,
     stems,
 )
+from app.engine.techkb import same_family
 
 ENGINE_VERSION = "semantic-1"
 MAX_EVIDENCE_CHARS = 220
@@ -64,6 +65,8 @@ _NEGATION_TOKENS = 3
 _CLAUSE_BREAK = re.compile(r"[,;.]|\bbut\b", re.I)
 # A term that only describes the negated noun after it: "without Kubernetes downtime" still used Kubernetes.
 _NEGATED_NOUN = re.compile(r"[\s-]+(?:downtime|outages?|issues|incidents|errors)\b", re.I)
+# A separator between the items of a skills list.
+_LIST_ITEM = re.compile(r"\s*[,;|•·]")
 
 
 @dataclass
@@ -74,6 +77,11 @@ class Context:
     kb_hits: dict
     tools: list[tuple[onet.Tool, str, int]]
     unit_stems: list[set[str]]
+    # What _best compares by meaning (rows) and the unit each row belongs to. Embedded whole, a skills list's meaning
+    # drifts with every item appended (Check-in adds the job's term there), which pushed unrelated requirements below
+    # their thresholds. Its earlier runs of items are rows too, so appending to the list never lowers a requirement.
+    match_vectors: np.ndarray
+    match_units: list[int]
     # metrics["experience"]; its lines decide the years rows.
     experience: dict = field(default_factory=dict)
 
@@ -83,9 +91,15 @@ def _evidence(text: str) -> str:
 
 
 def _unit_with(ctx: Context, spelling: str) -> str | None:
-    """The first unit naming the spelling in a role or project, else the first anywhere (a skills list or summary)."""
+    """The first unit naming the spelling in a role or project, else the first anywhere (a skills list or summary).
+    A section heading is never evidence."""
     pattern = keyword_pattern(spelling)
-    units = [(u, s) for u, s in zip(ctx.cv.units, ctx.cv.unit_sections, strict=True) if pattern.search(u)]
+    headings = set(ctx.cv.heading_lines)
+    units = [
+        (u, s)
+        for u, s, line in zip(ctx.cv.units, ctx.cv.unit_sections, ctx.cv.unit_lines, strict=True)
+        if line not in headings and pattern.search(u)
+    ]
     return next((u for u, s in units if s in WORK_SECTIONS), units[0][0] if units else None)
 
 
@@ -105,18 +119,41 @@ def _negated(unit: str, spelling: str) -> bool:
     return False
 
 
-def _best(ctx: Context, query: str, lexical: bool = False) -> tuple[float, str | None]:
-    """Closest resume line by meaning; with `lexical`, plus a bonus for sharing the requirement's words."""
-    if not ctx.cv.units:
+def _best(ctx: Context, query: str, lexical: bool = False, units: set[int] | None = None) -> tuple[float, str | None]:
+    """Closest resume line by meaning; with `lexical`, plus a bonus for sharing the requirement's words. With `units`,
+    only those units (by index) can be the match."""
+    if not ctx.match_units or (units is not None and not units & set(ctx.match_units)):
         return 0.0, None
-    scores = ctx.unit_vectors @ embed([expand(query)])[0]
+    scores = ctx.match_vectors @ embed([expand(query)])[0]
+    if units is not None:
+        scores = np.where([u in units for u in ctx.match_units], scores, -np.inf)
     if lexical:
         wanted = stems(query)
         if wanted:
-            overlap = np.array([len(wanted & s) / len(wanted) for s in ctx.unit_stems], dtype=np.float32)
+            overlap = np.array(
+                [len(wanted & ctx.unit_stems[u]) / len(wanted) for u in ctx.match_units], dtype=np.float32
+            )
             scores = scores + LEXICAL_WEIGHT * overlap
     index = int(np.argmax(scores))
-    return float(scores[index]), ctx.cv.units[index]
+    return float(scores[index]), ctx.cv.units[ctx.match_units[index]]
+
+
+def _match_texts(cv: ParsedResume) -> tuple[list[str], list[int]]:
+    """The texts _best embeds and the unit each belongs to: every unit but a section heading ("SKILLS" is never
+    evidence), and for a skills list also each run of its first items ("C#, SQL, Git" -> "C#", "C#, SQL"), so the
+    line as it was before items were appended is still there."""
+    texts, owners = [], []
+    headings = set(cv.heading_lines)
+    for index, (unit, section, line) in enumerate(zip(cv.units, cv.unit_sections, cv.unit_lines, strict=True)):
+        if line in headings:
+            continue
+        cuts = [m.start() for m in _LIST_ITEM.finditer(unit)] if section == "skills" else []
+        for end in (c for c in cuts if c):
+            texts.append(unit[:end])
+            owners.append(index)
+        texts.append(unit)
+        owners.append(index)
+    return texts, owners
 
 
 def _result(status: str, evidence: str | None, reason: str, equivalent: str = "", literal: str | None = None) -> dict:
@@ -182,24 +219,28 @@ def _assess_kb(ctx: Context, req: JdRequirement) -> dict:
                 "resume_equivalent": req.umbrella or "",
                 "reason": f"Only general {req.umbrella} is mentioned, not {req.label} specifically.",
             }
-    for other in sorted(
-        PARITY.get(req.term_id or "", ()), key=lambda i: ctx.kb_hits.get(i).position if i in ctx.kb_hits else 1e9
-    ):
-        if other in ctx.kb_hits:
-            hit = ctx.kb_hits[other]
-            unit = _unit_with(ctx, hit.spelling)
-            return {
-                **_result(
-                    "equivalent",
-                    unit,
-                    f"{hit.term.name} is an equivalent of {req.label}; name {req.label} if true.",
-                    equivalent=hit.term.name,
-                ),
-                # How the equivalence was found, and the spelling on the line: Parity Bridge rewords only these.
-                "equivalence_source": "parity",
-                "equivalent_spelling": hit.spelling,
-                "parity_ids": [req.term_id, other],
-            }
+    found_parity = [other for other in PARITY.get(req.term_id or "", ()) if other in ctx.kb_hits]
+    if found_parity:
+        # A true equivalent (OpenShift for Kubernetes) before a same-family alternative (React for Angular), then
+        # the one the resume names first.
+        other = min(found_parity, key=lambda i: (same_family(req.term_id or "", i), ctx.kb_hits[i].position))
+        hit = ctx.kb_hits[other]
+        unit = _unit_with(ctx, hit.spelling)
+        if same_family(req.term_id or "", other):
+            reason = f"{hit.term.name} is in the same family as {req.label}, but not the same skill."
+            return _result("partial", unit, reason, equivalent=hit.term.name)
+        return {
+            **_result(
+                "equivalent",
+                unit,
+                f"{hit.term.name} is an equivalent of {req.label}; name {req.label} if true.",
+                equivalent=hit.term.name,
+            ),
+            # How the equivalence was found, and the spelling on the line: Parity Bridge rewords only these.
+            "equivalence_source": "parity",
+            "equivalent_spelling": hit.spelling,
+            "parity_ids": [req.term_id, other],
+        }
     return _semantic_term(ctx, req)
 
 
@@ -312,6 +353,10 @@ def _domain(ctx: Context) -> dict:
     }
 
 
+def _requirements(count: int, kind: str = "") -> str:
+    return f"{count} {kind}requirement{'s' if count != 1 else ''}"
+
+
 def _recommendations(rows: list[dict], domain: dict, ctx: Context) -> list[dict]:
     recs = []
     if domain["fit"] != "same":
@@ -328,7 +373,7 @@ def _recommendations(rows: list[dict], domain: dict, ctx: Context) -> list[dict]
         recs.append(
             {
                 "kind": "terminology",
-                "title": f"Name {len(equivalents)} requirements explicitly",
+                "title": f"Name {_requirements(len(equivalents))} explicitly",
                 "detail": f"Keyword filters look for the job's exact words. Where true, add: {pairs}.",
             }
         )
@@ -337,7 +382,7 @@ def _recommendations(rows: list[dict], domain: dict, ctx: Context) -> list[dict]
         recs.append(
             {
                 "kind": "missing",
-                "title": f"{len(missing)} must-have requirements not found",
+                "title": f"{_requirements(len(missing), 'must-have ')} not found",
                 "detail": "If you have done these, add them with a concrete example: " + ", ".join(missing[:8]) + ".",
             }
         )
@@ -363,6 +408,7 @@ def semantic_scan(jd_text: str, resume_text: str, today: date | None = None) -> 
     started = time.perf_counter()
     jd = parse_jd(jd_text)
     cv = parse_resume(resume_text, today)
+    match_texts, match_units = _match_texts(cv)
     ctx = Context(
         jd=jd,
         cv=cv,
@@ -370,6 +416,8 @@ def semantic_scan(jd_text: str, resume_text: str, today: date | None = None) -> 
         kb_hits=find_terms(resume_text),
         tools=onet.find_tools(resume_text),
         unit_stems=[stems(u) for u in cv.units],
+        match_vectors=embed([expand(t) for t in match_texts]) if match_texts else np.zeros((0, 384), dtype=np.float32),
+        match_units=match_units,
         experience=experience_match(jd, cv, today),
     )
     unit_line = dict(zip(cv.units, cv.unit_lines, strict=True))

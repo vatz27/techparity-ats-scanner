@@ -2,95 +2,131 @@ from dataclasses import replace
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import func, select
 
 from app.config import Settings, _load, settings
-from app.seed import DEMO_PASSWORD
-from tests.conftest import login
+from app.db import SessionLocal
+from app.models import User, UserSession, find_user_by_email
+from app.sessions import SESSION_COOKIE
+from tests.conftest import build_schema, headers_for
 
 
-def jane_id(client, admin_headers) -> int:
+def user_id(client, admin_headers, email: str) -> int:
     users = client.get("/api/admin/users", headers=admin_headers).json()
-    return next(u["id"] for u in users if u["email"] == "j.doe@enterprise.com")
+    return next(u["id"] for u in users if u["email"] == email)
 
 
-class TestLogin:
-    def test_admin_login(self, client):
-        response = client.post(
-            "/api/auth/login", json={"email": "alex.engineer@example.com", "password": DEMO_PASSWORD}
-        )
+def session_count(email: str) -> int:
+    with SessionLocal() as db:
+        user = find_user_by_email(db, email)
+        return db.scalar(select(func.count(UserSession.id)).where(UserSession.user_id == user.id))
+
+
+class TestNoPasswords:
+    @pytest.mark.parametrize("path", ["/api/auth/login", "/api/auth/register"])
+    def test_password_sign_in_and_sign_up_are_gone(self, client, path):
+        body = {"name": "Someone", "email": "alex.engineer@example.com", "password": "password123"}
+        assert client.post(path, json=body).status_code in (404, 405)
+
+    def test_no_password_column_is_left(self):
+        assert "password_hash" not in User.__table__.columns
+
+    def test_nothing_password_like_is_returned(self, client, user_headers):
+        me = client.get("/api/auth/me", headers=user_headers).json()
+        assert not [key for key in me if "password" in key or "token" in key]
+        assert "avatar_url" in me
+
+
+class TestMe:
+    def test_returns_the_signed_in_user(self, client, user_headers, admin_headers):
+        assert client.get("/api/auth/me", headers=user_headers).json()["email"] == "sarah@cyber.io"
+        assert client.get("/api/auth/me", headers=admin_headers).json()["role"] == "admin"
+
+    def test_needs_a_session(self, client):
+        assert client.get("/api/auth/me").status_code == 401
+        assert client.get("/api/auth/me", headers={"Cookie": f"{SESSION_COOKIE}=junk"}).status_code == 401
+
+    def test_user_cannot_change_own_email_or_access(self, client, user_headers):
+        body = {"name": "Sarah C", "email": "someone.else@example.com", "is_admin": True, "is_member": True}
+        response = client.put("/api/auth/me", json=body, headers=user_headers)
         assert response.status_code == 200
-        assert response.json()["user"]["role"] == "admin"
-
-    def test_email_is_case_insensitive(self, client):
-        response = client.post(
-            "/api/auth/login", json={"email": "Alex.Engineer@Example.com", "password": DEMO_PASSWORD}
-        )
-        assert response.status_code == 200
-
-    def test_wrong_password(self, client):
-        response = client.post("/api/auth/login", json={"email": "alex.engineer@example.com", "password": "nope"})
-        assert response.status_code == 401
-        assert response.json()["detail"] == "Incorrect email or password"
-
-    def test_inactive_account_is_rejected(self, client):
-        """AC-02."""
-        response = client.post("/api/auth/login", json={"email": "j.doe@enterprise.com", "password": DEMO_PASSWORD})
-        assert response.status_code == 403
-        assert "inactive" in response.json()["detail"]
-
-    def test_passwords_are_not_stored_in_plain_text(self, client, admin_headers):
-        from app.db import SessionLocal
-        from app.models import find_user_by_email
-
-        with SessionLocal() as db:
-            user = find_user_by_email(db, "sarah@cyber.io")
-            assert user.password_hash != DEMO_PASSWORD
-            assert user.password_hash.startswith("$2")
+        me = response.json()
+        assert me["name"] == "Sarah C"
+        assert me["email"] == "sarah@cyber.io"
+        assert not me["is_admin"] and not me["is_member"]
 
 
-class TestRegister:
-    def test_new_user_is_active_standard_user(self, client):
-        """FR-AUTH-03."""
-        body = {"name": "New Person", "email": "new@example.com", "password": "longenough1", "target_role": "SRE"}
-        response = client.post("/api/auth/register", json=body)
-        assert response.status_code == 201
-        user = response.json()["user"]
-        assert (user["role"], user["is_active"], user["target_role"]) == ("user", True, "SRE")
+class TestLogout:
+    def test_ends_the_session_and_clears_the_cookie(self, client, user_headers):
+        assert session_count("sarah@cyber.io") == 1
+        response = client.post("/api/auth/logout", headers=user_headers)
+        assert response.status_code == 204
+        cookie = response.headers["set-cookie"]
+        assert cookie.startswith(f"{SESSION_COOKIE}=") and "Max-Age=0" in cookie
+        assert session_count("sarah@cyber.io") == 0
+        assert client.get("/api/auth/me", headers=user_headers).status_code == 401
 
-    def test_duplicate_email(self, client):
-        body = {"name": "Dupe", "email": "SARAH@cyber.io", "password": "longenough1"}
-        assert client.post("/api/auth/register", json=body).status_code == 409
+    def test_only_this_browser_is_signed_out(self, client, user_headers):
+        other_browser = headers_for("sarah@cyber.io")
+        client.post("/api/auth/logout", headers=user_headers)
+        assert client.get("/api/auth/me", headers=other_browser).status_code == 200
 
-    def test_short_password_rejected(self, client):
-        body = {"name": "Short", "email": "short@example.com", "password": "123"}
-        assert client.post("/api/auth/register", json=body).status_code == 422
+    def test_signed_out_already_is_fine(self, client):
+        assert client.post("/api/auth/logout").status_code == 204
+
+
+class TestPlans:
+    def test_public_and_follows_the_settings(self, client, monkeypatch):
+        monkeypatch.setattr("app.routers.auth.settings", replace(settings, admin_emails=[]))
+        plans = client.get("/api/auth/plans").json()
+        assert plans == {
+            "trial_days": 7,
+            "currency": "USD",
+            "monthly_price": 9.0,
+            "yearly_price": 90.0,
+            "payments_enabled": False,
+            "admin_contact": None,
+        }
+
+    def test_names_the_first_admin_email_as_the_contact(self, client, monkeypatch):
+        admins = ["owner@techparity.io", "second@techparity.io"]
+        monkeypatch.setattr("app.routers.auth.settings", replace(settings, admin_emails=admins))
+        assert client.get("/api/auth/plans").json()["admin_contact"] == "owner@techparity.io"
 
 
 class TestGuards:
-    def test_protected_route_needs_token(self, client):
+    def test_protected_route_needs_a_session(self, client):
         assert client.get("/api/audits").status_code == 401
-
-    def test_bad_token(self, client):
-        assert client.get("/api/auth/me", headers={"Authorization": "Bearer junk"}).status_code == 401
 
     def test_standard_user_blocked_from_admin(self, client, user_headers):
         """FR-AUTH-05."""
         assert client.get("/api/admin/users", headers=user_headers).status_code == 403
 
-    def test_activate_then_login_but_still_not_admin(self, client, admin_headers):
+    def test_inactive_account_is_refused(self, client):
+        """AC-02."""
+        response = client.get("/api/auth/me", headers=headers_for("j.doe@enterprise.com"))
+        assert response.status_code == 403
+        assert "inactive" in response.json()["detail"]
+
+    def test_activate_then_sign_in_but_still_not_admin(self, client, admin_headers):
         """AC-03."""
-        response = client.patch(
-            f"/api/admin/users/{jane_id(client, admin_headers)}", json={"is_active": True}, headers=admin_headers
-        )
+        jane_id = user_id(client, admin_headers, "j.doe@enterprise.com")
+        response = client.patch(f"/api/admin/users/{jane_id}", json={"is_active": True}, headers=admin_headers)
         assert response.json()["is_active"] is True
-        jane = login(client, "j.doe@enterprise.com")
+        jane = headers_for("j.doe@enterprise.com")
+        assert client.get("/api/auth/me", headers=jane).status_code == 200
         assert client.get("/api/admin/users", headers=jane).status_code == 403
 
-    def test_deactivation_cuts_off_open_sessions(self, client, admin_headers, user_headers):
-        users = client.get("/api/admin/users", headers=admin_headers).json()
-        sarah = next(u for u in users if u["email"] == "sarah@cyber.io")
-        client.patch(f"/api/admin/users/{sarah['id']}", json={"is_active": False}, headers=admin_headers)
-        assert client.get("/api/auth/me", headers=user_headers).status_code == 403
+    def test_deactivation_signs_the_user_out_everywhere(self, client, admin_headers, user_headers):
+        second_browser = headers_for("sarah@cyber.io")
+        sarah_id = user_id(client, admin_headers, "sarah@cyber.io")
+        client.patch(f"/api/admin/users/{sarah_id}", json={"is_active": False}, headers=admin_headers)
+        assert session_count("sarah@cyber.io") == 0
+        for headers in (user_headers, second_browser):
+            assert client.get("/api/auth/me", headers=headers).status_code == 401
+        # Reactivating doesn't bring the old sessions back: they sign in again.
+        client.patch(f"/api/admin/users/{sarah_id}", json={"is_active": True}, headers=admin_headers)
+        assert client.get("/api/auth/me", headers=user_headers).status_code == 401
 
     def test_admin_cannot_deactivate_self(self, client, admin_headers):
         me = client.get("/api/auth/me", headers=admin_headers).json()
@@ -98,58 +134,14 @@ class TestGuards:
         assert response.status_code == 400
 
 
-class TestLongPasswords:
-    """bcrypt reads at most 72 bytes; longer passwords must be a clean 422 or 401, never a 500."""
-
-    def register(self, client, password: str):
-        return client.post(
-            "/api/auth/register", json={"name": "Long", "email": "long@example.com", "password": password}
-        )
-
-    def test_72_bytes_is_accepted(self, client):
-        assert self.register(client, "a" * 72).status_code == 201
-        response = client.post("/api/auth/login", json={"email": "long@example.com", "password": "a" * 72})
-        assert response.status_code == 200
-
-    @pytest.mark.parametrize("password", ["a" * 73, "é" * 37])  # 37 accented letters are 74 bytes
-    def test_over_72_bytes_is_rejected_on_register(self, client, password):
-        response = self.register(client, password)
-        assert response.status_code == 422
-        assert "at most 72 characters" in response.json()["detail"][0]["msg"]
-
-    def test_over_72_bytes_on_login_is_a_wrong_password(self, client):
-        response = client.post("/api/auth/login", json={"email": "alex.engineer@example.com", "password": "a" * 100})
-        assert response.status_code == 401
-        assert response.json()["detail"] == "Incorrect email or password"
-
-
-class TestRateLimits:
-    def test_login_is_limited_per_ip(self, client):
-        wrong = {"email": "alex.engineer@example.com", "password": "nope"}
-        for _ in range(settings.login_attempts_per_minute):
-            assert client.post("/api/auth/login", json=wrong).status_code == 401
-        right = {"email": "alex.engineer@example.com", "password": DEMO_PASSWORD}
-        response = client.post("/api/auth/login", json=right)
-        assert response.status_code == 429
-        assert "Too many sign-in attempts" in response.json()["detail"]
-        assert response.headers["Retry-After"] == "60"
-
-    def test_register_is_limited_per_ip(self, client):
-        for n in range(settings.registrations_per_hour):
-            body = {"name": "Bulk", "email": f"bulk{n}@example.com", "password": "longenough1"}
-            assert client.post("/api/auth/register", json=body).status_code == 201
-        body = {"name": "Bulk", "email": "one-more@example.com", "password": "longenough1"}
-        response = client.post("/api/auth/register", json=body)
-        assert response.status_code == 429
-        assert "Try again in an hour" in response.json()["detail"]
-
-
 PRODUCTION_ENVS = ["production", "prod", "staging"]
 
 
 class TestProductionSettings:
     def prod(self, env: str = "production", **changes) -> Settings:
-        return replace(settings, **{"env": env, "seed_demo_data": False, **changes})
+        """A valid production config, with `changes` on top."""
+        base = {"env": env, "seed_demo_data": False, "public_base_url": "https://techparity.example.com"}
+        return replace(settings, **{**base, **changes})
 
     @pytest.mark.parametrize("env", PRODUCTION_ENVS)
     @pytest.mark.parametrize("secret_key", ["", "too-short"])
@@ -207,11 +199,10 @@ class TestDemoSeeding:
     def user_count_after_startup(self) -> int:
         from sqlalchemy import func, select
 
-        from app.db import Base, SessionLocal, engine
+        from app.db import SessionLocal
         from app.main import app
-        from app.models import User
 
-        Base.metadata.drop_all(engine)
+        build_schema()
         with TestClient(app):  # runs the startup lifespan
             pass
         with SessionLocal() as db:

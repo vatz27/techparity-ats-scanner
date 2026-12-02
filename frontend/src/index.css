@@ -2,35 +2,198 @@
 @tailwind components;
 @tailwind utilities;
 
+/* The brand stripe: the logo's four colours in equal bands. Decoration only, so pair it with aria-hidden. */
+@layer components {
+  .brand-stripe {
+    background: linear-gradient(
+      90deg,
+      rgb(var(--tp-brand-green)) 0 25%,
+      rgb(var(--tp-brand-blue)) 25% 50%,
+      rgb(var(--tp-brand-pink)) 50% 75%,
+      rgb(var(--tp-brand-amber)) 75% 100%
+    );
+  }
+}
+
+/*
+ * Design tokens. Each colour is "R G B" channels so Tailwind can add alpha (bg-primary/10). Light is the default;
+ * dark comes from [data-theme="dark"] on <html> (set by store/theme.ts and the inline script in index.html), or from
+ * prefers-color-scheme while no choice is stored. tailwind.config.js maps them to semantic classes (bg-surface,
+ * text-muted, border-line, bg-primary-soft...), so pages never name a palette colour.
+ */
 @layer base {
   :root {
-    --background: 222 47% 7%;
-    --foreground: 210 40% 96%;
-    --card: 222 40% 10%;
-    --card-foreground: 210 40% 96%;
-    --muted: 217 33% 17%;
-    --muted-foreground: 215 20% 68%;
-    --border: 217 30% 20%;
-    --input: 217 30% 24%;
-    --ring: 239 84% 67%;
-    --primary: 239 84% 58%;
-    --primary-foreground: 0 0% 100%;
-    --destructive: 350 75% 52%;
-    --destructive-foreground: 0 0% 100%;
+    /* surfaces */
+    --tp-canvas: 248 247 251; /* #F8F7FB warm off-white, a hint of lavender */
+    --tp-surface: 255 255 255; /* #FFFFFF cards, sidebar, top bar */
+    --tp-subtle: 242 241 247; /* #F2F1F7 hover, inset, neutral chip */
+    --tp-overlay: 17 24 39; /* #111827 modal scrim, used with alpha */
+    /* lines */
+    --tp-line: 230 228 238; /* #E6E4EE dividers, card borders */
+    --tp-line-strong: 208 206 220; /* #D0CEDC input borders */
+    /* text */
+    --tp-fg: 17 24 39; /* #111827 headings, strong text */
+    --tp-body: 55 65 81; /* #374151 body text */
+    --tp-muted: 100 108 122; /* #646C7A secondary text, 5.3:1 on white */
+    --tp-faint: 148 155 167; /* #949BA7 placeholders, disabled */
+    /* Skora pastels: one tint + one ink each; ink on tint passes WCAG AA (4.6:1 or more). */
+    --tp-pastel-lavender: 237 242 255; /* #EDF2FF Skora blue tint */
+    --tp-pastel-lavender-ink: 59 91 219; /* #3B5BDB, 5.1:1 */
+    --tp-pastel-mint: 230 252 245; /* #E6FCF5 Skora green tint */
+    --tp-pastel-mint-ink: 8 127 91; /* #087F5B, 4.8:1 */
+    --tp-pastel-peach: 255 244 219; /* #FFF4DB Skora amber tint */
+    --tp-pastel-peach-ink: 154 91 0; /* #9A5B00, 4.9:1 */
+    --tp-pastel-sky: 230 243 252; /* #E6F3FC */
+    --tp-pastel-sky-ink: 31 111 168; /* #1F6FA8, 4.8:1 */
+    --tp-pastel-butter: 255 246 217; /* #FFF6D9 */
+    --tp-pastel-butter-ink: 125 96 0; /* #7D6000, 5.5:1 */
+    --tp-pastel-rose: 255 240 246; /* #FFF0F6 Skora pink tint */
+    --tp-pastel-rose-ink: 194 37 92; /* #C2255C, 5.0:1 */
+    /* brand: the logo's four colours, for the mark and the brand stripe only */
+    --tp-brand-green: 18 184 134; /* #12B886 */
+    --tp-brand-blue: 76 110 245; /* #4C6EF5 */
+    --tp-brand-pink: 255 79 139; /* #FF4F8B */
+    --tp-brand-amber: 255 176 32; /* #FFB020 */
+    --tp-primary: 66 99 235; /* #4263EB Skora blue fills, 5.0:1 with white text */
+    --tp-primary-hover: 54 79 199; /* #364FC7 */
+    --tp-on-primary: 255 255 255; /* #FFFFFF */
+    --tp-primary-soft: var(--tp-pastel-lavender); /* active nav pill, table header */
+    --tp-primary-soft-fg: var(--tp-pastel-lavender-ink);
+    --tp-link: 59 91 219; /* #3B5BDB links, accent text (5.1:1 on white) */
+    /* status: solid fill; text and tint come from the pastels */
+    --tp-success: 8 127 91; /* #087F5B Skora green, 4.8:1 with white text */
+    --tp-success-fg: var(--tp-pastel-mint-ink);
+    --tp-success-soft: var(--tp-pastel-mint);
+    --tp-warning: 217 119 6; /* #D97706 */
+    --tp-warning-fg: var(--tp-pastel-butter-ink);
+    --tp-warning-soft: var(--tp-pastel-butter);
+    --tp-danger: 208 43 43; /* #D02B2B, 5.0:1 with white text */
+    --tp-danger-fg: var(--tp-pastel-rose-ink);
+    --tp-danger-soft: var(--tp-pastel-rose);
+    --tp-info: 3 105 161; /* #0369A1 */
+    --tp-info-fg: var(--tp-pastel-sky-ink);
+    --tp-info-soft: var(--tp-pastel-sky);
+    --tp-neutral-fg: 75 85 99; /* #4B5563 */
+    /* elevation */
+    --tp-shadow-card: 0 1px 2px rgb(16 24 40 / 0.04);
+    --tp-shadow-pop: 0 8px 24px -6px rgb(16 24 40 / 0.16), 0 2px 6px rgb(16 24 40 / 0.06);
+    color-scheme: light;
+  }
+
+  /* The dark values appear twice: for a first visit on a dark-mode OS, and for an explicit choice. */
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --tp-pastel-lavender: 31 42 85; /* #1F2A55 */
+      --tp-pastel-lavender-ink: 165 184 255; /* #A5B8FF */
+      --tp-pastel-mint: 16 54 44; /* #10362C */
+      --tp-pastel-mint-ink: 125 227 192; /* #7DE3C0 */
+      --tp-pastel-peach: 58 42 16; /* #3A2A10 */
+      --tp-pastel-peach-ink: 255 200 97; /* #FFC861 */
+      --tp-pastel-sky: 21 41 58; /* #15293A */
+      --tp-pastel-sky-ink: 140 200 240; /* #8CC8F0 */
+      --tp-pastel-butter: 51 43 18; /* #332B12 */
+      --tp-pastel-butter-ink: 235 203 107; /* #EBCB6B */
+      --tp-pastel-rose: 61 26 42; /* #3D1A2A */
+      --tp-pastel-rose-ink: 255 158 194; /* #FF9EC2 */
+      --tp-canvas: 16 17 23;
+      --tp-surface: 23 26 33;
+      --tp-subtle: 31 35 43;
+      --tp-overlay: 0 0 0;
+      --tp-line: 42 47 58;
+      --tp-line-strong: 57 64 80;
+      --tp-fg: 243 244 246;
+      --tp-body: 209 213 219;
+      --tp-muted: 156 163 175;
+      --tp-faint: 107 114 128;
+      --tp-primary: 66 99 235;
+      --tp-primary-hover: 76 110 245;
+      --tp-on-primary: 255 255 255;
+      --tp-link: 145 167 255;
+      --tp-success: 8 127 91;
+      --tp-warning: 217 119 6;
+      --tp-danger: 208 43 43;
+      --tp-info: 3 105 161;
+      --tp-neutral-fg: 196 201 210;
+      --tp-shadow-card: 0 1px 2px rgb(0 0 0 / 0.3);
+      --tp-shadow-pop: 0 10px 30px -8px rgb(0 0 0 / 0.6), 0 2px 6px rgb(0 0 0 / 0.3);
+      color-scheme: dark;
+    }
+  }
+
+  :root[data-theme="dark"] {
+    --tp-pastel-lavender: 31 42 85; /* #1F2A55 */
+    --tp-pastel-lavender-ink: 165 184 255; /* #A5B8FF */
+    --tp-pastel-mint: 16 54 44; /* #10362C */
+    --tp-pastel-mint-ink: 125 227 192; /* #7DE3C0 */
+    --tp-pastel-peach: 58 42 16; /* #3A2A10 */
+    --tp-pastel-peach-ink: 255 200 97; /* #FFC861 */
+    --tp-pastel-sky: 21 41 58; /* #15293A */
+    --tp-pastel-sky-ink: 140 200 240; /* #8CC8F0 */
+    --tp-pastel-butter: 51 43 18; /* #332B12 */
+    --tp-pastel-butter-ink: 235 203 107; /* #EBCB6B */
+    --tp-pastel-rose: 61 26 42; /* #3D1A2A */
+    --tp-pastel-rose-ink: 255 158 194; /* #FF9EC2 */
+    --tp-canvas: 16 17 23; /* #101117 */
+    --tp-surface: 23 26 33; /* #171A21 */
+    --tp-subtle: 31 35 43; /* #1F232B */
+    --tp-overlay: 0 0 0;
+    --tp-line: 42 47 58; /* #2A2F3A */
+    --tp-line-strong: 57 64 80; /* #394050 */
+    --tp-fg: 243 244 246; /* #F3F4F6 */
+    --tp-body: 209 213 219; /* #D1D5DB */
+    --tp-muted: 156 163 175; /* #9CA3AF, 6.8:1 on surface */
+    --tp-faint: 107 114 128; /* #6B7280 */
+    --tp-primary: 66 99 235; /* #4263EB, 5.0:1 with white text */
+    --tp-primary-hover: 76 110 245; /* #4C6EF5 */
+    --tp-on-primary: 255 255 255;
+    --tp-link: 145 167 255; /* #93A5FF */
+    --tp-success: 8 127 91;
+    --tp-warning: 217 119 6;
+    --tp-danger: 208 43 43;
+    --tp-info: 3 105 161;
+    --tp-neutral-fg: 196 201 210; /* #C4C9D2 */
+    --tp-shadow-card: 0 1px 2px rgb(0 0 0 / 0.3);
+    --tp-shadow-pop: 0 10px 30px -8px rgb(0 0 0 / 0.6), 0 2px 6px rgb(0 0 0 / 0.3);
     color-scheme: dark;
   }
 
-  /* Keep section headings clear of the sticky navbar and the report's section bar when jumping to them. */
+  /* Keep section headings clear of the sticky top bar and the report's section bar when jumping to them. */
   html {
     scroll-padding-top: 8.5rem;
   }
 
   body {
-    @apply min-h-screen bg-background font-sans text-foreground antialiased;
+    @apply min-h-screen bg-canvas font-sans text-sm text-body antialiased;
   }
 
   ::selection {
-    @apply bg-indigo-500/40 text-white;
+    @apply bg-primary/20 text-fg;
+  }
+
+  /* Kept from the old preview stylesheet: a bare link reads as a link, and anything focusable without its own ring
+     still shows where focus is. Utility classes on an element override both. */
+  a {
+    color: rgb(var(--tp-link));
+    cursor: pointer;
+  }
+
+  a:hover {
+    text-decoration: underline;
+  }
+
+  :focus-visible {
+    outline: 2px solid rgb(var(--tp-primary));
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      transition: none !important;
+      animation: none !important;
+      scroll-behavior: auto !important;
+    }
   }
 }
 

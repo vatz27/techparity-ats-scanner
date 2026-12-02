@@ -41,7 +41,12 @@ describe("sideOfPath", () => {
     expect(sideOfPath("/hire/candidates")).toBe("employer");
     expect(sideOfPath("/resumes/new")).toBe("seeker");
     expect(sideOfPath("/audits/4")).toBe("seeker");
+    expect(sideOfPath("/openings/7")).toBe("seeker");
     expect(sideOfPath("/profile")).toBeNull();
+    // Shared pages: the navbar's mode switch highlights neither side there.
+    for (const shared of ["/", "/admin/users", "/admin/users/3", "/admin/settings", "/how-we-score", "/tech-search", "/srs"]) {
+      expect(sideOfPath(shared)).toBeNull();
+    }
     expect(sideOfPath("/hirings")).toBeNull();
   });
 });

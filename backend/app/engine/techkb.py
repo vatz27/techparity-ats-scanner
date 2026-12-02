@@ -211,6 +211,13 @@ TERMS: list[Term] = [
         parity=["postgresql", "mysql"],
     ),
     _t("oracle", "Oracle Database", DATA, aliases=["Oracle DB"], parity=["postgresql", "sqlserver"]),
+    _t(
+        "efcore",
+        "Entity Framework Core",
+        DATA,
+        aliases=["Entity Framework", "EF Core", "EF6"],
+        description=".NET's object-relational mapper for data access.",
+    ),
     _t("mongodb", "MongoDB", DATA, aliases=["Mongo"], parity=["dynamodb", "cosmosdb"]),
     _t("dynamodb", "DynamoDB", DATA, parity=["mongodb", "cosmosdb"]),
     _t("cosmosdb", "Cosmos DB", DATA, aliases=["CosmosDB", "Azure Cosmos DB"], parity=["mongodb", "dynamodb"]),
@@ -404,6 +411,17 @@ TERMS_BY_ID: dict[str, Term] = {term.id: term for term in TERMS}
 # Practices and categories whose parity links are instances of them (Jenkins is CI/CD, AWS is a cloud platform):
 # still equivalent for scoring, but "Jenkins (comparable to CI/CD)" is not a rewording Parity Bridge offers.
 UMBRELLAS = {"cicd", "cloudarchitecture", "eventdriven", "lowcode"}
+# Alternatives in one family: React and Angular do the same job, but knowing one is not knowing the other. The semantic
+# engine counts one for the other as partial, never equivalent, so Parity Bridge doesn't reword them either.
+FAMILIES = [
+    frozenset({"react", "angular", "angularjs", "vue"}),
+    frozenset({"dotnet", "spring", "nodejs"}),
+    frozenset({"django", "fastapi", "flask"}),
+]
+
+
+def same_family(a: str, b: str) -> bool:
+    return any(a in family and b in family for family in FAMILIES)
 
 
 def _validate() -> None:
@@ -419,6 +437,9 @@ def _validate() -> None:
             raise ValueError(f"{term.id} has unknown category {term.category}")
     if UMBRELLAS - TERMS_BY_ID.keys():
         raise ValueError(f"Unknown umbrella ids: {sorted(UMBRELLAS - TERMS_BY_ID.keys())}")
+    unknown_family = set().union(*FAMILIES) - TERMS_BY_ID.keys()
+    if unknown_family:
+        raise ValueError(f"Unknown family ids: {sorted(unknown_family)}")
 
 
 _validate()

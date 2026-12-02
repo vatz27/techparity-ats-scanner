@@ -1,8 +1,14 @@
+import { Download, Palette, Target } from "lucide-react";
+import type { ReactNode } from "react";
+
+import { Button, focusRing } from "@/components/ui/button";
+import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle, Label, Select } from "@/components/ui/primitives";
 import type { ResumeData, ResumePatch } from "@/lib/resumeTypes";
-import { ACCENTS, atsPicks, FONTS, getTemplate, TEMPLATES, type TemplateRecommendation } from "@/lib/templates";
+import { ACCENTS, atsPicks, FONTS, getTemplate, TEMPLATES, type Template, type TemplateRecommendation } from "@/lib/templates";
+import { cn } from "@/lib/utils";
 
 import { Thumb } from "./ResumeView";
-import { Chip, tplTone } from "./ui";
+import { Chip, insetBox, tplTone } from "./ui";
 
 export interface TemplateChoice {
   templateId: string | null;
@@ -12,33 +18,68 @@ export interface TemplateChoice {
 
 type OnChange = (patch: Pick<ResumePatch, "template_id" | "accent" | "font">) => void;
 
-/** `.swatches`: the first swatch is the template's own colour (stored as null). */
+/** Accent swatches: the first is the template's own colour (stored as null). The swatch colours are resume data. */
 export function Swatches({ choice, onChange }: { choice: TemplateChoice; onChange: OnChange }) {
   const t = getTemplate(choice.templateId);
   return (
-    <div className="swatches">
-      {[t.accent, ...ACCENTS].map((c, i) => (
-        <button
-          key={`${c}-${i}`}
-          type="button"
-          style={{ background: c }}
-          className={(i === 0 ? !choice.accent : choice.accent === c) ? "on" : ""}
-          aria-label={`Accent ${c}`}
-          title={i === 0 ? "Template colour" : c}
-          onClick={() => onChange({ accent: i === 0 ? null : c })}
-        />
-      ))}
+    <div className="flex flex-wrap gap-2" role="group" aria-label="Accent colour">
+      {[t.accent, ...ACCENTS].map((c, i) => {
+        const on = i === 0 ? !choice.accent : choice.accent === c;
+        return (
+          <button
+            key={`${c}-${i}`}
+            type="button"
+            style={{ background: c }}
+            className={cn(
+              "size-6 rounded-full border border-fg/20 transition-shadow",
+              focusRing,
+              on && "ring-2 ring-primary ring-offset-2 ring-offset-surface",
+            )}
+            aria-label={i === 0 ? `Template colour ${c}` : `Accent ${c}`}
+            aria-pressed={on}
+            title={i === 0 ? "Template colour" : c}
+            onClick={() => onChange({ accent: i === 0 ? null : c })}
+          />
+        );
+      })}
     </div>
   );
 }
 
 function FontSel({ id, choice, onChange }: { id: string; choice: TemplateChoice; onChange: OnChange }) {
   return (
-    <select className="sel" id={id} value={choice.font || "Template default"} onChange={(e) => onChange({ font: e.target.value === "Template default" ? null : e.target.value })}>
+    <Select id={id} value={choice.font || "Template default"} onChange={(e) => onChange({ font: e.target.value === "Template default" ? null : e.target.value })}>
       {FONTS.map((f) => (
         <option key={f}>{f}</option>
       ))}
-    </select>
+    </Select>
+  );
+}
+
+/** A scrolling list of templates to pick from, each with its ATS score. */
+function TemplateList({ items, current, onPick, className }: { items: Template[]; current: string | null; onPick: (id: string) => void; className?: string }) {
+  return (
+    <div className={cn("flex max-h-[250px] flex-col gap-0.5 overflow-y-auto", className)}>
+      {items.map((x) => {
+        const on = x.id === current;
+        return (
+          <button
+            key={x.id}
+            type="button"
+            aria-pressed={on}
+            className={cn(
+              "flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors",
+              focusRing,
+              on ? "bg-primary-soft font-medium text-primary-soft-fg" : "text-body hover:bg-subtle hover:text-fg",
+            )}
+            onClick={() => onPick(x.id)}
+          >
+            <span className="min-w-0 truncate">{x.name}</span>
+            <Badge tone={tplTone(x.ats)}>ATS {x.ats}</Badge>
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
@@ -61,54 +102,60 @@ export function TemplateCard({
   const t = getTemplate(choice.templateId);
   const picks = atsPicks(recs);
   return (
-    <div className="card pad" style={{ marginBottom: 18 }}>
-      <div className="row between">
-        <div>
-          <h2 className="ch">2. Template</h2>
-          <p className="cd">Choose a design now or change it any time. Changing it never changes your text or your audit scores.</p>
-        </div>
-        <button type="button" className="btn" onClick={onBrowse}>
-          🎨 Browse all 28 templates
-        </button>
-      </div>
-      <div className="row" style={{ marginTop: 14, gap: 18, alignItems: "flex-start", flexWrap: "wrap" }}>
-        <div style={{ width: 120, flex: "none" }}>
+    <Card className="mb-5">
+      <CardHeader
+        actions={
+          <Button onClick={onBrowse}>
+            <Palette aria-hidden />
+            Browse all 28 templates
+          </Button>
+        }
+      >
+        <CardTitle>2. Template</CardTitle>
+        <CardDescription>Choose a design now or change it any time. Changing it never changes your text or your audit scores.</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-wrap items-start gap-5">
+        <div className="w-[120px] shrink-0">
           <Thumb data={data} templateId={t.id} accent={choice.accent} font={choice.font} />
         </div>
-        <div className="grow" style={{ minWidth: 240 }}>
-          <div className="row" style={{ gap: 8 }}>
-            <b style={{ color: "#fff", fontSize: 16 }}>{t.name}</b>
-            <span className={`badge ${tplTone(t.ats)}`}>ATS {t.ats}</span>
-            <span className="small muted">{t.tag}</span>
+        <div className="min-w-[min(240px,100%)] flex-1 space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-base font-semibold text-fg">{t.name}</span>
+            <Badge tone={tplTone(t.ats)}>ATS {t.ats}</Badge>
+            <span className="text-sm text-muted">{t.tag}</span>
           </div>
-          <p className="lbl" style={{ marginTop: 12 }}>
-            🎯 ATS picks for you
-          </p>
-          <div className="row" style={{ gap: 6 }}>
-            {picks.map((r) => (
-              <Chip key={r.id} on={choice.templateId === r.id} onClick={() => onChange({ template_id: r.id, accent: null })}>
-                {r.template.name} · ATS {r.template.ats}
-              </Chip>
-            ))}
+          <div className="space-y-2">
+            <p className="flex items-center gap-1.5 text-sm font-medium text-fg">
+              <Target className="size-4 text-muted" aria-hidden />
+              ATS picks for you
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {picks.map((r) => (
+                <Chip key={r.id} on={choice.templateId === r.id} onClick={() => onChange({ template_id: r.id, accent: null })}>
+                  {r.template.name} · ATS {r.template.ats}
+                </Chip>
+              ))}
+            </div>
           </div>
-          <div className="row" style={{ gap: 24, marginTop: 12, alignItems: "flex-end" }}>
-            <div>
-              <p className="lbl">Accent colour</p>
+          <div className="flex flex-wrap items-end gap-x-6 gap-y-4">
+            <div className="space-y-2">
+              <p className="text-sm font-medium text-fg">Accent colour</p>
               <Swatches choice={choice} onChange={onChange} />
             </div>
-            <div className="fld" style={{ width: 200 }}>
-              <label className="lbl" htmlFor="bfont">
+            <div className="w-full space-y-1.5 sm:w-[200px]">
+              <Label htmlFor="bfont" className="block">
                 Font
-              </label>
+              </Label>
               <FontSel id="bfont" choice={choice} onChange={onChange} />
             </div>
-            <button type="button" className="btn sec" onClick={onPdf}>
-              ⬇ Download PDF
-            </button>
+            <Button variant="secondary" onClick={onPdf}>
+              <Download aria-hidden />
+              Download PDF
+            </Button>
           </div>
         </div>
-      </div>
-    </div>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -119,96 +166,92 @@ export function TemplateSection({
   recs,
   readiness,
   level,
-  versionLabel,
   onChange,
   onBrowse,
   onPdf,
+  headerIcon,
 }: {
   data: ResumeData;
   choice: TemplateChoice;
   recs: TemplateRecommendation[];
   readiness: number;
   level: string;
-  versionLabel: string;
   onChange: OnChange;
   onBrowse: () => void;
   onPdf: () => void;
+  /** An icon tile before the title (the audit report gives every section one). */
+  headerIcon?: ReactNode;
 }) {
   const t = getTemplate(choice.templateId);
   const picks = atsPicks(recs);
+  const pick = (id: string) => onChange({ template_id: id, accent: null });
   return (
-    <section id="template" className="card pad" style={{ marginTop: 20 }}>
-      <div className="row between">
-        <div>
-          <h2 className="ch">Template & PDF</h2>
-          <p className="cd">
-            Apply a design to resume {versionLabel}. Changing the template never changes your scores; ATS-safe designs keep the keyword view readable.
-          </p>
-        </div>
-        <div className="row">
-          <button type="button" className="btn out sm" onClick={onBrowse}>
-            Open in resume builder to browse all 28
-          </button>
-          <button type="button" className="btn sm" onClick={onPdf}>
-            ⬇ Download PDF
-          </button>
-        </div>
-      </div>
-      <div className="tplgrid" style={{ display: "grid", gridTemplateColumns: "270px minmax(0,1fr) 260px", gap: 18, marginTop: 14 }}>
-        <div className="stack" style={{ gap: 12 }}>
-          <div className="entry">
-            <b className="small" style={{ color: "#fff" }}>
-              🎯 ATS scan recommends
-            </b>
-            <p className="xs muted" style={{ margin: "4px 0 8px" }}>
-              ATS readiness {readiness}/100{level ? ` · ${level}` : ""} · {data.domain}.{" "}
-              {readiness < 70 ? "Pick an ATS-safe single-column design until you fix the flagged checks." : "You can choose freely."}
-            </p>
-            <div className="tlist">
-              {picks.map((r) => (
-                <button key={r.id} type="button" className={choice.templateId === r.id ? "on" : ""} onClick={() => onChange({ template_id: r.id, accent: null })}>
-                  <span>{r.template.name}</span>
-                  <span className={`badge ${tplTone(r.template.ats)}`}>ATS {r.template.ats}</span>
-                </button>
-              ))}
+    <section id="template">
+      <Card>
+        <CardHeader
+          actions={
+            <>
+              <Button variant="secondary" size="sm" onClick={onBrowse}>
+                Open in resume builder to browse all 28
+              </Button>
+              <Button size="sm" onClick={onPdf}>
+                <Download aria-hidden />
+                Download PDF
+              </Button>
+            </>
+          }
+        >
+          <div className="flex min-w-0 items-start gap-3">
+            {headerIcon}
+            <div className="min-w-0 space-y-1 pt-0.5">
+              <CardTitle>Template & PDF</CardTitle>
+              <CardDescription>
+                Apply a design to your saved resume. Changing the template never changes your scores; ATS-safe designs keep the keyword view readable.
+              </CardDescription>
             </div>
           </div>
-          <div className="entry">
-            <b className="small" style={{ color: "#fff" }}>
-              Accent colour
-            </b>
-            <div style={{ marginTop: 8 }}>
-              <Swatches choice={choice} onChange={onChange} />
+        </CardHeader>
+        <CardContent className="grid grid-cols-1 gap-4 md:grid-cols-[240px_minmax(0,1fr)] xl:grid-cols-[270px_minmax(0,1fr)_260px]">
+          <div className="space-y-3">
+            <div className={insetBox}>
+              <p className="flex items-center gap-1.5 text-sm font-semibold text-fg">
+                <Target className="size-4 text-muted" aria-hidden />
+                ATS scan recommends
+              </p>
+              <p className="mb-2 mt-1 text-xs text-muted">
+                ATS readiness {readiness}/100{level ? ` · ${level}` : ""} · {data.domain}.{" "}
+                {readiness < 70 ? "Pick an ATS-safe single-column design until you fix the flagged checks." : "You can choose freely."}
+              </p>
+              <TemplateList items={picks.map((r) => r.template)} current={choice.templateId} onPick={pick} />
             </div>
-            <label className="lbl" htmlFor="tf" style={{ marginTop: 12 }}>
-              Font
-            </label>
-            <FontSel id="tf" choice={choice} onChange={onChange} />
+            <div className={cn(insetBox, "space-y-3")}>
+              <div className="space-y-2">
+                <p className="text-sm font-semibold text-fg">Accent colour</p>
+                <Swatches choice={choice} onChange={onChange} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="tf" className="block">
+                  Font
+                </Label>
+                <FontSel id="tf" choice={choice} onChange={onChange} />
+              </div>
+            </div>
           </div>
-        </div>
-        <div style={{ minWidth: 0, maxWidth: 560, width: "100%", margin: "0 auto" }}>
-          <div className="row between small" style={{ marginBottom: 6 }}>
-            <span className="muted">
-              Template: <b style={{ color: "#fff" }}>{t.name}</b> · ATS {t.ats}
-            </span>
-            <span className="muted">{versionLabel}</span>
+          <div className="mx-auto w-full min-w-0 max-w-[560px]">
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
+              <span>
+                Template: <span className="font-semibold text-fg">{t.name}</span> · ATS {t.ats}
+              </span>
+              <span>Your saved resume</span>
+            </div>
+            <Thumb data={data} templateId={t.id} accent={choice.accent} font={choice.font} label={`Resume preview in ${t.name}`} />
           </div>
-          <Thumb data={data} templateId={t.id} accent={choice.accent} font={choice.font} label={`Resume preview in ${t.name}`} />
-        </div>
-        <div className="entry">
-          <b className="small" style={{ color: "#fff" }}>
-            Change template
-          </b>
-          <div className="tlist" style={{ marginTop: 6, maxHeight: 520 }}>
-            {TEMPLATES.map((x) => (
-              <button key={x.id} type="button" className={x.id === choice.templateId ? "on" : ""} onClick={() => onChange({ template_id: x.id, accent: null })}>
-                <span>{x.name}</span>
-                <span className={`badge ${tplTone(x.ats)}`}>ATS {x.ats}</span>
-              </button>
-            ))}
+          <div className={cn(insetBox, "md:col-span-2 xl:col-span-1")}>
+            <p className="text-sm font-semibold text-fg">Change template</p>
+            <TemplateList items={TEMPLATES} current={choice.templateId} onPick={pick} className="mt-1.5 max-h-[520px]" />
           </div>
-        </div>
-      </div>
+        </CardContent>
+      </Card>
     </section>
   );
 }

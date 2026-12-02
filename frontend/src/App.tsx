@@ -1,15 +1,15 @@
 import { lazy, Suspense, useEffect, type ReactNode } from "react";
-import { createBrowserRouter, RouterProvider } from "react-router-dom";
+import { createBrowserRouter, Navigate, RouterProvider } from "react-router-dom";
 import { Toaster } from "sonner";
 
-import { GuestOnly, RequireAdmin, RequireAuth, RequireEmployer, RequireSeeker } from "@/components/guards";
+import { GuestOnly, RequireAdmin, RequireAuth, RequireRecruiter, RequireSeeker } from "@/components/guards";
 import { Layout } from "@/components/Layout";
 import { Skeleton } from "@/components/ui/primitives";
 import Home from "@/pages/Home";
 import Login from "@/pages/Login";
 import NotFound from "@/pages/NotFound";
-import Register from "@/pages/Register";
 import { useAuth } from "@/store/auth";
+import { useTheme } from "@/store/theme";
 
 // Signed-in pages load on demand, so the landing page doesn't ship Recharts.
 const Dashboard = lazy(() => import("@/pages/Dashboard"));
@@ -30,12 +30,23 @@ const ResumeReview = lazy(() => import("@/pages/ResumeReview"));
 const HiringDashboard = lazy(() => import("@/pages/HiringDashboard"));
 const JobOpening = lazy(() => import("@/pages/JobOpening"));
 const JobReview = lazy(() => import("@/pages/JobReview"));
+const Openings = lazy(() => import("@/pages/Openings"));
+const Opening = lazy(() => import("@/pages/Opening"));
 
 const page = (node: ReactNode) => <Suspense fallback={<Skeleton className="h-96 w-full" />}>{node}</Suspense>;
 const authed = (node: ReactNode) => <RequireAuth>{page(node)}</RequireAuth>;
 const admin = (node: ReactNode) => <RequireAdmin>{page(node)}</RequireAdmin>;
 const seeker = (node: ReactNode) => <RequireSeeker>{page(node)}</RequireSeeker>;
-const employer = (node: ReactNode) => <RequireEmployer>{page(node)}</RequireEmployer>;
+const employer = (node: ReactNode) => <RequireRecruiter>{page(node)}</RequireRecruiter>;
+
+// React Router v7 behaviour now, which also silences its upgrade warnings in the console.
+const ROUTER_FUTURE = {
+  v7_relativeSplatPath: true,
+  v7_fetcherPersist: true,
+  v7_normalizeFormMethod: true,
+  v7_partialHydration: true,
+  v7_skipActionErrorRevalidation: true,
+} as const;
 
 const router = createBrowserRouter([
   {
@@ -43,7 +54,8 @@ const router = createBrowserRouter([
     children: [
       { path: "/", element: <Home /> },
       { path: "/login", element: <GuestOnly><Login /></GuestOnly> },
-      { path: "/register", element: <GuestOnly><Register /></GuestOnly> },
+      // Accounts are created by the first Google sign-in; old sign-up links land on Login.
+      { path: "/register", element: <Navigate to="/login" replace /> },
       { path: "/how-we-score", element: page(<HowWeScore />) },
       { path: "/srs", element: admin(<Srs />) },
       { path: "/profile", element: authed(<Profile />) },
@@ -55,6 +67,8 @@ const router = createBrowserRouter([
       { path: "/audits/new", element: seeker(<NewAudit />) },
       { path: "/audits/:id", element: seeker(<Report />) },
       { path: "/triage", element: seeker(<Triage />) },
+      { path: "/openings", element: seeker(<Openings />) },
+      { path: "/openings/:id", element: seeker(<Opening />) },
       { path: "/tech-search", element: authed(<TechSearch />) },
       // Employer side
       { path: "/hiring", element: employer(<HiringDashboard />) },
@@ -70,20 +84,32 @@ const router = createBrowserRouter([
       { path: "*", element: <NotFound /> },
     ],
   },
-]);
+], { future: ROUTER_FUTURE });
 
 export default function App() {
   const refreshMe = useAuth((s) => s.refreshMe);
+  const theme = useTheme((s) => s.theme);
 
-  // Re-check the stored session on startup: picks up role or status changes and expires stale tokens.
+  // Ask the API whose session cookie this is on startup (the guards wait for the answer) and whenever the tab regains
+  // focus: picks up role, membership or trial changes an admin made meanwhile, and sessions that ended elsewhere.
   useEffect(() => {
-    refreshMe().catch(() => undefined);
+    const refresh = () => void refreshMe();
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
   }, [refreshMe]);
 
   return (
     <>
-      <RouterProvider router={router} />
-      <Toaster theme="dark" richColors position="top-right" closeButton />
+      <RouterProvider router={router} future={{ v7_startTransition: true }} />
+      <Toaster
+        theme={theme}
+        richColors
+        position="top-right"
+        closeButton
+        offset={68}
+        toastOptions={{ style: { fontFamily: "inherit", borderRadius: "10px" } }}
+      />
     </>
   );
 }

@@ -128,7 +128,7 @@ class TestBiasedPhrases:
             "clean-shaven",
             "upto 30 years age",
             "age below",
-        ],  # fmt: skip
+        ],
     )
     def test_new_phrases_are_flagged(self, phrase):
         assert phrase in BIASED

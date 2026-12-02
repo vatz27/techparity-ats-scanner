@@ -3,9 +3,9 @@ import { cn } from "@/lib/utils";
 type Kind = "matched" | "equivalent" | "missing";
 
 const STYLE: Record<Kind, string> = {
-  matched: "border-emerald-800 bg-emerald-950/60 text-emerald-300",
-  equivalent: "border-amber-800 bg-amber-950/50 text-amber-300",
-  missing: "border-rose-800 bg-rose-950/50 text-rose-300",
+  matched: "border-success-fg/20 bg-success-soft text-success-fg",
+  equivalent: "border-warning-fg/25 bg-warning-soft text-warning-fg",
+  missing: "border-danger-fg/20 bg-danger-soft text-danger-fg",
 };
 
 const PREFIX: Record<Kind, string> = { matched: "✓ ", equivalent: "≈ ", missing: "✕ " };
@@ -52,7 +52,7 @@ export function SkillChips({
         </li>
       ))}
       {more > 0 && (
-        <li className="rounded-full border border-slate-700 bg-slate-800/70 px-2 py-0.5 text-[11px] font-medium text-slate-300">
+        <li className="rounded-full border border-line bg-subtle px-2 py-0.5 text-[11px] font-medium text-neutral-fg">
           +{more}
           <span className="sr-only"> more</span>
         </li>
