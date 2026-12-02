@@ -35,7 +35,7 @@ describe("CoverLetterView", () => {
   it("lists each cited resume line and the honest ramping-up skill", () => {
     const html = view();
     expect(html).toContain("Line 9: “Wrote Terraform modules adopted by 12 teams”");
-    expect(html).toContain("Kubernetes<span class=\"font-normal text-slate-400\"> (equivalent)</span>");
+    expect(html).toContain("Kubernetes<span class=\"font-normal text-muted\"> (equivalent)</span>");
     expect(html).toContain("still ramping up: Angular");
   });
 

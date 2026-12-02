@@ -1,7 +1,9 @@
+import { LayoutTemplate } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
+import { IconChip } from "@/components/ReportCard";
 import { errorMessage } from "@/lib/api";
 import { normalize } from "@/lib/resumeData";
 import { resumeApi } from "@/lib/resumeApi";
@@ -52,7 +54,6 @@ export function ReportResumeSections({ resumeId, jdText, jdTitle }: { resumeId: 
         onSave={save}
         onOpenGallery={() => navigate(`/resumes/${resume.id}/edit`)}
         context={{ jdText, jdTitle, inReport: true }}
-        style={{ marginTop: 28 }}
       />
       <TemplateSection
         data={resume.data}
@@ -67,6 +68,11 @@ export function ReportResumeSections({ resumeId, jdText, jdTitle }: { resumeId: 
           )
         }
         onBrowse={() => navigate(`/resumes/${resume.id}/edit`)}
+        headerIcon={
+          <IconChip tone="peach">
+            <LayoutTemplate />
+          </IconChip>
+        }
         onPdf={() =>
           printResume({
             data: resume.data,

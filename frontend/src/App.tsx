@@ -9,6 +9,7 @@ import Home from "@/pages/Home";
 import Login from "@/pages/Login";
 import NotFound from "@/pages/NotFound";
 import { useAuth } from "@/store/auth";
+import { useTheme } from "@/store/theme";
 
 // Signed-in pages load on demand, so the landing page doesn't ship Recharts.
 const Dashboard = lazy(() => import("@/pages/Dashboard"));
@@ -87,6 +88,7 @@ const router = createBrowserRouter([
 
 export default function App() {
   const refreshMe = useAuth((s) => s.refreshMe);
+  const theme = useTheme((s) => s.theme);
 
   // Ask the API whose session cookie this is on startup (the guards wait for the answer) and whenever the tab regains
   // focus: picks up role, membership or trial changes an admin made meanwhile, and sessions that ended elsewhere.
@@ -100,7 +102,14 @@ export default function App() {
   return (
     <>
       <RouterProvider router={router} future={{ v7_startTransition: true }} />
-      <Toaster theme="dark" richColors position="top-right" closeButton />
+      <Toaster
+        theme={theme}
+        richColors
+        position="top-right"
+        closeButton
+        offset={68}
+        toastOptions={{ style: { fontFamily: "inherit", borderRadius: "10px" } }}
+      />
     </>
   );
 }

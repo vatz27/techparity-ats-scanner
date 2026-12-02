@@ -1,16 +1,38 @@
+import {
+  ArrowLeft,
+  Briefcase,
+  Copy,
+  Download,
+  Eye,
+  EyeOff,
+  FileSearch,
+  Loader2,
+  RefreshCw,
+  Save,
+  Search,
+  SearchX,
+  Target,
+  Upload,
+  UsersRound,
+  Wand2,
+} from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import { FileDrop } from "@/components/FileDrop";
-import { PageHeader } from "@/components/Layout";
-import { Modal } from "@/components/pv";
+import { EmptyState, PageHeader } from "@/components/Layout";
 import { AdvisoryBanner } from "@/components/talent/AdvisoryBanner";
 import { CandidateDrawer } from "@/components/talent/CandidateDrawer";
 import { CandidateRow } from "@/components/talent/CandidateRow";
 import { JdSuggestions } from "@/components/talent/JdSuggestions";
-import { StatTile } from "@/components/talent/StatTile";
 import { ThresholdChips } from "@/components/talent/ThresholdChips";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
+import { FilterBar } from "@/components/ui/page";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Label, Select, StatCard, Textarea, type StatTone } from "@/components/ui/primitives";
+import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
+import { Tabs } from "@/components/ui/tabs";
 import { ApiError, errorMessage } from "@/lib/api";
 import { formatYears } from "@/lib/experience";
 import { textToHtml } from "@/lib/hiring";
@@ -29,7 +51,8 @@ import {
   type SortKey,
 } from "@/lib/talent";
 import type { CandidateDetail, MatchCandidate } from "@/lib/talentTypes";
-import { slugify } from "@/lib/utils";
+import { pastelCallout } from "@/lib/reportTone";
+import { cn, slugify } from "@/lib/utils";
 import { useTalent } from "@/store/talent";
 
 // Same limits as the triage JD (backend schemas).
@@ -38,6 +61,12 @@ const MAX_TEXT = 60_000;
 const MAX_COMPARE = 3;
 
 type Tab = "candidates" | "suggestions" | "tailored";
+
+/** Colours the JD quality stat like the audit report's scores. */
+const qualityTone = (q: number): StatTone => (q >= 75 ? "success" : q >= 50 ? "warning" : "danger");
+
+/** A plain text-link button (no navigation). */
+const linkButton = "rounded-sm font-medium text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary";
 
 function download(filename: string, text: string) {
   const url = URL.createObjectURL(new Blob([`﻿${text}`], { type: "text/csv;charset=utf-8" }));
@@ -63,10 +92,10 @@ function CompareTable({ candidates, blind }: { candidates: MatchCandidate[]; bli
 
   const cell = (c: MatchCandidate, term: string) => {
     const key = term.toLowerCase();
-    if (c.matched.some((t) => t.toLowerCase() === key)) return <span className="text-emerald-400">✓ Has</span>;
-    if (c.equivalent.some((t) => equivalentTarget(t) === key)) return <span className="text-amber-300">≈ Equivalent</span>;
-    if (c.missing_must.some((t) => t.toLowerCase() === key)) return <span className="text-rose-400">✕ Missing</span>;
-    return <span className="text-slate-500">–</span>;
+    if (c.matched.some((t) => t.toLowerCase() === key)) return <span className="font-medium text-success-fg">✓ Has</span>;
+    if (c.equivalent.some((t) => equivalentTarget(t) === key)) return <span className="font-medium text-warning-fg">≈ Equivalent</span>;
+    if (c.missing_must.some((t) => t.toLowerCase() === key)) return <span className="font-medium text-danger-fg">✕ Missing</span>;
+    return <span className="text-faint">–</span>;
   };
 
   const rows: { label: string; render: (c: MatchCandidate) => ReactNode }[] = [
@@ -83,37 +112,31 @@ function CompareTable({ candidates, blind }: { candidates: MatchCandidate[]; bli
   ];
 
   return (
-    <div className="sx" style={{ marginTop: 12 }}>
-      <table className="tbl">
-        <caption className="sr-only">Side-by-side comparison</caption>
-        <thead className="text-slate-400">
-          <tr>
-            <th scope="col" className="py-2 pr-3 font-semibold">
-              Need
-            </th>
-            {candidates.map((c) => (
-              <th key={c.resume_id} scope="col" className="px-2 py-2 font-semibold text-white">
-                {candidateName(c, blind)}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-slate-800">
-          {rows.map((row) => (
-            <tr key={row.label}>
-              <th scope="row" className="py-2 pr-3 font-medium text-slate-400">
-                {row.label}
-              </th>
-              {candidates.map((c) => (
-                <td key={c.resume_id} className="px-2 py-2">
-                  {row.render(c)}
-                </td>
-              ))}
-            </tr>
+    <Table className="min-w-[420px]">
+      <caption className="sr-only">Side-by-side comparison</caption>
+      <THead>
+        <tr>
+          <TH>Need</TH>
+          {candidates.map((c) => (
+            <TH key={c.resume_id}>{candidateName(c, blind)}</TH>
           ))}
-        </tbody>
-      </table>
-    </div>
+        </tr>
+      </THead>
+      <TBody>
+        {rows.map((row) => (
+          <TR key={row.label}>
+            <TH scope="row" className="font-medium text-muted">
+              {row.label}
+            </TH>
+            {candidates.map((c) => (
+              <TD key={c.resume_id} className="py-2.5">
+                {row.render(c)}
+              </TD>
+            ))}
+          </TR>
+        ))}
+      </TBody>
+    </Table>
   );
 }
 
@@ -200,14 +223,15 @@ export default function TalentMatch() {
     }
   };
   const jobNote = job && (
-    <div className="row" style={{ gap: 8 }}>
-      <span className="xs muted">
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="text-xs text-muted">
         {jdChanged ? `Your edits are used for this match only; the job "${job.role}" is unchanged until you save them to it.` : `JD from the job "${job.role}".`}
       </span>
       {jdChanged && (
-        <button type="button" className="btn sec sm" disabled={savingJob || jd.trim().length < MIN_TEXT} onClick={() => void saveToJob()}>
+        <Button variant="secondary" size="sm" disabled={jd.trim().length < MIN_TEXT} loading={savingJob} onClick={() => void saveToJob()}>
+          {!savingJob && <Save aria-hidden />}
           Save to job
-        </button>
+        </Button>
       )}
     </div>
   );
@@ -269,165 +293,204 @@ export default function TalentMatch() {
 
   const showInput = editing || (!result && !matching);
 
+  const blindButton = (
+    <Button variant="secondary" size="sm" aria-pressed={blind} onClick={() => setBlind(!blind)}>
+      {blind ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
+      Blind mode {blind ? "on" : "off"}
+    </Button>
+  );
+
   return (
     <>
       <PageHeader
         title="Talent Match"
         description="Rank the resumes you uploaded against one job description. Every score shows why."
         actions={
-          <Link className="btn out" to="/hiring">
-            ← Hiring dashboard
+          <Link className={buttonVariants({ variant: "secondary" })} to="/hiring">
+            <ArrowLeft aria-hidden />
+            Hiring dashboard
           </Link>
         }
       />
       <AdvisoryBanner />
 
       {showInput && (
-        <div className="card pad stack" style={{ gap: 14 }}>
-          <div>
-            <h2 className="ch">1. The role</h2>
-            <p className="cd">Paste the job description. It is used for this match only.</p>
+        <Card>
+          <CardHeader>
+            <CardTitle>1. The role</CardTitle>
+            <CardDescription>Paste the job description. It is used for this match only.</CardDescription>
             {jobNote}
-          </div>
-          <div className="fld">
-            <label className="lbl" htmlFor={titleId}>
-              Role title
-            </label>
-            <input className="inp" id={titleId} placeholder="e.g. Senior Java Developer" maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} />
-          </div>
-          <div className="fld">
-            <div className="row between">
-              <label className="lbl" htmlFor={jdId}>
-                Job description
-              </label>
-              <button
-                type="button"
-                className="btn ghost sm"
-                onClick={() => {
-                  setTitle(SAMPLE_TITLE);
-                  setJd(SAMPLE_JD);
-                }}
-              >
-                🪄 Sample JD
-              </button>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor={titleId} className="block">
+                Role title
+              </Label>
+              <Input id={titleId} placeholder="e.g. Senior Java Developer" maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} />
             </div>
-            <textarea className="ta" id={jdId} rows={12} placeholder="Paste the full job description…" value={jd} onChange={(e) => setJd(e.target.value)} />
-            <span className="xs muted" style={{ marginTop: 4 }}>
-              {jd.length.toLocaleString()} characters
-            </span>
-          </div>
-          <FileDrop label="Or drop the JD file here" onText={(text) => setJd(text)} />
-          {poolEmpty && (
-            <div className="amberbox row between">
-              <span>Your candidate pool is empty. Upload resumes before matching.</span>
-              <Link className="btn sm" to="/hire/candidates">
-                ⬆ Add resumes
-              </Link>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor={jdId}>Job description</Label>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setTitle(SAMPLE_TITLE);
+                    setJd(SAMPLE_JD);
+                  }}
+                >
+                  <Wand2 aria-hidden />
+                  Sample JD
+                </Button>
+              </div>
+              <Textarea
+                id={jdId}
+                rows={12}
+                className="font-sans text-sm"
+                placeholder="Paste the full job description…"
+                value={jd}
+                onChange={(e) => setJd(e.target.value)}
+              />
+              <p className="text-xs tabular-nums text-muted">{jd.length.toLocaleString()} characters</p>
             </div>
-          )}
-          <div className="row">
-            <button type="button" className="btn cyan lg" disabled={!!problem || matching} onClick={() => rerun()}>
-              {matching ? "Ranking…" : "🔍 Find matching candidates"}
-            </button>
-            {result && (
-              <button type="button" className="btn ghost" onClick={() => setEditing(false)}>
-                Back to results
-              </button>
+            <FileDrop label="Or drop the JD file here" onText={(text) => setJd(text)} />
+            {poolEmpty && (
+              <div className={cn("flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3 pl-4 text-sm", pastelCallout.butter)} role="status">
+                <span>Your candidate pool is empty. Upload resumes before matching.</span>
+                <Link className={buttonVariants({ variant: "secondary", size: "sm" })} to="/hire/candidates">
+                  <Upload aria-hidden />
+                  Add resumes
+                </Link>
+              </div>
             )}
-            {problem && trimmed.length > 0 && <span className="xs muted">{problem}</span>}
-          </div>
-        </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <Button size="lg" disabled={!!problem} loading={matching} onClick={() => rerun()}>
+                {!matching && <Search aria-hidden />}
+                {matching ? "Ranking…" : "Find matching candidates"}
+              </Button>
+              {result && (
+                <Button variant="ghost" onClick={() => setEditing(false)}>
+                  Back to results
+                </Button>
+              )}
+              {problem && trimmed.length > 0 && <span className="text-xs text-muted">{problem}</span>}
+            </div>
+          </CardContent>
+        </Card>
       )}
 
-      {!showInput && matching && <p className="muted">Ranking candidates…</p>}
+      {!showInput && matching && (
+        <p className="flex items-center gap-2 text-muted" role="status">
+          <Loader2 className="size-4 animate-spin" aria-hidden />
+          Ranking candidates…
+        </p>
+      )}
 
       {!showInput && !matching && result && (
         <>
-          <div className="row between" style={{ marginBottom: 12 }}>
-            <div>
-              <b style={{ color: "#fff", fontSize: 18 }}>{result.jd.title || title || "This role"}</b>{" "}
-              <a
-                href="#"
-                className="small"
-                onClick={(e) => {
-                  e.preventDefault();
-                  setJdOpen(true);
-                }}
-              >
-                View JD
-              </a>
-              <div className="small muted">
+          <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <h2 className="text-lg font-semibold text-fg">{result.jd.title || title || "This role"}</h2>
+                <button type="button" className={cn(linkButton, "text-sm")} onClick={() => setJdOpen(true)}>
+                  View JD
+                </button>
+              </div>
+              <p className="text-sm text-muted">
                 {result.jd.must_total} must-haves
                 {result.skipped > 0 ? ` · ${result.skipped} resume${result.skipped === 1 ? "" : "s"} could not be scored` : ""}
-              </div>
+              </p>
             </div>
-            <button type="button" className="btn sec sm" onClick={() => setEditing(true)}>
-              ← Edit JD
-            </button>
+            <Button variant="secondary" size="sm" onClick={() => setEditing(true)}>
+              <ArrowLeft aria-hidden />
+              Edit JD
+            </Button>
           </div>
 
-          <div className="g4" style={{ marginBottom: 16 }}>
-            <StatTile label="JD quality" value={`${Math.round(result.review.quality)}/100`} hint={`${result.review.suggestions.length} suggestions`} />
-            <StatTile label="Years asked" value={result.jd.years_required ? `${result.jd.years_required}+` : "–"} hint={result.review.level || undefined} />
-            <StatTile label="Strong matches" value={counts[80]} hint="80% fit or more" />
-            <StatTile label="Pool size" value={candidates.length} hint="resumes ranked" />
+          <div className="mb-5 grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+            <StatCard
+              label="JD quality"
+              value={`${Math.round(result.review.quality)}/100`}
+              valueTone={qualityTone(result.review.quality)}
+              hint={`${result.review.suggestions.length} suggestions`}
+              pastel="lavender"
+              icon={<FileSearch />}
+            />
+            <StatCard
+              label="Years asked"
+              value={result.jd.years_required ? `${result.jd.years_required}+` : "–"}
+              hint={result.review.level || undefined}
+              pastel="peach"
+              icon={<Briefcase />}
+            />
+            <StatCard label="Strong matches" value={counts[80]} hint="80% fit or more" pastel="mint" icon={<Target />} />
+            <StatCard label="Pool size" value={candidates.length} hint="resumes ranked" pastel="sky" icon={<UsersRound />} />
           </div>
 
-          <div className="tabs" role="tablist">
-            {(
-              [
-                ["candidates", `Candidates (${candidates.length})`],
-                ["suggestions", `JD suggestions (${result.review.suggestions.length})`],
-                ["tailored", "Tailored JD"],
-              ] as const
-            ).map(([k, l]) => (
-              <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>
-                {l}
-              </button>
-            ))}
-          </div>
+          <Tabs
+            className="mb-4"
+            label="Match results"
+            value={tab}
+            onChange={setTab}
+            items={[
+              { value: "candidates", label: `Candidates (${candidates.length})` },
+              { value: "suggestions", label: `JD suggestions (${result.review.suggestions.length})` },
+              { value: "tailored", label: "Tailored JD" },
+            ]}
+          />
 
           {tab === "candidates" && (
-            <div role="tabpanel">
+            <div role="tabpanel" aria-label="Candidates">
               {candidates.length === 0 ? (
-                <div className="card pad" style={{ textAlign: "center" }}>
-                  <p className="muted">No resumes to rank yet.</p>
-                  <Link className="btn sm" to="/hire/candidates">
-                    ⬆ Add resumes to your pool
-                  </Link>
-                </div>
+                <EmptyState
+                  icon={<UsersRound />}
+                  title="No resumes to rank yet."
+                  body="Add resumes to your candidate pool, then match them against this JD."
+                  action={
+                    <Link className={buttonVariants({ size: "sm" })} to="/hire/candidates">
+                      <Upload aria-hidden />
+                      Add resumes to your pool
+                    </Link>
+                  }
+                />
               ) : (
                 <>
-                  <div className="row" style={{ gap: 6, marginBottom: 12 }}>
+                  <FilterBar
+                    action={
+                      <div className="flex flex-wrap items-center gap-2">
+                        {blindButton}
+                        <Button variant="secondary" size="sm" onClick={exportCsv}>
+                          <Download aria-hidden />
+                          CSV
+                        </Button>
+                        <Button variant="secondary" size="sm" disabled={compare.length < 2} onClick={() => setCompareOpen(true)}>
+                          Compare ({compare.length}/{MAX_COMPARE})
+                        </Button>
+                      </div>
+                    }
+                  >
                     <ThresholdChips value={threshold} counts={counts} onChange={setThreshold} />
-                    <label htmlFor={sortId} className="sr-only">
-                      Sort by
-                    </label>
-                    <select id={sortId} className="sel" style={{ width: 180 }} value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
-                      {SORTS.map((s) => (
-                        <option key={s.value} value={s.value}>
-                          Sort: {s.label}
-                        </option>
-                      ))}
-                    </select>
-                    <button type="button" className="btn sec sm" aria-pressed={blind} onClick={() => setBlind(!blind)}>
-                      👁 Blind mode {blind ? "on" : "off"}
-                    </button>
-                    <button type="button" className="btn sec sm" onClick={exportCsv}>
-                      CSV
-                    </button>
-                    <button type="button" className="btn sec sm" disabled={compare.length < 2} onClick={() => setCompareOpen(true)}>
-                      Compare ({compare.length}/{MAX_COMPARE})
-                    </button>
-                  </div>
+                    <div>
+                      <label htmlFor={sortId} className="sr-only">
+                        Sort by
+                      </label>
+                      <Select id={sortId} className="w-full sm:w-48" value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
+                        {SORTS.map((s) => (
+                          <option key={s.value} value={s.value}>
+                            Sort: {s.label}
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+                  </FilterBar>
 
                   {gaps.length > 0 && (
-                    <p className="small muted">
+                    <p className="mb-3 text-sm text-muted">
                       Most candidates lack{" "}
                       {gaps.map((g, i) => (
                         <span key={g.term}>
                           {i > 0 ? ", " : ""}
-                          <b>{g.term}</b> ({Math.round(g.share * 100)}%)
+                          <b className="font-semibold text-fg">{g.term}</b> ({Math.round(g.share * 100)}%)
                         </span>
                       ))}
                       . If it is not essential, consider moving it to nice-to-have.
@@ -435,27 +498,33 @@ export default function TalentMatch() {
                   )}
 
                   {filtered.shown.length === 0 ? (
-                    <div className="card pad" style={{ textAlign: "center" }}>
-                      <p className="muted">No one reaches {threshold}% fit for this role.</p>
-                      {filtered.closest && (
-                        <p className="small">
-                          Closest: <b style={{ color: "#fff" }}>{candidateName(filtered.closest, blind)}</b> at {filtered.closest.overall}%. {filtered.closest.why}
-                        </p>
-                      )}
-                      <div className="row" style={{ justifyContent: "center" }}>
-                        <button type="button" className="btn sm" onClick={() => setThreshold(0)}>
-                          Show all {candidates.length}
-                        </button>
-                        {filtered.closest && (
-                          <button type="button" className="btn sec sm" onClick={() => open(filtered.closest!.resume_id)}>
-                            Open closest
-                          </button>
-                        )}
-                      </div>
-                    </div>
+                    <EmptyState
+                      icon={<SearchX />}
+                      title={`No one reaches ${threshold}% fit for this role.`}
+                      body={
+                        filtered.closest ? (
+                          <>
+                            Closest: <b className="font-semibold text-fg">{candidateName(filtered.closest, blind)}</b> at {filtered.closest.overall}%.{" "}
+                            {filtered.closest.why}
+                          </>
+                        ) : null
+                      }
+                      action={
+                        <div className="flex flex-wrap justify-center gap-2">
+                          <Button size="sm" onClick={() => setThreshold(0)}>
+                            Show all {candidates.length}
+                          </Button>
+                          {filtered.closest && (
+                            <Button variant="secondary" size="sm" onClick={() => open(filtered.closest!.resume_id)}>
+                              Open closest
+                            </Button>
+                          )}
+                        </div>
+                      }
+                    />
                   ) : (
                     <>
-                      <ul className="stack" style={{ gap: 10, listStyle: "none", margin: 0, padding: 0 }} aria-label="Ranked candidates">
+                      <ul className="space-y-2.5" aria-label="Ranked candidates">
                         {filtered.shown.map((c) => (
                           <CandidateRow
                             key={c.resume_id}
@@ -470,18 +539,12 @@ export default function TalentMatch() {
                         ))}
                       </ul>
                       {filtered.hidden > 0 && (
-                        <p className="xs muted" style={{ textAlign: "center" }}>
+                        <p className="mt-3 text-center text-xs text-muted">
                           {filtered.hidden} more below {threshold}%
                           {filtered.closest ? ` (next: ${candidateName(filtered.closest, blind)} at ${filtered.closest.overall}%)` : ""}.{" "}
-                          <a
-                            href="#"
-                            onClick={(e) => {
-                              e.preventDefault();
-                              setThreshold(0);
-                            }}
-                          >
+                          <button type="button" className={linkButton} onClick={() => setThreshold(0)}>
                             Show all
-                          </a>
+                          </button>
                         </p>
                       )}
                     </>
@@ -492,49 +555,54 @@ export default function TalentMatch() {
           )}
 
           {tab === "suggestions" && (
-            <div className="card pad" role="tabpanel">
+            <Card className="space-y-4 p-5" role="tabpanel" aria-label="JD suggestions">
               <JdSuggestions review={result.review} jdText={jd} onChange={setJd} />
-              {jobNote && <div style={{ marginTop: 14 }}>{jobNote}</div>}
+              {jobNote}
               {jd !== lastJd?.jd_text && (
-                <div className="row" style={{ marginTop: 14 }}>
-                  <span className="xs muted">The JD changed. Re-rank to see how candidates fit the fixed version.</span>
-                  <button type="button" className="btn sm" disabled={!!problem || matching} onClick={() => rerun()}>
+                <div className="flex flex-wrap items-center gap-2 border-t border-line pt-4">
+                  <span className="text-xs text-muted">The JD changed. Re-rank to see how candidates fit the fixed version.</span>
+                  <Button size="sm" disabled={!!problem} loading={matching} onClick={() => rerun()}>
+                    {!matching && <RefreshCw aria-hidden />}
                     Re-rank with fixed JD
-                  </button>
-                  <button type="button" className="btn ghost sm" onClick={() => setEditing(true)}>
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={() => setEditing(true)}>
                     Review the text
-                  </button>
+                  </Button>
                 </div>
               )}
-            </div>
+            </Card>
           )}
 
           {tab === "tailored" && (
-            <div className="card pad" role="tabpanel">
-              <h2 className="ch">Tailored JD</h2>
-              <p className="cd">A cleaner version with the suggestions applied. Review it before you post.</p>
-              <textarea className="ta prose" readOnly rows={16} aria-label="Tailored job description" style={{ marginTop: 12 }} value={result.review.tailored_jd} />
-              <div className="row" style={{ marginTop: 10 }}>
-                <button type="button" className="btn sec sm" onClick={() => void copyTailored()}>
-                  ⧉ Copy
-                </button>
-                <button
-                  type="button"
-                  className="btn cyan sm"
-                  disabled={result.review.tailored_jd.trim().length < MIN_TEXT || matching}
-                  onClick={() => {
-                    setJd(result.review.tailored_jd);
-                    rerun(result.review.tailored_jd);
-                  }}
-                >
-                  Use it and re-rank
-                </button>
-              </div>
-            </div>
+            <Card role="tabpanel" aria-label="Tailored JD">
+              <CardHeader>
+                <CardTitle>Tailored JD</CardTitle>
+                <CardDescription>A cleaner version with the suggestions applied. Review it before you post.</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <Textarea readOnly rows={16} aria-label="Tailored job description" className="font-sans text-sm" value={result.review.tailored_jd} />
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button variant="secondary" size="sm" onClick={() => void copyTailored()}>
+                    <Copy aria-hidden />
+                    Copy
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={result.review.tailored_jd.trim().length < MIN_TEXT}
+                    loading={matching}
+                    onClick={() => {
+                      setJd(result.review.tailored_jd);
+                      rerun(result.review.tailored_jd);
+                    }}
+                  >
+                    {!matching && <RefreshCw aria-hidden />}
+                    Use it and re-rank
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
           )}
-          <p className="xs muted" style={{ marginTop: 12 }}>
-            Ranking uses skills, evidence and years only. One match run uses one unit of your daily quota.
-          </p>
+          <p className="mt-4 text-xs text-muted">Ranking uses skills, evidence and years only. One match run uses one unit of your daily quota.</p>
         </>
       )}
 
@@ -550,23 +618,30 @@ export default function TalentMatch() {
         }}
       />
 
-      <Modal open={compareOpen && compared.length >= 2} onClose={() => setCompareOpen(false)} wide>
-        <h3>Compare candidates</h3>
-        <p className="cd">Must-haves and years side by side.</p>
-        <CompareTable candidates={compared} blind={blind} />
-      </Modal>
+      <Dialog
+        open={compareOpen && compared.length >= 2}
+        onClose={() => setCompareOpen(false)}
+        title="Compare candidates"
+        description="Must-haves and years side by side."
+        size="xl"
+      >
+        <div className="-mx-5">
+          <CompareTable candidates={compared} blind={blind} />
+        </div>
+      </Dialog>
 
-      <Modal open={jdOpen} onClose={() => setJdOpen(false)}>
-        <h3>{result?.jd.title || title || "Job description"}</h3>
-        <div className="entry small" style={{ marginTop: 12, whiteSpace: "pre-wrap", lineHeight: 1.7 }}>
-          {lastJd?.jd_text ?? jd}
-        </div>
-        <div className="row end" style={{ marginTop: 14 }}>
-          <button type="button" className="btn out" onClick={() => setJdOpen(false)}>
+      <Dialog
+        open={jdOpen}
+        onClose={() => setJdOpen(false)}
+        title={result?.jd.title || title || "Job description"}
+        footer={
+          <Button variant="secondary" onClick={() => setJdOpen(false)}>
             Close
-          </button>
-        </div>
-      </Modal>
+          </Button>
+        }
+      >
+        <div className="whitespace-pre-wrap text-sm leading-relaxed text-body">{lastJd?.jd_text ?? jd}</div>
+      </Dialog>
     </>
   );
 }

@@ -16,51 +16,50 @@ interface Props {
 }
 
 /**
- * One track: total years fill slate, relevant years overlay in the verdict colour, and a white tick marks what the JD asks for.
- * Caption: "Total 12y · Relevant 8y · JD asks 7+ ✓".
+ * One track: total years on a light fill, relevant years over it in the verdict colour, and a tick marks what the JD
+ * asks for. Caption: "Total 12y · Relevant 8y · JD asks 7+ ✓".
  */
 export function ExperienceBar({ total, relevant, required, verdict, shortBy = 0, estimated, compact, className }: Props) {
   const max = Math.max(total, relevant, required ?? 0, 1) * 1.15;
   const pct = (y: number) => `${Math.min(100, (y / max) * 100)}%`;
-  const tone =
-    verdict === "short" ? "bg-rose-400" : verdict === null || verdict === undefined ? "bg-indigo-400" : "bg-emerald-400";
+  const tone = verdict === "short" ? "bg-danger" : verdict === null || verdict === undefined ? "bg-primary" : "bg-success";
   return (
     <div className={cn("w-full", className)}>
       <div
-        className={cn("relative w-full rounded-full bg-slate-800", compact ? "h-1.5" : "h-2")}
+        className={cn("relative w-full rounded-full bg-subtle", compact ? "h-1.5" : "h-2.5")}
         role="img"
         aria-label={`Total ${formatYears(total)}, relevant ${formatYears(relevant)}${required ? `, job asks ${required}+ years` : ""}`}
       >
-        <div className="absolute inset-y-0 left-0 rounded-full bg-slate-600" style={{ width: pct(total) }} />
+        <div className="absolute inset-y-0 left-0 rounded-full bg-line-strong" style={{ width: pct(total) }} />
         <div className={cn("absolute inset-y-0 left-0 rounded-full", tone)} style={{ width: pct(relevant) }} />
         {required ? (
-          <div className="absolute -inset-y-1 w-0.5 rounded bg-white" style={{ left: pct(required) }} title={`${required}+ asked`} />
+          <div className="absolute -inset-y-1 w-0.5 rounded bg-fg" style={{ left: pct(required) }} title={`${required}+ asked`} />
         ) : null}
       </div>
-      <div className={cn("mt-1.5 flex flex-wrap items-center gap-x-1.5 text-slate-400", compact ? "text-[11px]" : "text-xs")}>
+      <div className={cn("mt-2 flex flex-wrap items-center gap-x-1.5 text-muted", compact ? "text-[11px]" : "text-sm")}>
         <span>
-          Total <b className="text-slate-200">{formatYears(total)}</b>
+          Total <b className="font-semibold text-fg">{formatYears(total)}</b>
         </span>
         <span aria-hidden>·</span>
         <span>
-          Relevant <b className="text-slate-200">{formatYears(relevant)}</b>
+          Relevant <b className="font-semibold text-fg">{formatYears(relevant)}</b>
         </span>
         {required ? (
           <>
             <span aria-hidden>·</span>
             <span>JD asks {required}+</span>
             {verdict === "short" ? (
-              <span className="inline-flex items-center gap-0.5 text-rose-400">
+              <span className="inline-flex items-center gap-0.5 font-medium text-danger-fg">
                 <CircleX className="h-3.5 w-3.5" aria-hidden /> {verdictText(verdict, shortBy)}
               </span>
             ) : verdict ? (
-              <span className="inline-flex items-center gap-0.5 text-emerald-400">
+              <span className="inline-flex items-center gap-0.5 font-medium text-success-fg">
                 <CircleCheck className="h-3.5 w-3.5" aria-hidden /> {verdictText(verdict, shortBy)}
               </span>
             ) : null}
           </>
         ) : null}
-        {estimated ? <span className="rounded bg-slate-800 px-1 text-[10px] uppercase tracking-wide text-slate-400">est.</span> : null}
+        {estimated ? <span className="rounded bg-subtle px-1 text-[10px] uppercase tracking-wide text-muted">est.</span> : null}
       </div>
     </div>
   );

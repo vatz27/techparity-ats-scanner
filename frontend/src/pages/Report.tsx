@@ -1,5 +1,6 @@
 import {
   ArrowLeft,
+  CalendarDays,
   ChevronDown,
   CircleCheck,
   CircleDashed,
@@ -9,18 +10,23 @@ import {
   FileDown,
   FileText,
   GitMerge,
-  Lightbulb,
+  History as HistoryIcon,
   Info,
+  Lightbulb,
+  ListChecks,
   Mail,
   Printer,
+  Radar as RadarIcon,
   RefreshCw,
   ShieldCheck,
   Sparkles,
   Trash2,
   TriangleAlert,
+  UserRound,
+  UsersRound,
   X,
 } from "lucide-react";
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -32,23 +38,30 @@ import { CredibilityPanel, ListedAfterNo } from "@/components/CredibilityPanel";
 import { EvidenceMap, type EvidenceFocus } from "@/components/EvidenceMap";
 import { ExperienceMatchPanel } from "@/components/ExperienceMatchPanel";
 import { InterviewPrep } from "@/components/InterviewPrep";
-import { EmptyState, PageHeader } from "@/components/Layout";
+import { EmptyState } from "@/components/Layout";
 import { LiftPlan } from "@/components/LiftPlan";
 import { NextActionCard } from "@/components/NextActionCard";
 import { ProgressCard } from "@/components/Progress";
+import { Eyebrow, ScoreMeter, SectionHeader } from "@/components/ReportCard";
+import { JumpLinks, SectionPills, useActiveSection } from "@/components/ReportNav";
 import { ScanLockedNote, useCanScan } from "@/components/resume/access";
 import { ReportResumeSections } from "@/components/resume/ReportSections";
 import { ResumeHealth } from "@/components/ResumeHealth";
-import { ScoreSummary } from "@/components/ScoreSummary";
+import { ScoreGauge } from "@/components/ScoreGauge";
+import { chipTone, ScoreSummary } from "@/components/ScoreSummary";
 import { SkillsMatchChart } from "@/components/SkillsMatchChart";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button, buttonVariants, focusRing } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle, Progress, Skeleton } from "@/components/ui/primitives";
+import { IconAction } from "@/components/ui/icon-action";
+import { popoverPanel } from "@/components/ui/page";
+import { Badge, Card, CardContent, Skeleton, StatusChip } from "@/components/ui/primitives";
 import { Tabs } from "@/components/ui/tabs";
 import { ApiError, errorMessage } from "@/lib/api";
 import { bulletCount, checkinCards, checkinDelta } from "@/lib/checkin";
 import { bridgeEdit, resumeLines, viewsOf } from "@/lib/evidence";
 import { exportChangesTxt, exportDoc, exportPdf, exportResumeDocx, exportResumeTxt, exportTxt } from "@/lib/export";
+import type { ReportSection } from "@/lib/reportNav";
+import { pastelCallout, toneInk, type Pastel } from "@/lib/reportTone";
 import type {
   Audit,
   AuditVersion,
@@ -61,7 +74,7 @@ import type {
   SkillAnswer,
   TermStatus,
 } from "@/lib/types";
-import { cn, formatDate, scoreTone, statusLabel, toneHex, toneText } from "@/lib/utils";
+import { cn, formatDate, scoreTone, statusLabel, toneLabel } from "@/lib/utils";
 import { useAudits } from "@/store/audits";
 import { useAuth } from "@/store/auth";
 
@@ -72,19 +85,19 @@ const VersionTrend = lazy(() => charts().then((m) => ({ default: m.VersionTrend 
 const CompetencyRadar = lazy(() => charts().then((m) => ({ default: m.CompetencyRadar })));
 const CompetencyBars = lazy(() => charts().then((m) => ({ default: m.CompetencyBars })));
 
-const STATUS_STYLE: Record<TermStatus, { icon: typeof CircleCheck; tone: "good" | "fair" | "poor"; text: string }> = {
-  exact: { icon: CircleCheck, tone: "good", text: "text-emerald-400" },
-  implicit: { icon: CircleDashed, tone: "fair", text: "text-amber-400" },
-  missing: { icon: CircleX, tone: "poor", text: "text-rose-400" },
+const STATUS_STYLE: Record<TermStatus, { icon: typeof CircleCheck; tone: "good" | "fair" | "poor" }> = {
+  exact: { icon: CircleCheck, tone: "good" },
+  implicit: { icon: CircleDashed, tone: "fair" },
+  missing: { icon: CircleX, tone: "poor" },
 };
 
-const REC_STYLE: Record<Recommendation["kind"], string> = {
-  terminology: "border-amber-800/70 bg-amber-950/30",
-  modernize: "border-cyan-800/70 bg-cyan-950/30",
-  missing: "border-rose-800/70 bg-rose-950/30",
-  seniority: "border-indigo-800/70 bg-indigo-950/30",
-  domain: "border-rose-800/70 bg-rose-950/30",
-  impact: "border-indigo-800/70 bg-indigo-950/30",
+const REC_TONE: Record<Recommendation["kind"], Pastel> = {
+  terminology: "butter",
+  modernize: "sky",
+  missing: "rose",
+  seniority: "lavender",
+  domain: "rose",
+  impact: "lavender",
 };
 
 const FIT_TONE = { same: "good", adjacent: "fair", different: "poor" } as const;
@@ -95,51 +108,58 @@ const CAUSE: Record<EditSource, string> = { checkin: "Check-in", bridge: "Bridge
 // Requirement-based engines (Claude or the local semantic engine) share one report layout.
 const isAi = (m: Metrics) => m.engine === "ai" || m.engine === "semantic";
 
-function EngineNotice({ m, isLatest, onRescan, busy, canScan }: { m: Metrics; isLatest: boolean; onRescan: () => void; busy: boolean; canScan: boolean }) {
-  const rescan = isLatest && (
-    <Button variant="secondary" size="sm" onClick={onRescan} loading={busy} disabled={!canScan}>
-      {!busy && <RefreshCw aria-hidden />}
-      Re-scan
-    </Button>
-  );
+/** The report's sections in page order, as the rail's jump links and the phone pills list them. */
+function reportSections(m: Metrics, resumeId: number | null): ReportSection[] {
+  return [
+    { id: "summary", label: "Summary" },
+    ...(m.lift ? [{ id: "lift", label: `Path to ${m.lift.target}%` }] : []),
+    ...(m.experience ? [{ id: "years", label: "Years" }] : []),
+    ...(m.ats?.parts.length ? [{ id: "ats", label: "ATS breakdown" }] : []),
+    { id: "categories", label: "Categories" },
+    { id: "evidence-map", label: "Evidence map" },
+    { id: "insights", label: m.credibility ? "Recommendations & credibility" : "Recommendations" },
+    ...(m.health ? [{ id: "health", label: "Resume health" }] : []),
+    ...(m.interview ? [{ id: "interview", label: "Interview prep" }] : []),
+    { id: "history", label: "History" },
+    ...(resumeId ? [{ id: "review", label: "Resume review" }, { id: "template", label: "Template & PDF" }] : []),
+  ];
+}
+
+/** How the scan was made, and anything that weakens it; a quiet strip under the score. */
+function EngineNotice({ m }: { m: Metrics }) {
   if (isAi(m) && m.domain) {
     const d = m.domain;
     return (
-      <Card className="flex flex-col gap-4 p-5 lg:flex-row lg:items-center lg:justify-between">
-        <div className="space-y-2">
-          <p className="flex flex-wrap items-center gap-2 text-sm text-slate-300">
-            <Sparkles className="size-4 text-indigo-300" aria-hidden />
-            {m.engine === "semantic" ? (
-              <>
-                Analysed locally (open-source engine, no AI cost) · {m.jd_term_count} {m.jd_term_count === 1 ? "requirement" : "requirements"} · every match shows the
-                resume line it came from
-              </>
-            ) : (
-              <>
-                Analysed by Claude <span className="font-mono text-xs text-slate-400">({m.model})</span> · {m.jd_term_count}{" "}
-                requirements · every match checked against a quote from the resume
-              </>
-            )}
-            {!!m.evidence_rejected && <Badge tone="fair">{m.evidence_rejected} unverified claims discarded</Badge>}
-          </p>
-          {m.ai_error && (
-            <p className="flex items-start gap-2 text-sm text-amber-200">
-              <TriangleAlert className="mt-0.5 size-4 shrink-0 text-amber-300" aria-hidden />
-              Claude was unavailable ({m.ai_error}), so the local engine was used.
-            </p>
+      <div className={cn("space-y-2 rounded-lg border p-4 text-sm", pastelCallout.sky)}>
+        <p className="flex flex-wrap items-center gap-2 text-fg">
+          <Sparkles className="size-4 text-pastel-sky-ink" aria-hidden />
+          {m.engine === "semantic" ? (
+            <>
+              Analysed locally (open-source engine, no AI cost) · {m.jd_term_count} {m.jd_term_count === 1 ? "requirement" : "requirements"} · every match shows the
+              resume line it came from
+            </>
+          ) : (
+            <>
+              Analysed by Claude <span className="font-mono text-xs text-muted">({m.model})</span> · {m.jd_term_count} requirements · every match checked
+              against a quote from the resume
+            </>
           )}
-          <p className="text-sm text-slate-200">
-            <span className="text-slate-400">Job field:</span> {d.jd_domain} <span className="text-slate-500">·</span>{" "}
-            <span className="text-slate-400">Candidate field:</span> {d.resume_domain}{" "}
-            <Badge tone={FIT_TONE[d.fit]}>Domain fit: {d.fit}</Badge>
+          {!!m.evidence_rejected && <Badge tone="fair">{m.evidence_rejected} unverified claims discarded</Badge>}
+        </p>
+        {m.ai_error && (
+          <p className="flex items-start gap-2 text-warning-fg">
+            <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+            Claude was unavailable ({m.ai_error}), so the local engine was used.
           </p>
-          <p className="text-sm text-slate-400">
-            {d.reason}{" "}
-            {d.explanation ?? (d.fit !== "same" && `Overall score is capped at ${d.cap}% for a ${d.fit}-field match.`)}
-          </p>
-        </div>
-        {rescan}
-      </Card>
+        )}
+        <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-body">
+          <span className="text-muted">Job field:</span> {d.jd_domain} <span className="text-muted">·</span>
+          <span className="text-muted">Candidate field:</span> {d.resume_domain} <Badge tone={FIT_TONE[d.fit]}>Domain fit: {d.fit}</Badge>
+        </p>
+        <p className="text-muted">
+          {d.reason} {d.explanation ?? (d.fit !== "same" && `Overall score is capped at ${d.cap}% for a ${d.fit}-field match.`)}
+        </p>
+      </div>
     );
   }
   const warning = m.ai_error
@@ -148,13 +168,10 @@ function EngineNotice({ m, isLatest, onRescan, busy, canScan }: { m: Metrics; is
       ? `Only ${m.jd_term_count} ${m.jd_term_count === 1 ? "technology" : "technologies"} in this job description ${m.jd_term_count === 1 ? "is" : "are"} in the tech dictionary, so this score is not reliable. Re-scan to use the requirement-based engine.`
       : null;
   return (
-    <Card className={cn("flex flex-wrap items-center justify-between gap-3 p-4", warning && "border-amber-800/70 bg-amber-950/20")}>
-      <p className="flex items-start gap-2 text-sm text-slate-300">
-        {warning ? <TriangleAlert className="mt-0.5 size-4 shrink-0 text-amber-300" aria-hidden /> : <Info className="mt-0.5 size-4 shrink-0 text-slate-400" aria-hidden />}
-        {warning ?? "Scored by the rule engine (technology dictionary, no AI)."}
-      </p>
-      {rescan}
-    </Card>
+    <p className={cn("flex items-start gap-2 rounded-lg border p-4 text-sm", warning ? pastelCallout.butter : "border-line bg-surface text-body")}>
+      {warning ? <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden /> : <Info className="mt-0.5 size-4 shrink-0 text-muted" aria-hidden />}
+      <span className={warning ? "text-fg" : undefined}>{warning ?? "Scored by the rule engine (technology dictionary, no AI)."}</span>
+    </p>
   );
 }
 
@@ -172,9 +189,9 @@ function TermChip({ status, children }: { status: TermStatus; children: ReactNod
 function TermList({ title, terms, render }: { title: string; terms: JdTerm[]; render: (t: JdTerm) => ReactNode }) {
   return (
     <div className="space-y-2">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-        {title} <span className="text-slate-500">({terms.length})</span>
-      </h3>
+      <Eyebrow>
+        {title} <span className="font-normal">({terms.length})</span>
+      </Eyebrow>
       {terms.length ? (
         <ul className="flex flex-wrap gap-2">
           {terms.map((t) => (
@@ -182,7 +199,7 @@ function TermList({ title, terms, render }: { title: string; terms: JdTerm[]; re
           ))}
         </ul>
       ) : (
-        <p className="text-sm text-slate-500">None</p>
+        <p className="text-sm text-muted">None</p>
       )}
     </div>
   );
@@ -191,12 +208,12 @@ function TermList({ title, terms, render }: { title: string; terms: JdTerm[]; re
 function KeywordGaps({ m }: { m: Metrics }) {
   return (
     <Card>
-      <CardHeader>
-        <CardTitle>{isAi(m) ? "Requirement gap analysis" : "Keyword gap analysis"}</CardTitle>
-        <CardDescription>
-          {m.jd_term_count} {isAi(m) ? "requirements extracted from" : "technologies found in"} the job description
-        </CardDescription>
-      </CardHeader>
+      <SectionHeader
+        icon={<ListChecks />}
+        tone="sky"
+        title={isAi(m) ? "Requirement gap analysis" : "Keyword gap analysis"}
+        description={`${m.jd_term_count} ${isAi(m) ? "requirements extracted from" : "technologies found in"} the job description`}
+      />
       <CardContent className="space-y-5">
         <TermList
           title="Matched"
@@ -226,21 +243,16 @@ function KeywordGaps({ m }: { m: Metrics }) {
 function Recommendations({ m }: { m: Metrics }) {
   return (
     <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <Lightbulb className="size-4 text-amber-300" aria-hidden />
-          Recommendations
-        </CardTitle>
-      </CardHeader>
+      <SectionHeader icon={<Lightbulb />} tone="butter" title="Recommendations" description="What to change first, from this scan." />
       <CardContent>
         {m.recommendations.length === 0 ? (
-          <p className="text-sm text-slate-400">Nothing to fix. This resume covers the job description.</p>
+          <p className="text-sm text-muted">Nothing to fix. This resume covers the job description.</p>
         ) : (
-          <ul className="space-y-3">
+          <ul className="space-y-2.5">
             {m.recommendations.map((rec, index) => (
-              <li key={index} className={cn("rounded-md border p-3", REC_STYLE[rec.kind])}>
-                <p className="text-sm font-semibold text-white">{rec.title}</p>
-                <p className="mt-1 text-sm text-slate-300">{rec.detail}</p>
+              <li key={index} className={cn("rounded-lg border p-3.5", pastelCallout[REC_TONE[rec.kind]])}>
+                <p className="text-sm font-semibold">{rec.title}</p>
+                <p className="mt-1 text-sm text-fg">{rec.detail}</p>
               </li>
             ))}
           </ul>
@@ -253,23 +265,19 @@ function Recommendations({ m }: { m: Metrics }) {
 function Seniority({ m }: { m: Metrics }) {
   return (
     <Card>
-      <CardHeader>
-        <CardTitle>Leadership and scope signals</CardTitle>
-        <CardDescription>Leadership verbs, scale, team size and ownership counted in the resume, against a target for each.</CardDescription>
-      </CardHeader>
+      <SectionHeader
+        icon={<UsersRound />}
+        tone="lavender"
+        title="Leadership and scope signals"
+        description="Leadership verbs, scale, team size and ownership counted in the resume, against a target for each."
+      />
       <CardContent>
-        <ul className="space-y-3">
+        <ul className="grid gap-x-8 gap-y-4 md:grid-cols-2">
           {m.seniority_signals.map((signal) => {
             const pct = Math.round((Math.min(signal.count, signal.target) / signal.target) * 100);
             return (
-              <li key={signal.label} className="space-y-1.5">
-                <div className="flex justify-between gap-2 text-sm">
-                  <span className="text-slate-200">{signal.label}</span>
-                  <span className="text-slate-400">
-                    {signal.count} / {signal.target}
-                  </span>
-                </div>
-                <Progress value={pct} color={toneHex[scoreTone(pct)]} label={`${signal.label} ${signal.count} of ${signal.target}`} />
+              <li key={signal.label}>
+                <ScoreMeter label={signal.label} pct={pct} display={`${signal.count} / ${signal.target}`} />
               </li>
             );
           })}
@@ -283,17 +291,19 @@ function History({ audit, current, onSelect }: { audit: Audit; current: AuditVer
   const trend = audit.versions.map((v) => ({ label: v.label, overall: v.metrics.overall, ...viewsOf(v.metrics) }));
   return (
     <Card>
-      <CardHeader>
-        <CardTitle>Version history</CardTitle>
-        <CardDescription>Every version is kept as it was scanned. Earlier versions never change.</CardDescription>
-      </CardHeader>
+      <SectionHeader
+        icon={<HistoryIcon />}
+        tone="sky"
+        title="Version history"
+        description="Every version is kept as it was scanned. Earlier versions never change."
+      />
       <CardContent className="space-y-4">
         {audit.versions.length > 1 && (
           <Suspense fallback={<Skeleton className="h-56" />}>
             <VersionTrend data={trend} />
           </Suspense>
         )}
-        <ol className="space-y-2">
+        <ol className="divide-y divide-line overflow-hidden rounded-lg border border-line">
           {[...audit.versions].reverse().map((v, i, list) => {
             const previous = list[i + 1];
             const delta = previous ? v.metrics.overall - previous.metrics.overall : 0;
@@ -305,25 +315,24 @@ function History({ audit, current, onSelect }: { audit: Audit; current: AuditVer
                   onClick={() => onSelect(v.label)}
                   aria-current={selected || undefined}
                   className={cn(
-                    "flex w-full flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-left text-sm transition-colors " +
-                      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                    selected ? "border-indigo-600 bg-indigo-950/40" : "border-slate-800 hover:bg-slate-800/50",
+                    "flex w-full flex-wrap items-center justify-between gap-2 px-4 py-3 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary",
+                    selected ? "bg-primary-soft" : "hover:bg-subtle",
                   )}
                 >
                   <span className="flex min-w-0 items-center gap-3">
-                    <span className="font-mono font-semibold text-white">{v.label}</span>
+                    <span className={cn("font-mono font-semibold", selected ? "text-primary-soft-fg" : "text-fg")}>{v.label}</span>
                     {v.changes?.[0] && <Badge tone="indigo">{CAUSE[v.changes[0].source]}</Badge>}
-                    <span className="truncate text-slate-400">{v.note}</span>
+                    <span className="truncate text-muted">{v.note}</span>
                   </span>
                   <span className="flex items-center gap-3">
                     {delta !== 0 && (
-                      <span className={delta > 0 ? "text-emerald-400" : "text-rose-400"}>
+                      <Badge tone={delta > 0 ? "success" : "danger"} className="rounded-full">
                         {delta > 0 ? "+" : ""}
                         {delta}
-                      </span>
+                      </Badge>
                     )}
-                    <span className={cn("font-semibold", toneText[scoreTone(v.metrics.overall)])}>{v.metrics.overall}%</span>
-                    <span className="hidden text-xs text-slate-500 sm:inline">{formatDate(v.created_at, true)}</span>
+                    <span className={cn("font-semibold tabular-nums", toneInk[scoreTone(v.metrics.overall)])}>{v.metrics.overall}%</span>
+                    <span className="hidden text-xs text-muted sm:inline">{formatDate(v.created_at, true)}</span>
                   </span>
                 </button>
               </li>
@@ -353,25 +362,25 @@ function ExportMenu({ items }: { items: { label: string; icon: typeof Download; 
   }, [open]);
   return (
     <div ref={ref} className="relative">
-      <Button variant="secondary" size="sm" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <Button variant="secondary" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
         <Download aria-hidden />
         Export
         <ChevronDown aria-hidden />
       </Button>
       {open && (
-        <div role="menu" className="absolute right-0 z-30 mt-1 w-64 overflow-hidden rounded-md border border-slate-700 bg-slate-900 py-1 shadow-xl">
+        <div role="menu" className={cn(popoverPanel, "w-72")}>
           {items.map((item) => (
             <button
               key={item.label}
               type="button"
               role="menuitem"
-              className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-slate-200 hover:bg-slate-800 focus-visible:bg-slate-800 focus-visible:outline-none"
+              className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm text-body hover:bg-subtle hover:text-fg focus-visible:bg-subtle focus-visible:outline-none"
               onClick={() => {
                 setOpen(false);
                 item.run();
               }}
             >
-              <item.icon className="size-4 text-slate-400" aria-hidden />
+              <item.icon className="size-4 shrink-0 text-muted" aria-hidden />
               {item.label}
             </button>
           ))}
@@ -381,27 +390,24 @@ function ExportMenu({ items }: { items: { label: string; icon: typeof Download; 
   );
 }
 
-/** Jump links to the report's sections; stays just under the site's sticky navbar (h-16) while scrolling. */
-function SectionNav({ sections }: { sections: { id: string; label: string }[] }) {
+/** The rail's compact score: overall ring, status chip, ATS vs recruiter. */
+function RailScore({ m }: { m: Metrics }) {
+  const views = viewsOf(m);
+  const tone = scoreTone(m.overall);
   return (
-    <nav
-      aria-label="Report sections"
-      className="no-print sticky top-[4.5rem] z-20 -mx-1 flex gap-1 overflow-x-auto rounded-lg border border-slate-800 bg-slate-950/90 p-1 backdrop-blur"
-    >
-      {sections.map((s) => (
-        <a
-          key={s.id}
-          href={`#${s.id}`}
-          onClick={(e) => {
-            e.preventDefault();
-            document.getElementById(s.id)?.scrollIntoView({ behavior: "smooth", block: "start" });
-          }}
-          className="shrink-0 rounded-md px-3 py-1.5 text-sm font-medium text-slate-300 hover:bg-slate-800 hover:text-white"
-        >
-          {s.label}
-        </a>
-      ))}
-    </nav>
+    <Card className="shrink-0 space-y-3.5 p-4">
+      <div className="flex items-center gap-4">
+        <ScoreGauge value={m.overall} label="Overall match" size={68} />
+        <div className="min-w-0 space-y-1.5">
+          <p className="text-sm font-medium text-body">Overall match</p>
+          <StatusChip tone={chipTone[tone]}>{toneLabel[tone]}</StatusChip>
+        </div>
+      </div>
+      <div className="space-y-2.5 border-t border-line pt-3">
+        <ScoreMeter label="ATS view" value={views.ats} />
+        <ScoreMeter label="Recruiter view" value={views.recruiter} />
+      </div>
+    </Card>
   );
 }
 
@@ -446,10 +452,11 @@ function MergeDialog({
             </li>
           ))}
         </ul>
-        <p className="flex gap-2 rounded-md border border-amber-800/70 bg-amber-950/30 p-3 text-sm text-amber-100">
-          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-amber-300" aria-hidden />
-          Recruiters and interviewers will ask about every skill listed. Before you send the resume, remove anything you
-          haven't actually used.
+        <p className={cn("flex gap-2 rounded-lg border p-3 text-sm", pastelCallout.butter)}>
+          <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <span className="text-fg">
+            Recruiters and interviewers will ask about every skill listed. Before you send the resume, remove anything you haven't actually used.
+          </span>
         </p>
       </div>
     </Dialog>
@@ -477,6 +484,11 @@ export default function Report() {
   const [riskOnly, setRiskOnly] = useState(false);
   const [focus, setFocus] = useState<EvidenceFocus | null>(null);
   const [categoryView, setCategoryView] = useState<"category" | "skill">("category");
+
+  // The section list is needed before the report loads (hooks run on every render); it is empty until then.
+  const shownMetrics = audit ? (audit.versions.find((v) => v.label === params.get("v")) ?? audit.versions[audit.versions.length - 1])?.metrics : undefined;
+  const sections = useMemo(() => (shownMetrics ? reportSections(shownMetrics, audit?.resume_id ?? null) : []), [shownMetrics, audit?.resume_id]);
+  const [activeId, setActiveId] = useActiveSection(sections);
 
   useEffect(() => {
     if (!Number.isInteger(auditId)) {
@@ -513,14 +525,16 @@ export default function Report() {
 
   if (!audit) {
     return (
-      <div className="space-y-4" aria-busy="true" aria-label="Loading report">
-        <Skeleton className="h-12 w-2/3" />
-        <div className="grid gap-4 md:grid-cols-4">
-          {[0, 1, 2, 3].map((i) => (
-            <Skeleton key={i} className="h-40" />
-          ))}
+      <div className="space-y-4 pt-2" aria-busy="true" aria-label="Loading report">
+        <Skeleton className="h-5 w-40" />
+        <Skeleton className="h-10 w-2/3" />
+        <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_18.5rem]">
+          <div className="space-y-4">
+            <Skeleton className="h-72" />
+            <Skeleton className="h-40" />
+          </div>
+          <Skeleton className="hidden h-96 xl:block" />
         </div>
-        <Skeleton className="h-80" />
       </div>
     );
   }
@@ -661,26 +675,58 @@ export default function Report() {
     if (!exportPdf(audit, version)) toast.error("Allow pop-ups for this site to open the print view");
   };
 
+  const multiVersion = audit.versions.length > 1;
+  const nextStep = (compact: boolean, className?: string) =>
+    isLatest && (
+      <NextActionCard
+        cards={cards}
+        mergeableCount={mergeable.length}
+        onCheckin={(first) => setCheckinFirst(first)}
+        onMerge={() => setMergeOpen(true)}
+        busy={busy || !canScan}
+        compact={compact}
+        className={className}
+      />
+    );
+
   return (
-    <div className="space-y-6">
-      <Link
-        to={isOwner ? "/dashboard" : `/admin/users/${audit.owner_id}`}
-        className="no-print inline-flex items-center gap-1 text-sm text-slate-400 hover:text-white"
-      >
-        <ArrowLeft className="size-4" aria-hidden />
-        {isOwner ? "Application Hub" : `${audit.owner_name}'s dashboard`}
-      </Link>
-      {!isOwner && (
-        <p role="note" className="no-print flex items-center gap-2 rounded-md border border-indigo-800 bg-indigo-950/40 px-3 py-2 text-sm text-indigo-100">
-          <ShieldCheck className="size-4 shrink-0 text-indigo-300" aria-hidden />
-          You are viewing {audit.owner_name}'s audit as an administrator. Changes you make here are saved to their account.
-        </p>
-      )}
-      <PageHeader
-        title={`Audit report: ${audit.title}`}
-        description={`${audit.owner_name} · ${version.label}, ${version.note} · ${formatDate(version.created_at, true)} · scanned in ${m.duration_ms} ms`}
-        actions={
-          <>
+    <div className="space-y-6 pt-2">
+      <header className="scroll-mt-24 space-y-4">
+        <Link
+          to={isOwner ? "/dashboard" : `/admin/users/${audit.owner_id}`}
+          className={cn("no-print inline-flex items-center gap-1.5 rounded-md text-sm font-medium text-muted hover:text-fg hover:no-underline", focusRing)}
+        >
+          <ArrowLeft className="size-4" aria-hidden />
+          {isOwner ? "Application Hub" : `${audit.owner_name}'s dashboard`}
+        </Link>
+        {!isOwner && (
+          <p role="note" className={cn("no-print flex items-center gap-2 rounded-lg border px-3.5 py-2.5 text-sm", pastelCallout.sky)}>
+            <ShieldCheck className="size-4 shrink-0" aria-hidden />
+            <span className="text-fg">You are viewing {audit.owner_name}'s audit as an administrator. Changes you make here are saved to their account.</span>
+          </p>
+        )}
+        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
+          <div className="min-w-0 space-y-2">
+            <p className="text-xs font-semibold uppercase tracking-wide text-pastel-lavender-ink">Audit report</p>
+            <h1 className="text-balance text-2xl font-semibold tracking-tight text-fg">{audit.title}</h1>
+            <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
+              <span className="inline-flex items-center gap-1.5">
+                <UserRound className="size-4" aria-hidden />
+                {audit.owner_name}'s resume
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <CalendarDays className="size-4" aria-hidden />
+                {formatDate(version.created_at, true)}
+              </span>
+              {!multiVersion && (
+                <span>
+                  {version.label}, {version.note}
+                </span>
+              )}
+              <span>scanned in {m.duration_ms} ms</span>
+            </p>
+          </div>
+          <div className="no-print flex flex-wrap items-center gap-2">
             <ExportMenu
               items={[
                 { label: "Report as PDF", icon: Printer, run: pdf },
@@ -698,222 +744,227 @@ export default function Report() {
                 { label: "Cover letter draft", icon: Mail, run: () => setLetterOpen(true) },
               ]}
             />
-            {canDelete && (
-              <Button variant="ghost" size="sm" aria-label="Delete audit" onClick={() => setDeleteOpen(true)}>
-                <Trash2 aria-hidden />
+            {isLatest && (
+              <Button variant="secondary" onClick={runRescan} loading={busy} disabled={!canScan}>
+                {!busy && <RefreshCw aria-hidden />}
+                Re-scan
               </Button>
             )}
-          </>
-        }
-      />
-
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Tabs
-          label="Version"
-          value={version.label}
-          onChange={selectVersion}
-          items={audit.versions.map((v) => ({ value: v.label, label: v.label }))}
-        />
-        {isLatest ? (
-          <div className="flex flex-wrap gap-2">
-            <Button
-              onClick={() => setCheckinFirst("")}
-              disabled={cards.length === 0 || !canScan}
-              title={
-                roles.length
-                  ? "Skill Check-in: answer \"Have you done this?\" and add a bullet in your own words"
-                  : "Skill Check-in adds each bullet under a dated role, and this scan found none"
-              }
-            >
-              <ClipboardCheck aria-hidden />
-              {cards.length ? `Add proof for ${cards.length} ${cards.length === 1 ? "gap" : "gaps"}` : "No gaps to add proof for"}
-            </Button>
-            <Button
-              variant="secondary"
-              onClick={() => setMergeOpen(true)}
-              disabled={mergeable.length === 0 || !canScan}
-              title={mergeable.length ? "Auto-Merge: append the missing keywords and rescan" : "Auto-Merge: nothing a keyword can fix"}
-            >
-              <GitMerge aria-hidden />
-              {mergeable.length
-                ? `Add ${mergeable.length} missing ${mergeable.length === 1 ? "keyword" : "keywords"}`
-                : "No missing keywords"}
-            </Button>
-            {!canScan && <ScanLockedNote className="basis-full text-right text-sm text-slate-400 [&_a]:font-semibold [&_a]:text-indigo-300" />}
+            {canDelete && <IconAction label="Delete audit" tone="danger" icon={<Trash2 />} onClick={() => setDeleteOpen(true)} align="end" />}
+            {isLatest && (
+              <>
+                <span aria-hidden className="mx-1 hidden h-6 w-px bg-line sm:block" />
+                <Button
+                  variant="secondary"
+                  className="border-line"
+                  onClick={() => setMergeOpen(true)}
+                  disabled={mergeable.length === 0 || !canScan}
+                  title={mergeable.length ? "Auto-Merge: append the missing keywords and rescan" : "Auto-Merge: nothing a keyword can fix"}
+                >
+                  <GitMerge aria-hidden />
+                  {mergeable.length ? `Add ${mergeable.length} missing ${mergeable.length === 1 ? "keyword" : "keywords"}` : "No missing keywords"}
+                </Button>
+                <Button
+                  onClick={() => setCheckinFirst("")}
+                  disabled={cards.length === 0 || !canScan}
+                  title={
+                    roles.length
+                      ? "Skill Check-in: answer \"Have you done this?\" and add a bullet in your own words"
+                      : "Skill Check-in adds each bullet under a dated role, and this scan found none"
+                  }
+                >
+                  <ClipboardCheck aria-hidden />
+                  {cards.length ? `Add proof for ${cards.length} ${cards.length === 1 ? "gap" : "gaps"}` : "No gaps to add proof for"}
+                </Button>
+              </>
+            )}
           </div>
-        ) : (
-          <p className="rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-300">
-            Viewing {version.label}.{" "}
-            <button type="button" className="font-semibold text-indigo-300 hover:underline" onClick={() => selectVersion(latest.label)}>
-              Go to latest ({latest.label})
-            </button>
-          </p>
-        )}
-      </div>
-
-      <SectionNav
-        sections={[
-          { id: "summary", label: "Summary" },
-          ...(m.experience ? [{ id: "years", label: "Years" }] : []),
-          { id: "categories", label: "Categories" },
-          { id: "evidence-map", label: "Evidence map" },
-          { id: "insights", label: m.credibility ? "Recommendations & credibility" : "Recommendations" },
-          { id: "health", label: "Resume health" },
-          ...(m.interview ? [{ id: "interview", label: "Interview prep" }] : []),
-          { id: "history", label: "History" },
-          ...(resumeId ? [{ id: "review", label: "Resume review" }, { id: "template", label: "Template & PDF" }] : []),
-        ]}
-      />
-
-      {checkinResult?.label === version.label && (
-        <Card className="flex items-center justify-between gap-3 border-emerald-800/70 bg-emerald-950/20 p-4" role="status">
-          <p className="flex items-center gap-2 text-sm text-emerald-100">
-            <ClipboardCheck className="size-4 shrink-0 text-emerald-300" aria-hidden />
-            Check-in saved {checkinResult.label}: {checkinResult.text}
-          </p>
-          <Button variant="ghost" size="icon" aria-label="Dismiss" onClick={() => setCheckinResult(null)}>
-            <X aria-hidden />
-          </Button>
-        </Card>
-      )}
-
-      <section id="summary" aria-label="Summary" className="space-y-4">
-        <ScoreSummary
-          version={version}
-          first={audit.versions[0]}
-          riskOnly={riskOnly}
-          onRiskOnlyChange={(on) => {
-            setRiskOnly(on);
-            if (on) document.getElementById("evidence-map")?.scrollIntoView({ behavior: "smooth", block: "start" });
-          }}
-        />
-        {isLatest && (
-          <NextActionCard
-            cards={cards}
-            mergeableCount={mergeable.length}
-            onCheckin={(first) => setCheckinFirst(first)}
-            onMerge={() => setMergeOpen(true)}
-            busy={busy || !canScan}
-          />
-        )}
-        {m.experience && (
-          <div id="years" className="scroll-mt-32">
-            <ExperienceMatchPanel experience={m.experience} />
+        </div>
+        {(multiVersion || !isLatest || !canScan) && (
+          <div className="no-print flex flex-wrap items-center gap-x-4 gap-y-3">
+            {multiVersion && (
+              <div className="flex flex-wrap items-center gap-3">
+                <Tabs label="Version" value={version.label} onChange={selectVersion} items={audit.versions.map((v) => ({ value: v.label, label: v.label }))} />
+                <span className="text-sm text-muted">{version.note}</span>
+              </div>
+            )}
+            {!isLatest && (
+              <p className="rounded-full border border-line bg-surface px-3.5 py-1.5 text-sm text-body">
+                Viewing {version.label}.{" "}
+                <button type="button" className={cn("rounded-sm font-semibold text-link hover:underline", focusRing)} onClick={() => selectVersion(latest.label)}>
+                  Go to latest ({latest.label})
+                </button>
+              </p>
+            )}
+            {!canScan && <ScanLockedNote className="basis-full text-sm text-muted [&_a]:font-semibold [&_a]:text-link" />}
           </div>
         )}
-        <AtsBreakdown ats={m.ats} />
-        <EngineNotice m={m} isLatest={isLatest} onRescan={runRescan} busy={busy} canScan={canScan} />
-      </section>
+      </header>
 
-      {m.lift && (
-        <section id="lift" aria-label="Path to 85%">
-          <LiftPlan
-            m={m}
-            saidNo={genuineGaps}
-            checkinIds={new Set(cards.map((c) => c.id))}
-            onCheckIn={cards.length && canScan ? setCheckinFirst : undefined}
-            resumeId={resumeId}
-            onShowEvidence={(requirement) => showInMap({ requirement })}
-          />
-        </section>
-      )}
+      <div className="xl:grid xl:grid-cols-[minmax(0,1fr)_18.5rem] xl:gap-6">
+        <div className="min-w-0 space-y-6">
+          <SectionPills sections={sections} active={activeId} onJump={setActiveId} />
 
-      {isLatest && m.credibility && (
-        <ListedAfterNo credibility={m.credibility} saidNo={genuineGaps} lines={versionLines} onRemove={runRemove} busy={busy} />
-      )}
-
-      {previous && <ProgressCard key={version.id} version={version} earlier={audit.versions.slice(0, audit.versions.indexOf(version))} />}
-
-      <section id="categories" aria-label="Categories" className="space-y-6">
-        {/* The scorecard already lists matched and missing terms per category, so the separate gap card is
-            shown only for versions saved before it, next to the old competency profile. */}
-        {m.categories?.length ? (
-          <div className="space-y-3">
-            <Tabs
-              label="Match view"
-              value={categoryView}
-              onChange={setCategoryView}
-              items={[
-                { value: "category", label: <span title="Category Scorecard">By category</span> },
-                { value: "skill", label: <span title="Skills match chart">By skill</span> },
-              ]}
-            />
-            <div role="tabpanel">{categoryView === "category" ? <CategoryScorecard m={m} /> : <SkillsMatchChart m={m} />}</div>
-          </div>
-        ) : (
-          <>
-            <SkillsMatchChart m={m} />
-            <div className="grid gap-6 lg:grid-cols-2">
-              <Card>
-                <CardHeader>
-                  <CardTitle>Competency profile</CardTitle>
-                  <CardDescription>Score per technology area the job description asks for</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  {m.competencies.length === 0 ? (
-                    <p className="text-sm text-slate-400">The job description doesn't name any technology the engine knows.</p>
-                  ) : (
-                    <Suspense fallback={<Skeleton className="h-72" />}>
-                      <CompetencyRadar data={m.competencies} />
-                      <CompetencyBars data={m.competencies} />
-                    </Suspense>
-                  )}
-                </CardContent>
-              </Card>
-              <KeywordGaps m={m} />
+          {checkinResult?.label === version.label && (
+            <div className={cn("flex items-center justify-between gap-3 rounded-lg border p-3 pl-4", pastelCallout.mint)} role="status">
+              <p className="flex items-center gap-2 text-sm">
+                <ClipboardCheck className="size-4 shrink-0" aria-hidden />
+                <span className="text-fg">
+                  Check-in saved {checkinResult.label}: {checkinResult.text}
+                </span>
+              </p>
+              <Button variant="ghost" size="icon-sm" aria-label="Dismiss" onClick={() => setCheckinResult(null)}>
+                <X aria-hidden />
+              </Button>
             </div>
-          </>
-        )}
-      </section>
+          )}
 
-      <EvidenceMap
-        version={version}
-        previous={previous}
-        riskOnly={riskOnly}
-        onRiskOnlyChange={setRiskOnly}
-        focus={focus}
-        onBridge={isLatest ? runBridges : undefined}
-        bridgeBusy={busy}
-        genuineGaps={genuineGaps}
-      />
+          <section id="summary" aria-label="Summary" className="space-y-4">
+            <ScoreSummary
+              version={version}
+              first={audit.versions[0]}
+              riskOnly={riskOnly}
+              onRiskOnlyChange={(on) => {
+                setRiskOnly(on);
+                if (on) document.getElementById("evidence-map")?.scrollIntoView({ behavior: "smooth", block: "start" });
+              }}
+            />
+            {nextStep(false, "xl:hidden")}
+            <EngineNotice m={m} />
+          </section>
 
-      <section id="insights" aria-label="Recommendations" className="grid gap-6 lg:grid-cols-2">
-        <Recommendations m={m} />
-        {m.credibility ? (
-          <CredibilityPanel
-            credibility={m.credibility}
-            onShow={showInMap}
-            onBackUp={cards.length ? setCheckinFirst : undefined}
-            onRemove={isLatest ? runRemove : undefined}
-            lines={versionLines}
-            busy={busy}
+          {isLatest && m.credibility && (
+            <ListedAfterNo credibility={m.credibility} saidNo={genuineGaps} lines={versionLines} onRemove={runRemove} busy={busy} />
+          )}
+
+          {m.lift && (
+            <section id="lift" aria-label={`Path to ${m.lift.target}%`}>
+              <LiftPlan
+                m={m}
+                saidNo={genuineGaps}
+                checkinIds={new Set(cards.map((c) => c.id))}
+                onCheckIn={cards.length && canScan ? setCheckinFirst : undefined}
+                resumeId={resumeId}
+                onShowEvidence={(requirement) => showInMap({ requirement })}
+              />
+            </section>
+          )}
+
+          {previous && <ProgressCard key={version.id} version={version} earlier={audit.versions.slice(0, audit.versions.indexOf(version))} />}
+
+          {m.experience && (
+            <section id="years" aria-label="Years of experience">
+              <ExperienceMatchPanel experience={m.experience} />
+            </section>
+          )}
+
+          {m.ats?.parts.length ? (
+            <section id="ats" aria-label="ATS score breakdown">
+              <AtsBreakdown ats={m.ats} />
+            </section>
+          ) : null}
+
+          <section id="categories" aria-label="Categories" className="space-y-6">
+            {/* The scorecard already lists matched and missing terms per category, so the separate gap card is
+                shown only for versions saved before it, next to the old competency profile. */}
+            {m.categories?.length ? (
+              <div role="tabpanel" aria-label={categoryView === "category" ? "By category" : "By skill"}>
+                {(() => {
+                  const viewTabs = (
+                    <Tabs
+                      label="Match view"
+                      value={categoryView}
+                      onChange={setCategoryView}
+                      items={[
+                        { value: "category", label: <span title="Category Scorecard">By category</span> },
+                        { value: "skill", label: <span title="Skills match chart">By skill</span> },
+                      ]}
+                    />
+                  );
+                  return categoryView === "category" ? <CategoryScorecard m={m} actions={viewTabs} /> : <SkillsMatchChart m={m} actions={viewTabs} />;
+                })()}
+              </div>
+            ) : (
+              <>
+                <SkillsMatchChart m={m} />
+                <Card>
+                  <SectionHeader
+                    icon={<RadarIcon />}
+                    tone="mint"
+                    title="Competency profile"
+                    description="Score per technology area the job description asks for"
+                  />
+                  <CardContent className="space-y-4">
+                    {m.competencies.length === 0 ? (
+                      <p className="text-sm text-muted">The job description doesn't name any technology the engine knows.</p>
+                    ) : (
+                      <Suspense fallback={<Skeleton className="h-72" />}>
+                        <CompetencyRadar data={m.competencies} />
+                        <CompetencyBars data={m.competencies} />
+                      </Suspense>
+                    )}
+                  </CardContent>
+                </Card>
+                <KeywordGaps m={m} />
+              </>
+            )}
+          </section>
+
+          <EvidenceMap
+            version={version}
+            previous={previous}
+            riskOnly={riskOnly}
+            onRiskOnlyChange={setRiskOnly}
+            focus={focus}
+            onBridge={isLatest ? runBridges : undefined}
+            bridgeBusy={busy}
+            genuineGaps={genuineGaps}
           />
-        ) : (
-          <Seniority m={m} />
-        )}
-      </section>
 
-      <section id="health" aria-label="Resume health">
-        <ResumeHealth m={m} />
-      </section>
+          <section id="insights" aria-label={m.credibility ? "Recommendations and credibility" : "Recommendations"} className="space-y-6">
+            <Recommendations m={m} />
+            {m.credibility ? (
+              <CredibilityPanel
+                credibility={m.credibility}
+                onShow={showInMap}
+                onBackUp={cards.length ? setCheckinFirst : undefined}
+                onRemove={isLatest ? runRemove : undefined}
+                lines={versionLines}
+                busy={busy}
+              />
+            ) : (
+              <Seniority m={m} />
+            )}
+          </section>
 
-      {m.interview && (
-        <section id="interview" aria-label="Interview prep">
-          <InterviewPrep m={m} />
-        </section>
-      )}
+          {m.health && (
+            <section id="health" aria-label="Resume health">
+              <ResumeHealth m={m} />
+            </section>
+          )}
 
-      {/* min-w-0: a grid item is as wide as its content by default, which pushed this row 12px past a phone screen. */}
-      <section
-        id="history"
-        aria-label="History"
-        className={cn("grid grid-cols-1 gap-6 [&>*]:min-w-0", m.credibility && "lg:grid-cols-[2fr_3fr]")}
-      >
-        {m.credibility && <Seniority m={m} />}
-        <History audit={audit} current={version} onSelect={selectVersion} />
-      </section>
+          {m.interview && (
+            <section id="interview" aria-label="Interview prep">
+              <InterviewPrep m={m} />
+            </section>
+          )}
 
-      {resumeId && <ReportResumeSections resumeId={resumeId} jdText={version.jd_text} jdTitle={audit.title} />}
+          <section id="history" aria-label="History" className="space-y-6">
+            {m.credibility && <Seniority m={m} />}
+            <History audit={audit} current={version} onSelect={selectVersion} />
+          </section>
+
+          {resumeId && <ReportResumeSections resumeId={resumeId} jdText={version.jd_text} jdTitle={audit.title} />}
+        </div>
+
+        <aside className="no-print hidden xl:block" aria-label="Score and sections">
+          <div className="sticky top-[4.5rem] flex max-h-[calc(100vh-5.5rem)] flex-col gap-4 pb-2">
+            <RailScore m={m} />
+            {nextStep(true, "shrink-0")}
+            <JumpLinks sections={sections} active={activeId} onJump={setActiveId} className="flex-1" />
+          </div>
+        </aside>
+      </div>
 
       {checkinFirst !== null && cards.length > 0 && (
         <CheckIn
@@ -927,14 +978,7 @@ export default function Report() {
         />
       )}
       {letterOpen && <CoverLetterDialog audit={audit} version={version} onClose={() => setLetterOpen(false)} />}
-      <MergeDialog
-        open={mergeOpen}
-        onClose={() => setMergeOpen(false)}
-        onConfirm={runMerge}
-        missing={mergeable}
-        busy={busy}
-        nextLabel={nextLabel}
-      />
+      <MergeDialog open={mergeOpen} onClose={() => setMergeOpen(false)} onConfirm={runMerge} missing={mergeable} busy={busy} nextLabel={nextLabel} />
       <Dialog
         open={deleteOpen}
         onClose={() => setDeleteOpen(false)}

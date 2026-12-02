@@ -54,14 +54,18 @@ export function FileDrop({
       onDrop={onDrop}
       className={cn(
         "flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-lg border-2 border-dashed px-4 py-6 text-center " +
-          "transition-colors focus-within:ring-2 focus-within:ring-ring",
-        dragging ? "border-indigo-400 bg-indigo-950/40" : "border-slate-700 bg-slate-950/50 hover:border-indigo-500",
+          "transition-colors focus-within:ring-2 focus-within:ring-primary focus-within:ring-offset-2 focus-within:ring-offset-surface",
+        dragging
+          ? "border-pastel-lavender-ink/60 bg-pastel-lavender"
+          : "border-pastel-lavender-ink/35 bg-pastel-lavender/40 hover:border-pastel-lavender-ink/60 hover:bg-pastel-lavender/70",
         busy && "pointer-events-none opacity-60",
       )}
     >
-      <FileUp className={cn("size-7 text-indigo-400", busy && "animate-bounce")} aria-hidden />
-      <span className="text-sm font-medium text-slate-200">{busy ? "Reading file…" : label}</span>
-      <span className="text-xs text-slate-500">PDF, DOCX, TXT or MD, up to 5 MB</span>
+      <span className="flex size-10 items-center justify-center rounded-full bg-surface text-pastel-lavender-ink shadow-card">
+        <FileUp className={cn("size-5", busy && "animate-bounce")} aria-hidden />
+      </span>
+      <span className="text-sm font-medium text-fg">{busy ? "Reading file…" : label}</span>
+      <span className="text-xs text-muted">PDF, DOCX, TXT or MD, up to 5 MB</span>
       <input
         ref={inputRef}
         id={inputId}

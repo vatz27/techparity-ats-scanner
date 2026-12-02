@@ -70,10 +70,10 @@ describe("SkillYearsTable", () => {
     );
     expect(html).toContain("7+ years overall");
     expect(html).toContain("0.5y short");
-    expect(html).toContain("text-rose-400");
+    expect(html).toContain("text-danger-fg");
   });
 
-  it("marks equivalent years in cyan and listed-only skills in amber", () => {
+  it("marks equivalent years in the info colour and listed-only skills in the warning colour", () => {
     const html = render(
       <SkillYearsTable
         lines={[
@@ -82,8 +82,8 @@ describe("SkillYearsTable", () => {
         ]}
       />,
     );
-    expect(html).toMatch(/text-cyan-300[^>]*>≈ 2y via equivalent/);
+    expect(html).toMatch(/text-info-fg[^>]*>≈ 2y via equivalent/);
     expect(html).toContain("last used 2021");
-    expect(html).toContain('text-amber-300">listed only, not shown in a role');
+    expect(html).toContain('text-warning-fg">listed only, not shown in a role');
   });
 });

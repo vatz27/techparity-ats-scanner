@@ -1,5 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { CircleCheck, ScanSearch, Wand2 } from "lucide-react";
+import { ArrowRight, CircleCheck, ClipboardPaste, FilePen, FolderOpen, Link2, ScanSearch, Upload, Wand2, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useId, useState } from "react";
 import { useForm } from "react-hook-form";
 import { Link, useLocation, useNavigate } from "react-router-dom";
@@ -8,10 +8,9 @@ import { z } from "zod";
 
 import { FileDrop } from "@/components/FileDrop";
 import { ScanLockedNote, useCanScan } from "@/components/resume/access";
-import { Chip } from "@/components/resume/Chip";
 import { PageHeader } from "@/components/Layout";
-import { Button, buttonVariants } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle, FieldError, Input, Label, Textarea } from "@/components/ui/primitives";
+import { Button, buttonVariants, focusRing } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle, FieldError, Input, Label, Select, Textarea } from "@/components/ui/primitives";
 import { api, errorMessage } from "@/lib/api";
 import { normalize, toPlainText, unlinkedAudits } from "@/lib/resumeData";
 import { resumeApi } from "@/lib/resumeApi";
@@ -40,7 +39,7 @@ const isReady = (text: string | undefined) => {
 
 function Ready({ on, label }: { on: boolean; label: string }) {
   return on ? (
-    <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-400" role="status">
+    <span className="inline-flex items-center gap-1 text-xs font-semibold text-success-fg" role="status">
       <CircleCheck className="size-3.5" aria-hidden />
       {label} ready
     </span>
@@ -62,29 +61,50 @@ function Steps({ resume, jd }: { resume: boolean; jd: boolean }) {
             className={cn(
               "inline-flex size-6 items-center justify-center rounded-full border text-xs font-bold",
               step.done
-                ? "border-emerald-600 bg-emerald-950/60 text-emerald-300"
+                ? "border-transparent bg-pastel-mint text-pastel-mint-ink"
                 : step.n === current
-                  ? "border-indigo-500 bg-indigo-600 text-white"
-                  : "border-slate-700 text-slate-400",
+                  ? "border-primary bg-primary text-primary-fg"
+                  : "border-line-strong text-muted",
             )}
           >
             {step.done ? <CircleCheck className="size-3.5" aria-hidden /> : step.n}
           </span>
-          <span className={step.n === current ? "font-semibold text-white" : "text-slate-400"}>{step.label}</span>
-          {i < steps.length - 1 && <span className="text-slate-600" aria-hidden>·</span>}
+          <span className={step.n === current ? "font-semibold text-fg" : "text-muted"}>{step.label}</span>
+          {i < steps.length - 1 && <span className="text-faint" aria-hidden>·</span>}
         </li>
       ))}
     </ol>
   );
 }
 
+/** One resume-source toggle: a pill that turns the seeker's lavender accent when chosen. */
+function SourceChip({ on, onClick, icon: Icon, label }: { on: boolean; onClick: () => void; icon: LucideIcon; label: string }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onClick}
+      className={cn(
+        "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors",
+        focusRing,
+        on
+          ? "border-pastel-lavender-ink/40 bg-pastel-lavender text-pastel-lavender-ink"
+          : "border-line-strong bg-surface text-body hover:border-faint hover:bg-subtle hover:text-fg",
+      )}
+    >
+      <Icon className="size-3.5" aria-hidden />
+      {label}
+    </button>
+  );
+}
+
 type ResumeSrc = "upload" | "paste" | "form" | "linkedin" | "saved";
-const RESUME_SOURCES: { value: ResumeSrc; label: string }[] = [
-  { value: "upload", label: "⬆ Upload file" },
-  { value: "paste", label: "✎ Paste text" },
-  { value: "form", label: "📝 Build with form" },
-  { value: "linkedin", label: "🔗 LinkedIn" },
-  { value: "saved", label: "🗂 Saved resume" },
+const RESUME_SOURCES: { value: ResumeSrc; label: string; icon: LucideIcon }[] = [
+  { value: "upload", label: "Upload file", icon: Upload },
+  { value: "paste", label: "Paste text", icon: ClipboardPaste },
+  { value: "form", label: "Build with form", icon: FilePen },
+  { value: "linkedin", label: "LinkedIn", icon: Link2 },
+  { value: "saved", label: "Saved resume", icon: FolderOpen },
 ];
 
 /** LinkedIn import and saved resumes (built in the resume builder, or from earlier audits) as resume text. `resumeId`
@@ -117,14 +137,15 @@ function ResumeSourceBody({ src, onText }: { src: ResumeSrc; onText: (text: stri
 
   if (src === "form")
     return (
-      <div className="rounded-[10px] border border-border bg-slate-950/35 p-3.5">
-        <b className="text-white">Build your resume step by step</b>
-        <p className="my-1.5 text-sm text-slate-400">
+      <div className="space-y-2 rounded-lg border border-line bg-canvas p-4">
+        <p className="font-semibold text-fg">Build your resume step by step</p>
+        <p className="text-sm text-muted">
           Personal info, summary, experience, education, skills, projects and certifications, with a live template preview and AI help. When
           you finish, scan it from the builder or bring the text back here.
         </p>
         <Link to="/resumes/new" state={{ from: "/audits/new" }} className={buttonVariants({ size: "sm" })}>
-          Open the resume builder →
+          Open the resume builder
+          <ArrowRight aria-hidden />
         </Link>
       </div>
     );
@@ -132,7 +153,7 @@ function ResumeSourceBody({ src, onText }: { src: ResumeSrc; onText: (text: stri
     return (
       <div className="space-y-1.5">
         <Label htmlFor={liId}>LinkedIn profile URL</Label>
-        <div className="flex gap-2.5">
+        <div className="flex flex-col gap-2.5 sm:flex-row">
           <Input id={liId} value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://www.linkedin.com/in/your-name" />
           <Button
             loading={busy}
@@ -148,9 +169,9 @@ function ResumeSourceBody({ src, onText }: { src: ResumeSrc; onText: (text: stri
             Import
           </Button>
         </div>
-        <p className="pt-1 text-sm text-slate-400">
+        <p className="pt-1 text-sm text-muted">
           LinkedIn shares only basic public details with other sites. For your full experience, open your LinkedIn profile →{" "}
-          <b className="text-slate-200">More → Save to PDF</b> and upload that PDF.
+          <b className="text-fg">More → Save to PDF</b> and upload that PDF.
         </p>
       </div>
     );
@@ -159,9 +180,8 @@ function ResumeSourceBody({ src, onText }: { src: ResumeSrc; onText: (text: stri
       <div className="grid items-end gap-4 sm:grid-cols-2">
         <div className="space-y-1.5">
           <Label htmlFor={savedId}>Saved resume</Label>
-          <select
+          <Select
             id={savedId}
-            className="h-10 w-full rounded-md border border-input bg-slate-950/70 px-3 text-sm text-slate-100"
             value={pick}
             onChange={(e) => setPick(e.target.value)}
             disabled={!resumes}
@@ -185,7 +205,7 @@ function ResumeSourceBody({ src, onText }: { src: ResumeSrc; onText: (text: stri
                 ))}
               </optgroup>
             )}
-          </select>
+          </Select>
         </div>
         <Button
           variant="secondary"
@@ -292,7 +312,7 @@ export default function NewAudit() {
         title="Start a resume audit"
         description="Add your current technical resume and the target job requirements."
         actions={
-          <Button variant="link" onClick={loadSample} title="Fill both boxes with a sample resume and job">
+          <Button variant="secondary" onClick={loadSample} title="Fill both boxes with a sample resume and job">
             <Wand2 aria-hidden />
             Load sample
           </Button>
@@ -308,14 +328,12 @@ export default function NewAudit() {
             <CardDescription>Upload a file or paste the text. You can edit it after upload.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Resume source">
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Resume source">
               {RESUME_SOURCES.map((s) => (
-                <Chip key={s.value} on={resumeSrc === s.value} onClick={() => setResumeSrc(s.value)}>
-                  {s.label}
-                </Chip>
+                <SourceChip key={s.value} on={resumeSrc === s.value} onClick={() => setResumeSrc(s.value)} icon={s.icon} label={s.label} />
               ))}
             </div>
-            {resumeSrc === "upload" && !canScan && <ScanLockedNote className="text-sm text-slate-400 [&_a]:font-semibold [&_a]:text-indigo-300" />}
+            {resumeSrc === "upload" && !canScan && <ScanLockedNote className="text-sm text-muted [&_a]:font-semibold [&_a]:text-link" />}
             {resumeSrc === "upload" && canScan && (
               <FileDrop
                 label="Drop resume here, or click to browse"
@@ -338,7 +356,7 @@ export default function NewAudit() {
             <div className="space-y-1.5">
               <div className="flex justify-between gap-2">
                 <Label htmlFor="resume_text">Resume text</Label>
-                <span className="text-xs text-slate-500">{resumeLength.toLocaleString()} chars</span>
+                <span className="text-xs text-muted">{resumeLength.toLocaleString()} chars</span>
               </div>
               <Textarea
                 id="resume_text"
@@ -373,7 +391,7 @@ export default function NewAudit() {
             <div className="space-y-1.5">
               <div className="flex justify-between gap-2">
                 <Label htmlFor="jd_text">Job description</Label>
-                <span className="text-xs text-slate-500">{jdLength.toLocaleString()} chars</span>
+                <span className="text-xs text-muted">{jdLength.toLocaleString()} chars</span>
               </div>
               <Textarea
                 id="jd_text"
@@ -392,9 +410,9 @@ export default function NewAudit() {
           {!isSubmitting && <ScanSearch aria-hidden />}
           {isSubmitting ? "Scanning…" : "Scan my resume"}
         </Button>
-        {!canScan && <ScanLockedNote className="text-sm text-slate-400 [&_a]:font-semibold [&_a]:text-indigo-300" />}
+        {!canScan && <ScanLockedNote className="text-sm text-muted [&_a]:font-semibold [&_a]:text-link" />}
         {isSubmitting && (
-          <p role="status" className="text-sm text-slate-400">
+          <p role="status" className="text-sm text-muted">
             Checking every requirement against your resume. This usually takes a second or two.
           </p>
         )}

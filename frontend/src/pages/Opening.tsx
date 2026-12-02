@@ -1,13 +1,16 @@
+import { ArrowLeft, BriefcaseBusiness, Building2, CalendarClock, CalendarDays, CircleCheck, MapPin, Send } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/Layout";
+import { MatchMeter } from "@/components/OpeningMatch";
 import { fmtD } from "@/components/pv";
-import { FitRing } from "@/components/resume/ui";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle, Label, Select, Skeleton, StatusChip } from "@/components/ui/primitives";
 import { errorMessage } from "@/lib/api";
 import { openingApi } from "@/lib/openingApi";
-import { applyState, isConfidential, matchChip, openingLocation } from "@/lib/openings";
+import { applyState, isConfidential, openingLocation } from "@/lib/openings";
 import type { OpeningDetail } from "@/lib/openingTypes";
 
 /** One job opening: the full JD, the seeker's match, and Apply with a resume they choose. */
@@ -34,10 +37,23 @@ export default function Opening() {
     );
   }, [jobId, navigate]);
 
-  if (!job) return <p className="small muted">Loading the job…</p>;
+  if (!job)
+    return (
+      <div aria-busy="true" aria-label="Loading the job" className="space-y-4">
+        <Skeleton className="h-8 w-64" />
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+          <Skeleton className="h-96" />
+          <Skeleton className="h-56" />
+        </div>
+      </div>
+    );
 
-  const chip = matchChip(job.match);
   const state = applyState(job, job.my_resumes);
+  const facts: [typeof MapPin, string][] = [
+    [Building2, job.company],
+    [MapPin, openingLocation(job)],
+    ...(job.years ? ([[BriefcaseBusiness, `${job.years}+ yrs`]] as [typeof MapPin, string][]) : []),
+  ];
 
   const apply = async () => {
     if (resumeId === null) return;
@@ -55,92 +71,123 @@ export default function Opening() {
 
   return (
     <>
+      <Link to="/openings" className="mb-3 inline-flex items-center gap-1.5 rounded-sm text-sm font-medium text-muted hover:text-fg hover:no-underline">
+        <ArrowLeft className="size-4" aria-hidden />
+        Job openings
+      </Link>
       <PageHeader
         title={job.role}
-        description={[job.company, openingLocation(job), job.years ? `${job.years}+ yrs` : ""].filter(Boolean).join(" · ")}
-        actions={
-          <Link className="btn out" to="/openings">
-            ← Job openings
-          </Link>
+        description={
+          <span className="flex flex-wrap gap-x-4 gap-y-1">
+            {facts.map(([Icon, text]) => (
+              <span key={text} className="inline-flex items-center gap-1.5">
+                <Icon className="size-4 shrink-0" aria-hidden />
+                {text}
+              </span>
+            ))}
+          </span>
         }
       />
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,320px)", gap: 18 }} className="rvw">
-        <div className="card pad" style={{ minWidth: 0 }}>
-          <h2 className="ch">Job description</h2>
-          <p className="cd">
-            Posted {fmtD(job.updated_at)}
-            {job.expiry_date ? ` · Open until ${fmtD(job.expiry_date)}` : ""}
-          </p>
-          {job.skills.length > 0 && (
-            <div className="row" style={{ gap: 6, margin: "10px 0" }}>
-              {job.skills.map((s) => (
-                <span key={s} className="badge">
-                  {s}
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <Card className="min-w-0">
+          <CardHeader>
+            <CardTitle>Job description</CardTitle>
+            <CardDescription className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <span className="inline-flex items-center gap-1.5">
+                <CalendarDays className="size-4" aria-hidden />
+                Posted {fmtD(job.updated_at)}
+              </span>
+              {job.expiry_date && (
+                <span className="inline-flex items-center gap-1.5">
+                  <CalendarClock className="size-4" aria-hidden />
+                  Open until {fmtD(job.expiry_date)}
                 </span>
-              ))}
-            </div>
-          )}
-          <div className="entry small" style={{ marginTop: 12, whiteSpace: "pre-wrap", lineHeight: 1.7 }}>
-            {job.jd_text}
-          </div>
-        </div>
-        <div className="stack" style={{ gap: 18 }}>
-          <div className="card pad">
-            <h2 className="ch">Your match</h2>
-            {job.match === null || !chip ? (
-              <p className="cd">Build a resume to see how well you match this job.</p>
-            ) : (
-              <div className="row" style={{ gap: 12, marginTop: 10 }}>
-                <FitRing score={job.match} caption="match" />
-                <div>
-                  <span className={`badge ${chip.cls}`}>{chip.text}</span>
-                  <div className="xs muted" style={{ marginTop: 6 }}>
-                    Against "{job.my_resumes[0]?.title}", scored the way the employer's Talent Match scores it.
+              )}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-5">
+            {job.skills.length > 0 && (
+              <div className="flex flex-wrap gap-1.5" aria-label="Skills">
+                {job.skills.map((s) => (
+                  <Badge key={s} tone="lavender">
+                    {s}
+                  </Badge>
+                ))}
+              </div>
+            )}
+            <div className="whitespace-pre-wrap break-words border-t border-line pt-5 text-sm leading-relaxed text-body">{job.jd_text}</div>
+          </CardContent>
+        </Card>
+
+        <aside className="flex flex-col gap-4 lg:sticky lg:top-[4.5rem]" aria-label="Apply">
+          <Card>
+            <CardHeader>
+              <CardTitle>Apply</CardTitle>
+              {state === "ready" && !sent && (
+                <CardDescription>The employer gets this resume as text, with the name and email written on it. Applying shares it with them.</CardDescription>
+              )}
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {sent && (
+                <div role="status" className="flex items-start gap-2 rounded-lg bg-success-soft p-3 text-sm text-success-fg">
+                  <CircleCheck className="mt-0.5 size-4 shrink-0" aria-hidden />
+                  <span>
+                    Application sent. Your resume is now with {isConfidential(job) ? "the employer" : job.company}.{" "}
+                    <Link to="/openings?tab=applied" className="font-semibold text-success-fg underline">
+                      See my applications
+                    </Link>
+                  </span>
+                </div>
+              )}
+              {state === "applied" && !sent && (
+                <div className="space-y-2 text-sm text-muted">
+                  <StatusChip tone="success">Applied</StatusChip>
+                  <p>
+                    You've applied to this job. <Link to="/openings?tab=applied">See my applications</Link>
+                  </p>
+                </div>
+              )}
+              {state === "no-resume" && (
+                <div className="space-y-3 text-sm text-muted">
+                  <p>You need a resume to apply. Build one in the Resume builder, then come back to apply.</p>
+                  <Link to="/resumes/new" className={buttonVariants({ className: "w-full" })}>
+                    Build one in the Resume builder
+                  </Link>
+                </div>
+              )}
+              {state === "ready" && (
+                <>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="apply-resume">Resume to send</Label>
+                    <Select id="apply-resume" value={resumeId ?? ""} onChange={(e) => setResumeId(Number(e.target.value))}>
+                      {job.my_resumes.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.title}
+                        </option>
+                      ))}
+                    </Select>
                   </div>
-                </div>
-              </div>
+                  <Button className="w-full" loading={busy} disabled={resumeId === null} onClick={() => void apply()}>
+                    {!busy && <Send aria-hidden />}
+                    {busy ? "Applying…" : "Apply"}
+                  </Button>
+                </>
+              )}
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader>
+              <CardTitle>Your match</CardTitle>
+              {job.match === null && <CardDescription>Build a resume to see how well you match this job.</CardDescription>}
+            </CardHeader>
+            {job.match !== null && (
+              <CardContent className="space-y-3">
+                <MatchMeter match={job.match} />
+                <p className="text-xs text-muted">Against "{job.my_resumes[0]?.title}", scored the way the employer's Talent Match scores it.</p>
+              </CardContent>
             )}
-          </div>
-          <div className="card pad">
-            <h2 className="ch">Apply</h2>
-            {sent && (
-              <div className="cyanbox" role="status" style={{ marginTop: 10 }}>
-                ✓ Application sent. Your resume is now with {isConfidential(job) ? "the employer" : job.company}.{" "}
-                <Link to="/openings?tab=applied">See my applications</Link>
-              </div>
-            )}
-            {state === "applied" && !sent && (
-              <p className="cd">
-                <span className="badge b-good">✓ Applied</span> You've applied to this job. <Link to="/openings?tab=applied">See my applications</Link>
-              </p>
-            )}
-            {state === "no-resume" && (
-              <p className="cd">
-                You need a resume to apply. <Link to="/resumes/new">Build one in the Resume builder</Link>, then come back to apply.
-              </p>
-            )}
-            {state === "ready" && (
-              <>
-                <p className="cd">The employer gets this resume as text, with the name and email written on it. Applying shares it with them.</p>
-                <div className="fld" style={{ marginTop: 10 }}>
-                  <label className="lbl" htmlFor="apply-resume">
-                    Resume to send
-                  </label>
-                  <select className="sel" id="apply-resume" value={resumeId ?? ""} onChange={(e) => setResumeId(Number(e.target.value))}>
-                    {job.my_resumes.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {r.title}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <button type="button" className="btn cyan" style={{ marginTop: 12 }} disabled={busy || resumeId === null} onClick={() => void apply()}>
-                  {busy ? "Applying…" : "Apply"}
-                </button>
-              </>
-            )}
-          </div>
-        </div>
+          </Card>
+        </aside>
       </div>
     </>
   );

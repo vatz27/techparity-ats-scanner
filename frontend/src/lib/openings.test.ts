@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { APPLICATION_STATUS_CLASS, CONFIDENTIAL_COMPANY, applyState, isConfidential, matchChip, openingLocation, openingsQuery } from "./openings";
+import { CONFIDENTIAL_COMPANY, applyState, isConfidential, matchChip, openingLocation, openingsQuery } from "./openings";
 
 describe("company display", () => {
   it("knows a hidden company", () => {
@@ -27,11 +27,11 @@ describe("match chip", () => {
     expect(matchChip(null)).toBeNull();
   });
   it("names the band with the score", () => {
-    expect(matchChip(85)).toEqual({ text: "85% · Excellent match", cls: "b-good" });
-    expect(matchChip(70)).toEqual({ text: "70% · Good match", cls: "b-indigo" });
-    expect(matchChip(55)).toEqual({ text: "55% · Fair match", cls: "b-fair" });
-    expect(matchChip(47)).toEqual({ text: "47% · Fair match", cls: "" });
-    expect(matchChip(20)).toEqual({ text: "20% · Low match", cls: "" });
+    expect(matchChip(85)).toEqual({ text: "85% · Excellent match", tone: "success" });
+    expect(matchChip(70)).toEqual({ text: "70% · Good match", tone: "primary" });
+    expect(matchChip(55)).toEqual({ text: "55% · Fair match", tone: "warning" });
+    expect(matchChip(47)).toEqual({ text: "47% · Fair match", tone: "warning" });
+    expect(matchChip(20)).toEqual({ text: "20% · Low match", tone: "neutral" });
   });
 });
 
@@ -44,10 +44,5 @@ describe("applied state", () => {
   it("needs a resume to apply", () => {
     expect(applyState({ applied: false }, [])).toBe("no-resume");
     expect(applyState({ applied: false }, [resume])).toBe("ready");
-  });
-  it("marks closed and expired jobs apart from open ones", () => {
-    expect(APPLICATION_STATUS_CLASS.Open).toBe("b-good");
-    expect(APPLICATION_STATUS_CLASS.Expired).toBe("b-fair");
-    expect(APPLICATION_STATUS_CLASS.Closed).toBe("");
   });
 });

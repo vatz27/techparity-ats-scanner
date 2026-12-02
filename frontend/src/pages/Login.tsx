@@ -1,9 +1,9 @@
-import { AlertTriangle, KeyRound, Loader2, RefreshCw } from "lucide-react";
+import { AlertTriangle, KeyRound, Loader2, LockKeyhole, LogIn, RefreshCw } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
-import { Button } from "@/components/ui/button";
+import { Button, focusRing } from "@/components/ui/button";
 import { Card, Input, Label, Skeleton } from "@/components/ui/primitives";
 import { errorMessage, safeNext, signInUrl } from "@/lib/api";
 import { DEMO } from "@/lib/demo";
@@ -59,8 +59,8 @@ function ProviderButton({ provider, next }: { provider: AuthProvider; next: stri
       aria-busy={leaving || undefined}
       className={
         google
-          ? "flex h-12 w-full items-center justify-center gap-3 rounded-md border border-[#747775] bg-white px-4 text-sm font-medium text-[#1f1f1f] shadow-sm transition-colors hover:bg-[#f2f2f2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-70"
-          : "flex h-12 w-full items-center justify-center gap-3 rounded-md border border-border bg-slate-800/70 px-4 text-sm font-semibold text-slate-100 transition-colors hover:bg-slate-700/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-70"
+          ? `flex h-11 w-full items-center justify-center gap-3 rounded-full border border-[#747775] bg-white px-4 text-sm font-medium text-[#1f1f1f] shadow-card transition-colors hover:bg-[#f2f2f2] disabled:opacity-70 ${focusRing}`
+          : `flex h-11 w-full items-center justify-center gap-3 rounded-full border border-line-strong bg-surface px-4 text-sm font-semibold text-fg transition-colors hover:bg-subtle disabled:opacity-70 ${focusRing}`
       }
     >
       {leaving ? <Loader2 className="size-5 animate-spin" aria-hidden /> : google ? <GoogleMark /> : <KeyRound className="size-5" aria-hidden />}
@@ -96,14 +96,14 @@ function DevLoginForm({ onSignIn }: { onSignIn: (email: string, name: string) =>
 
   return (
     <section aria-labelledby="dev-login-heading" className="space-y-4">
-      <div className="relative text-center text-xs uppercase tracking-wide text-amber-300">
-        <span id="dev-login-heading" className="relative z-10 bg-slate-900 px-2">
+      <div className="relative text-center text-xs font-medium text-warning-fg">
+        <span id="dev-login-heading" className="relative z-10 bg-surface px-2">
           Dev login (local only)
         </span>
-        <span className="absolute inset-x-0 top-1/2 h-px bg-slate-800" aria-hidden />
+        <span className="absolute inset-x-0 top-1/2 h-px bg-line" aria-hidden />
       </div>
-      <form className="space-y-3 rounded-md border border-dashed border-amber-800/70 bg-amber-950/10 p-4" onSubmit={submit} noValidate>
-        <p className="text-xs text-slate-400">For local development and QA. The API only accepts it when dev login is turned on.</p>
+      <form className="space-y-3 rounded-lg border border-dashed border-warning/40 bg-warning-soft/40 p-4" onSubmit={submit} noValidate>
+        <p className="text-xs text-muted">For local development and QA. The API only accepts it when dev login is turned on.</p>
         <div className="space-y-1.5">
           <Label htmlFor="dev-email">Email</Label>
           <Input id="dev-email" type="email" autoComplete="off" value={email} aria-invalid={!!error} onChange={(e) => setEmail(e.target.value)} />
@@ -113,13 +113,13 @@ function DevLoginForm({ onSignIn }: { onSignIn: (email: string, name: string) =>
           <Input id="dev-name" autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} />
         </div>
         {DEMO && (
-          <div className="flex flex-wrap gap-1.5" aria-label="Seeded demo accounts">
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Seeded demo accounts">
             {DEMO.accounts.map((account) => (
               <button
                 key={account.email}
                 type="button"
                 title={`${account.role}. ${account.state}`}
-                className="rounded border border-slate-700 px-2 py-1 font-mono text-[11px] text-slate-300 hover:bg-slate-800"
+                className={`max-w-full truncate rounded-md border border-line-strong bg-surface px-2 py-1 font-mono text-[11px] text-body transition-colors hover:bg-subtle hover:text-fg ${focusRing}`}
                 onClick={() => {
                   setEmail(account.email);
                   setName(account.name);
@@ -131,7 +131,7 @@ function DevLoginForm({ onSignIn }: { onSignIn: (email: string, name: string) =>
           </div>
         )}
         {error && (
-          <p role="alert" className="text-xs text-rose-400">
+          <p role="alert" className="text-xs text-danger-fg">
             {error}
           </p>
         )}
@@ -147,7 +147,7 @@ function Providers({ state, next, onRetry }: { state: ProvidersState; next: stri
   if (state.status === "loading") return <Skeleton className="h-12 w-full" aria-label="Loading sign-in options" />;
   if (state.status === "error")
     return (
-      <div className="space-y-3 rounded-md border border-slate-800 bg-slate-950/40 p-4 text-sm text-slate-300">
+      <div className="space-y-3 rounded-lg border border-line bg-subtle p-4 text-sm text-body">
         <p>{state.message}</p>
         <Button variant="secondary" size="sm" onClick={onRetry}>
           <RefreshCw aria-hidden />
@@ -157,9 +157,9 @@ function Providers({ state, next, onRetry }: { state: ProvidersState; next: stri
     );
   if (state.data.providers.length === 0)
     return (
-      <div className="space-y-1 rounded-md border border-slate-800 bg-slate-950/40 p-4 text-sm">
-        <p className="font-semibold text-white">Sign-in isn't set up yet</p>
-        <p className="text-slate-400">
+      <div className="space-y-1 rounded-lg border border-line bg-subtle p-4 text-sm">
+        <p className="font-semibold text-fg">Sign-in isn't set up yet</p>
+        <p className="text-muted">
           No sign-in provider is configured on this server. An administrator needs to add the Google sign-in credentials to the
           API's settings, then reload this page.
         </p>
@@ -199,20 +199,28 @@ export interface LoginViewProps {
 export function LoginView({ providers, error, next, onRetry, onDevSignIn }: LoginViewProps) {
   const message = signInErrorMessage(error);
   return (
-    <div className="mx-auto max-w-md py-8">
-      <Card className="space-y-6 bg-slate-900/70 p-8">
-        <div className="space-y-1 text-center">
-          <h1 className="text-2xl font-bold text-white">Sign in to TechParity</h1>
-          <p className="text-sm text-slate-400">New here? Continuing creates your account, with a free trial to start.</p>
+    <div className="mx-auto max-w-md py-6 sm:py-12">
+      <Card className="space-y-6 p-6 shadow-pop sm:p-8">
+        <div className="flex flex-col items-center gap-3 text-center">
+          <span aria-hidden className="flex size-11 items-center justify-center rounded-xl bg-primary-soft text-primary-soft-fg [&_svg]:size-5">
+            <LogIn />
+          </span>
+          <div className="space-y-1">
+            <h1 className="text-2xl font-semibold tracking-tight text-fg">Sign in to TechParity</h1>
+            <p className="text-sm text-muted">New here? Continuing creates your account, with a free trial to start.</p>
+          </div>
         </div>
         {message && (
-          <p role="alert" className="flex items-start gap-2 rounded-md border border-rose-900 bg-rose-950/50 px-3 py-2 text-sm text-rose-300">
+          <p role="alert" className="flex items-start gap-2 rounded-lg border border-danger/25 bg-danger-soft px-3 py-2 text-sm text-danger-fg">
             <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
             {message}
           </p>
         )}
         <Providers state={providers} next={next} onRetry={onRetry} />
-        <p className="text-center text-xs text-slate-500">We only read your name, email address and profile photo.</p>
+        <p className="flex items-center justify-center gap-1.5 text-center text-xs text-muted">
+          <LockKeyhole className="size-3.5 shrink-0" aria-hidden />
+          We only read your name, email address and profile photo.
+        </p>
         {providers.status === "ready" && providers.data.dev_login && <DevLoginForm onSignIn={onDevSignIn} />}
       </Card>
     </div>

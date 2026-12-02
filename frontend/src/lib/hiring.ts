@@ -1,6 +1,22 @@
 /** Hiring hub helpers (employer side). Pure functions only, so they are easy to test. */
+import type { BadgeTone } from "@/components/ui/primitives";
+
 import type { EmailOut, HiringJob, HiringSuggestion, JobStatus, SuggestedProfile } from "./hiringTypes";
 import { blindLabel, displayName } from "./talent";
+import type { CandidateStatus } from "./talentTypes";
+
+// ---------- Presentation ----------
+
+/** StatusChip tone per candidate status (pool table, ranked rows, drawer). */
+export const CANDIDATE_STATUS_TONE: Record<CandidateStatus, BadgeTone> = {
+  new: "neutral",
+  applied: "info",
+  shortlisted: "primary",
+  contacted: "peach",
+  interviewing: "butter",
+  rejected: "danger",
+  hired: "success",
+};
 
 // ---------- "My jobs" grid columns ----------
 

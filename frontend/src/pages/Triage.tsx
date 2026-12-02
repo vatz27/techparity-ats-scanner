@@ -1,4 +1,4 @@
-import { ClipboardCopy, ListChecks, Plus, X } from "lucide-react";
+import { ClipboardCopy, ExternalLink, ListChecks, Plus, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
@@ -7,7 +7,21 @@ import { PageHeader } from "@/components/Layout";
 import { ScanLockedNote, useCanScan } from "@/components/resume/access";
 import { ScoreBadge } from "@/components/ScoreBadge";
 import { Button } from "@/components/ui/button";
-import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Label, Textarea } from "@/components/ui/primitives";
+import { Tooltip } from "@/components/ui/icon-action";
+import {
+  Badge,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  Input,
+  Label,
+  Select,
+  StatusChip,
+  Textarea,
+  type BadgeTone,
+} from "@/components/ui/primitives";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { ApiError, api, errorMessage } from "@/lib/api";
 import { normalize, toPlainText } from "@/lib/resumeData";
@@ -21,11 +35,11 @@ import { useAudits } from "@/store/audits";
 const MIN_TEXT = 30;
 const MAX_TEXT = 60_000;
 
-const VERDICT_TONE: Record<TriageVerdict, "good" | "indigo" | "fair" | "poor"> = {
-  "Apply now": "good",
-  "Tailor first": "indigo",
-  Stretch: "fair",
-  Skip: "poor",
+const VERDICT_TONE: Record<TriageVerdict, BadgeTone> = {
+  "Apply now": "success",
+  "Tailor first": "primary",
+  Stretch: "warning",
+  Skip: "danger",
 };
 
 interface Job {
@@ -53,10 +67,22 @@ function YearsChip({ result }: { result: TriageResult }) {
   const text = yearsChip(y);
   if (!text) return null;
   return (
-    <Badge tone={y?.verdict === "short" ? "poor" : y?.verdict ? "good" : "neutral"} title="Relevant years against the years the job asks for">
+    <Badge tone={y?.verdict === "short" ? "danger" : y?.verdict ? "success" : "neutral"} title="Relevant years against the years the job asks for">
       {text}
     </Badge>
   );
+}
+
+/** A row still waiting, scanning, or failed: a status chip, with the error beside it. */
+function RowState({ row }: { row: Row }) {
+  if (row.state === "error")
+    return (
+      <span className="flex flex-wrap items-center gap-2">
+        <StatusChip tone="danger">Failed</StatusChip>
+        <span className="text-sm text-danger-fg">{row.error}</span>
+      </span>
+    );
+  return <StatusChip tone={row.state === "running" ? "info" : "neutral"}>{row.state === "running" ? "Scanning…" : "Queued"}</StatusChip>;
 }
 
 const isDone = (row: Row): row is Row & { result: TriageResult } => row.state === "done" && !!row.result;
@@ -261,9 +287,8 @@ export default function Triage() {
               <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
                 <div className="space-y-1.5">
                   <Label htmlFor="triage-audit">Resume</Label>
-                  <select
+                  <Select
                     id="triage-audit"
-                    className="h-10 w-full rounded-md border border-input bg-slate-950/70 px-3 text-sm text-slate-100"
                     value={pick}
                     onChange={(e) => setPick(e.target.value)}
                     disabled={!summaries.length && !builderResumes?.length}
@@ -286,23 +311,24 @@ export default function Triage() {
                         ))}
                       </optgroup>
                     )}
-                  </select>
+                  </Select>
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="triage-version">Version</Label>
-                  <select
+                  <Select
                     id="triage-version"
-                    className="h-10 w-full rounded-md border border-input bg-slate-950/70 px-3 text-sm text-slate-100"
+                    className="sm:w-32"
                     value={versionLabel}
                     onChange={(e) => setVersionLabel(e.target.value)}
                     disabled={!audit || builderId !== null}
                   >
+                    {!audit && <option value="">{builderId !== null ? "Latest" : "–"}</option>}
                     {audit?.versions.map((v) => (
                       <option key={v.label} value={v.label}>
                         {v.label}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
               </div>
             ) : (
@@ -321,13 +347,15 @@ export default function Triage() {
           </CardHeader>
           <CardContent className="space-y-4">
             {jobs.map((job, i) => (
-              <div key={job.key} className="space-y-2 rounded-md border border-slate-800 p-3">
+              <div key={job.key} className="space-y-2 rounded-lg border border-line bg-canvas p-3">
                 <div className="flex items-center gap-2">
                   <Input aria-label={`Job ${i + 1} title`} placeholder={`Job ${i + 1} title (optional)`} value={job.title} maxLength={200} onChange={(e) => setJob(job.key, { title: e.target.value })} />
                   {jobs.length > 1 && (
-                    <Button variant="ghost" size="icon" aria-label={`Remove job ${i + 1}`} onClick={() => setJobs((all) => all.filter((j) => j.key !== job.key))}>
-                      <X />
-                    </Button>
+                    <Tooltip label="Remove job" align="end">
+                      <Button variant="ghost" size="icon" aria-label={`Remove job ${i + 1}`} onClick={() => setJobs((all) => all.filter((j) => j.key !== job.key))}>
+                        <X aria-hidden />
+                      </Button>
+                    </Tooltip>
                   )}
                 </div>
                 <Textarea aria-label={`Job ${i + 1} description`} rows={4} placeholder="Paste the job description…" value={job.jd} onChange={(e) => setJob(job.key, { jd: e.target.value })} />
@@ -346,61 +374,67 @@ export default function Triage() {
           {!running && <ListChecks aria-hidden />}
           {running ? `Triaging ${finished} of ${rows.length}…` : `Triage ${filled.length || ""} ${filled.length === 1 ? "job" : "jobs"}`}
         </Button>
-        {!canScan && <ScanLockedNote className="text-sm text-slate-400 [&_a]:font-semibold [&_a]:text-indigo-300" />}
-        {problem && <p className="text-sm text-slate-400">{problem}</p>}
+        {!canScan && <ScanLockedNote className="text-sm text-muted [&_a]:font-semibold [&_a]:text-link" />}
+        {problem && <p className="text-sm text-muted">{problem}</p>}
       </div>
 
       {rows.length > 0 && (
         <Card className="mt-6 overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
-            <h2 className="font-semibold text-white">Ranked jobs</h2>
-            <Button variant="secondary" size="sm" disabled={!results.length} onClick={copyCsv}>
-              <ClipboardCopy aria-hidden />
-              Copy as CSV
-            </Button>
-          </div>
+          <CardHeader
+            className="border-b border-line"
+            actions={
+              <Button variant="secondary" size="sm" disabled={!results.length} onClick={copyCsv}>
+                <ClipboardCopy aria-hidden />
+                Copy as CSV
+              </Button>
+            }
+          >
+            <CardTitle>Ranked jobs</CardTitle>
+            <CardDescription>
+              {running ? `Scanned ${finished} of ${rows.length}.` : `${results.length} of ${rows.length} scanned.`} Best verdict first.
+            </CardDescription>
+          </CardHeader>
           {gaps.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 border-b border-border px-5 py-3 text-sm">
-              <span className="font-semibold text-slate-300">Common gaps across these jobs:</span>
+            <div className="flex flex-wrap items-center gap-2 border-b border-line bg-canvas px-5 py-3 text-sm">
+              <span className="font-semibold text-fg">Common gaps across these jobs:</span>
               {gaps.map((gap) => (
-                <Badge key={gap.label} tone="poor">
+                <Badge key={gap.label} tone="danger">
                   {gap.label}: missing in {gap.count} of {results.length}
                 </Badge>
               ))}
             </div>
           )}
           {/* Below md the 8-column table is too wide, so each job is a stacked card. */}
-          <ul className="divide-y divide-border md:hidden" aria-live="polite" aria-label="Jobs ranked by verdict">
+          <ul className="divide-y divide-line md:hidden" aria-live="polite" aria-label="Jobs ranked by verdict">
             {ranked.map((row) => (
               <li key={row.number} className="space-y-2 px-5 py-4">
-                <p className="font-medium text-white">{jobTitle(row)}</p>
+                <p className="font-semibold text-fg">{jobTitle(row)}</p>
                 {row.result ? (
                   <>
                     <div className="flex flex-wrap items-center gap-2">
-                      <Badge tone={VERDICT_TONE[row.result.verdict]}>{row.result.verdict}</Badge>
+                      <StatusChip tone={VERDICT_TONE[row.result.verdict]}>{row.result.verdict}</StatusChip>
                       <YearsChip result={row.result} />
                     </div>
-                    <p className="text-xs text-slate-400">{row.result.why}</p>
-                    <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
-                      <dt className="text-slate-400">Recruiter view</dt>
+                    <p className="text-xs text-muted">{row.result.why}</p>
+                    <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-sm">
+                      <dt className="text-muted">Recruiter view</dt>
                       <dd><ScoreBadge value={row.result.recruiter} /></dd>
-                      <dt className="text-slate-400">ATS view</dt>
+                      <dt className="text-muted">ATS view</dt>
                       <dd><ScoreBadge value={row.result.ats} /></dd>
-                      <dt className="text-slate-400">Must-haves</dt>
-                      <dd>{row.result.must_met}/{row.result.must_total}</dd>
-                      <dt className="text-slate-400">Domain fit</dt>
-                      <dd className="capitalize">{row.result.domain_fit}</dd>
-                      <dt className="text-slate-400">Wording risks</dt>
-                      <dd>{row.result.wording_risk_count}</dd>
+                      <dt className="text-muted">Must-haves</dt>
+                      <dd className="tabular-nums text-fg">{row.result.must_met}/{row.result.must_total}</dd>
+                      <dt className="text-muted">Domain fit</dt>
+                      <dd className="capitalize text-fg">{row.result.domain_fit}</dd>
+                      <dt className="text-muted">Wording risks</dt>
+                      <dd className="tabular-nums text-fg">{row.result.wording_risk_count}</dd>
                     </dl>
-                    <Button variant="link" size="sm" loading={opening === row.number} disabled={opening !== null} onClick={() => openAudit(row)}>
+                    <Button variant="secondary" size="sm" loading={opening === row.number} disabled={opening !== null} onClick={() => openAudit(row)}>
+                      {opening !== row.number && <ExternalLink aria-hidden />}
                       Open full audit<span className="sr-only">: {jobTitle(row)}</span>
                     </Button>
                   </>
                 ) : (
-                  <p className={row.state === "error" ? "text-sm text-rose-300" : "text-sm text-slate-400"}>
-                    {row.state === "error" ? row.error : row.state === "running" ? "Scanning…" : "Queued"}
-                  </p>
+                  <RowState row={row} />
                 )}
               </li>
             ))}
@@ -422,15 +456,15 @@ export default function Triage() {
             <TBody aria-live="polite">
               {ranked.map((row) => (
                 <TR key={row.number}>
-                  <TD className="font-medium text-white">{jobTitle(row)}</TD>
+                  <TD className="min-w-[8rem] font-semibold text-fg">{jobTitle(row)}</TD>
                   {row.result ? (
                     <>
                       <TD className="min-w-[16rem]">
                         <div className="flex flex-wrap items-center gap-2">
-                          <Badge tone={VERDICT_TONE[row.result.verdict]}>{row.result.verdict}</Badge>
+                          <StatusChip tone={VERDICT_TONE[row.result.verdict]}>{row.result.verdict}</StatusChip>
                           <YearsChip result={row.result} />
                         </div>
-                        <p className="mt-1 text-xs text-slate-400">{row.result.why}</p>
+                        <p className="mt-1 text-xs text-muted">{row.result.why}</p>
                       </TD>
                       <TD>
                         <ScoreBadge value={row.result.recruiter} />
@@ -444,14 +478,15 @@ export default function Triage() {
                       <TD className="capitalize">{row.result.domain_fit}</TD>
                       <TD>{row.result.wording_risk_count}</TD>
                       <TD className="text-right">
-                        <Button variant="link" size="sm" loading={opening === row.number} disabled={opening !== null} onClick={() => openAudit(row)}>
+                        <Button variant="secondary" size="sm" loading={opening === row.number} disabled={opening !== null} onClick={() => openAudit(row)}>
+                          {opening !== row.number && <ExternalLink aria-hidden />}
                           Open full audit<span className="sr-only">: {jobTitle(row)}</span>
                         </Button>
                       </TD>
                     </>
                   ) : (
-                    <TD colSpan={7} className={row.state === "error" ? "text-rose-300" : "text-slate-400"}>
-                      {row.state === "error" ? row.error : row.state === "running" ? "Scanning…" : "Queued"}
+                    <TD colSpan={7}>
+                      <RowState row={row} />
                     </TD>
                   )}
                 </TR>

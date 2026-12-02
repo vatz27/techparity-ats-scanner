@@ -1,14 +1,20 @@
-import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { AlertTriangle, Eye, Pencil, Trash2, UserPlus } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/Layout";
 import { CountryCodeSelect } from "@/components/PhoneFields";
-import { Modal, fmtD } from "@/components/pv";
-import { ACCESS_LABEL, dateInputValue, endOfDayIso, phoneText } from "@/lib/account";
+import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
+import { IconAction } from "@/components/ui/icon-action";
+import { FilterBar, Pagination } from "@/components/ui/page";
+import { Badge, Card, CardDescription, CardHeader, CardTitle, Checkbox, Input, Label, SearchInput, Select, StatusChip } from "@/components/ui/primitives";
+import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
+import { ACCESS_LABEL, ACCESS_TONE, dateInputValue, endOfDayIso, phoneText } from "@/lib/account";
 import { ApiError, errorMessage } from "@/lib/api";
-import { SIDES_REQUIRED_MESSAGE, sidesError, userSides } from "@/lib/sides";
+import { SIDE_LABEL, SIDES_REQUIRED_MESSAGE, sidesError, userSides } from "@/lib/sides";
 import type { AdminUser, AdminUserCreate, AdminUserInput } from "@/lib/types";
+import { formatDate } from "@/lib/utils";
 import { useAuth } from "@/store/auth";
 
 interface UserForm {
@@ -107,22 +113,49 @@ export function userFormProblem(form: UserForm, creating: boolean): string | nul
 
 export const GOOGLE_EMAIL_LOCKED = "This account signs in with Google, so its email can't be changed here.";
 
-/** Preview sideBadges(). */
+const PAGE_SIZE = 10;
+type AccessKey = AdminUser["access"];
+const ACCESS_FILTERS = Object.keys(ACCESS_LABEL) as AccessKey[];
+
+/** Accounts matching the access filter ("" = all) and the search text (name or email). */
+export function filterUsers(users: AdminUser[], accessFilter: string, query: string): AdminUser[] {
+  const q = query.trim().toLowerCase();
+  return users.filter((u) => (!accessFilter || u.access === accessFilter) && (!q || `${u.name} ${u.email}`.toLowerCase().includes(q)));
+}
+
 function SideBadges({ u }: { u: Parameters<typeof userSides>[0] }) {
   return (
-    <>
+    <div className="flex flex-wrap gap-1">
       {userSides(u).map((s) => (
-        <span key={s} className={`badge ${s === "seeker" ? "b-indigo" : "b-cyan"}`} style={{ margin: "0 4px 4px 0" }}>
-          {s === "seeker" ? "Job seeker" : "Employer"}
-        </span>
+        <Badge key={s} tone={s === "seeker" ? "lavender" : "mint"}>
+          {SIDE_LABEL[s]}
+        </Badge>
       ))}
-    </>
+    </div>
   );
 }
 
-const YesNo = ({ on }: { on: boolean }) => <span className={`badge ${on ? "b-good" : ""}`}>{on ? "Yes" : "No"}</span>;
+const YesNo = ({ on }: { on: boolean }) => <Badge tone={on ? "success" : "neutral"}>{on ? "Yes" : "No"}</Badge>;
 
-/** Port of the preview's userModal(): add or edit a user, including "Uses TechParity as". */
+/** One access switch: a checkbox with its name and what it does, in a bordered row. */
+function AccessOption({ label, hint, checked, disabled, onChange }: { label: string; hint: ReactNode; checked: boolean; disabled?: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <Checkbox
+      className="w-full items-start rounded-lg border border-line p-3 has-[:checked]:border-primary/40 has-[:checked]:bg-primary-soft/40 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60 [&>input]:mt-0.5"
+      checked={checked}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.checked)}
+      label={
+        <span className="min-w-0">
+          <span className="block font-medium text-fg">{label}</span>
+          <span className="block text-xs text-muted">{hint}</span>
+        </span>
+      }
+    />
+  );
+}
+
+/** Add or edit a user, including "Uses TechParity as". */
 function UserModal({ user, isMe, onClose }: { user: AdminUser | "new"; isMe: boolean; onClose: () => void }) {
   const { createUser, updateUser } = useAuth();
   const isNew = user === "new";
@@ -130,6 +163,12 @@ function UserModal({ user, isMe, onClose }: { user: AdminUser | "new"; isMe: boo
   const [err, setErr] = useState("");
   const [saving, setSaving] = useState(false);
   const set = (patch: Partial<UserForm>) => setF((x) => ({ ...x, ...patch }));
+  const errRef = useRef<HTMLParagraphElement>(null);
+
+  // The dialog body scrolls; bring a new error into view (it sits above the fields).
+  useEffect(() => {
+    if (err) errRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [err]);
 
   const save = async () => {
     const problem = userFormProblem(f, isNew);
@@ -161,112 +200,110 @@ function UserModal({ user, isMe, onClose }: { user: AdminUser | "new"; isMe: boo
   ];
 
   return (
-    <Modal open onClose={onClose}>
-      <h3>{isNew ? "Invite by email" : `Edit ${user.name}`}</h3>
-      <p className="cd">
-        {isNew
+    <Dialog
+      open
+      onClose={onClose}
+      title={isNew ? "Invite by email" : `Edit ${user.name}`}
+      description={
+        isNew
           ? "Adds the account now. They sign in with Google using this email; leave the expiry blank for the standard free trial."
-          : "Changes apply immediately, including to sessions that are already open."}
-      </p>
-      <div className="g2" style={{ marginTop: 14 }}>
-        <div className="fld">
-          <label className="lbl" htmlFor="u-n">
-            Name {isNew && "(optional)"}
-          </label>
-          <input className="inp" id="u-n" value={f.name} placeholder={isNew ? "Filled from Google if blank" : undefined} onChange={(e) => set({ name: e.target.value })} />
-        </div>
-        <div className="fld">
-          <label className="lbl" htmlFor="u-e">
-            Email
-          </label>
-          <input className="inp" id="u-e" type="email" value={f.email} onChange={(e) => set({ email: e.target.value })} />
-        </div>
-        <div className="fld">
-          <label className="lbl" htmlFor="u-r">
-            Target role
-          </label>
-          <input className="inp" id="u-r" value={f.target_role} onChange={(e) => set({ target_role: e.target.value })} />
-        </div>
-        <div className="fld">
-          <label className="lbl" htmlFor="u-ph">
-            Contact number
-          </label>
-          <div className="row" style={{ gap: 6, flexWrap: "nowrap" }}>
-            <CountryCodeSelect
-              aria-label="Country code"
-              className="sel"
-              style={{ width: 120 }}
-              current={isNew ? null : user.phone_country_code}
-              value={f.phone_country_code}
-              onChange={(e) => set({ phone_country_code: e.target.value })}
-            />
-            <input className="inp" id="u-ph" inputMode="tel" value={f.phone} onChange={(e) => set({ phone: e.target.value })} />
+          : "Changes apply immediately, including to sessions that are already open."
+      }
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button loading={saving} onClick={() => void save()}>
+            {isNew ? "Invite user" : "Save changes"}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-5">
+        {err && (
+          <p ref={errRef} role="alert" className="flex items-start gap-2 rounded-lg border border-danger/25 bg-danger-soft px-3 py-2 text-sm text-danger-fg">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
+            {err}
+          </p>
+        )}
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="u-n">
+              Name {isNew && <span className="font-normal text-muted">(optional)</span>}
+            </Label>
+            <Input id="u-n" value={f.name} placeholder={isNew ? "Filled from Google if blank" : undefined} onChange={(e) => set({ name: e.target.value })} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="u-e">Email</Label>
+            <Input id="u-e" type="email" value={f.email} aria-invalid={err === GOOGLE_EMAIL_LOCKED || undefined} onChange={(e) => set({ email: e.target.value })} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="u-r">Target role</Label>
+            <Input id="u-r" value={f.target_role} onChange={(e) => set({ target_role: e.target.value })} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="u-ph">Contact number</Label>
+            <div className="flex gap-2">
+              <CountryCodeSelect
+                aria-label="Country code"
+                className="w-28 shrink-0"
+                current={isNew ? null : user.phone_country_code}
+                value={f.phone_country_code}
+                onChange={(e) => set({ phone_country_code: e.target.value })}
+              />
+              <Input id="u-ph" inputMode="tel" value={f.phone} onChange={(e) => set({ phone: e.target.value })} />
+            </div>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="u-x">Expiry date</Label>
+            <Input id="u-x" type="date" value={f.expiry} onChange={(e) => set({ expiry: e.target.value })} />
           </div>
         </div>
-        <div className="fld">
-          <label className="lbl" htmlFor="u-x">
-            Expiry date
-          </label>
-          <input className="inp" id="u-x" type="date" value={f.expiry} onChange={(e) => set({ expiry: e.target.value })} />
-        </div>
+
+        <fieldset className="space-y-2">
+          <legend className="mb-2 text-sm font-semibold text-fg">Access (admin only)</legend>
+          <div className="grid gap-2 sm:grid-cols-3">
+            {access.map(([k, l, h, dis]) => (
+              <AccessOption key={k} label={l} hint={h} checked={!!f[k]} disabled={dis} onChange={(on) => set({ [k]: on })} />
+            ))}
+          </div>
+        </fieldset>
+
+        <fieldset className="rounded-lg border border-line bg-subtle/60 p-4">
+          <legend className="sr-only">Uses TechParity as</legend>
+          <p aria-hidden className="text-sm font-semibold text-fg">
+            Uses TechParity as
+          </p>
+          <p className="mt-0.5 text-xs text-muted">Choose one or both. The user sees only the side(s) you tick.</p>
+          <div className="mt-3 flex flex-wrap gap-x-6 gap-y-2">
+            <Checkbox
+              label="For job seekers"
+              checked={f.is_admin || f.is_job_seeker}
+              disabled={f.is_admin}
+              onChange={(e) => set({ is_job_seeker: e.target.checked })}
+            />
+            <Checkbox
+              label="For employers"
+              checked={f.is_admin || f.is_recruiter}
+              disabled={f.is_admin}
+              onChange={(e) => set({ is_recruiter: e.target.checked })}
+            />
+          </div>
+          {f.is_admin && <p className="mt-2 text-xs text-muted">Admins always have both.</p>}
+        </fieldset>
+
       </div>
-      <p className="lbl" style={{ marginTop: 16 }}>
-        Access (admin only)
-      </p>
-      <div className="g3">
-        {access.map(([k, l, h, dis]) => (
-          <label key={k} className="entry sw" style={{ alignItems: "flex-start", ...(dis ? { opacity: 0.6 } : {}) }}>
-            <input type="checkbox" checked={!!f[k]} disabled={dis} onChange={(e) => set({ [k]: e.target.checked })} />
-            <span>
-              <b style={{ color: "#fff" }}>{l}</b>
-              <span className="xs muted" style={{ display: "block" }}>
-                {h}
-              </span>
-            </span>
-          </label>
-        ))}
-      </div>
-      <div className="entry" style={{ marginTop: 14 }}>
-        <b style={{ color: "#fff" }}>Uses TechParity as</b>
-        <p className="xs muted" style={{ margin: "2px 0 10px" }}>
-          Choose one or both. The user sees only the side(s) you tick.
-        </p>
-        <div className="row" style={{ gap: 22 }}>
-          <label className="sw">
-            <input type="checkbox" checked={f.is_admin || f.is_job_seeker} disabled={f.is_admin} onChange={(e) => set({ is_job_seeker: e.target.checked })} />
-            For job seekers
-          </label>
-          <label className="sw">
-            <input type="checkbox" checked={f.is_admin || f.is_recruiter} disabled={f.is_admin} onChange={(e) => set({ is_recruiter: e.target.checked })} />
-            For employers
-          </label>
-        </div>
-        <p className="xs muted" style={{ margin: "8px 0 0" }}>
-          {f.is_admin ? "Admins always have both." : ""}
-        </p>
-      </div>
-      {err && (
-        <div className="rosebox" style={{ marginTop: 12 }} role="alert">
-          {err}
-        </div>
-      )}
-      <div className="row end" style={{ marginTop: 16 }}>
-        <button type="button" className="btn out" onClick={onClose}>
-          Cancel
-        </button>
-        <button type="button" className="btn" disabled={saving} onClick={() => void save()}>
-          {isNew ? "Invite user" : "Save changes"}
-        </button>
-      </div>
-    </Modal>
+    </Dialog>
   );
 }
 
-/** Port of the preview's V.users: every account, with add, edit, delete (not admins) and each user's dashboard. */
+/** Every account, with invite, edit, delete (not admins) and each user's dashboard. */
 export default function AdminUsers() {
   const { user: me, users, loadUsers, deleteUser } = useAuth();
-  const navigate = useNavigate();
   const [query, setQuery] = useState("");
+  const [accessFilter, setAccessFilter] = useState("");
+  const [page, setPage] = useState(1);
   const [editing, setEditing] = useState<AdminUser | "new" | null>(null);
   const [deleting, setDeleting] = useState<AdminUser | null>(null);
 
@@ -274,10 +311,11 @@ export default function AdminUsers() {
     loadUsers().catch((e) => toast.error(errorMessage(e)));
   }, [loadUsers]);
 
-  const shown = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return q ? users.filter((u) => `${u.name} ${u.email}`.toLowerCase().includes(q)) : users;
-  }, [users, query]);
+  const shown = useMemo(() => filterUsers(users, accessFilter, query), [users, accessFilter, query]);
+  const pages = Math.max(1, Math.ceil(shown.length / PAGE_SIZE));
+  const current = Math.min(page, pages);
+  const rows = shown.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE);
+  const filtering = !!accessFilter || !!query.trim();
 
   const nonAdmin = users.filter((u) => !u.is_admin);
   const remove = async () => {
@@ -296,113 +334,154 @@ export default function AdminUsers() {
       <PageHeader
         title="User management"
         description={`${users.length} accounts · ${users.filter((u) => u.is_admin).length} admin · ${nonAdmin.filter((u) => userSides(u).includes("seeker")).length} job seekers · ${nonAdmin.filter((u) => userSides(u).includes("employer")).length} employers`}
-        actions={
+      />
+
+      <FilterBar
+        action={
+          <Button onClick={() => setEditing("new")}>
+            <UserPlus aria-hidden />
+            Invite by email
+          </Button>
+        }
+      >
+        <div className="flex items-center gap-2">
+          <Label htmlFor="user-access" className="whitespace-nowrap">
+            Status:
+          </Label>
+          <Select
+            id="user-access"
+            className="flex-1 sm:w-44 sm:flex-none"
+            value={accessFilter}
+            onChange={(e) => {
+              setAccessFilter(e.target.value);
+              setPage(1);
+            }}
+          >
+            <option value="">All statuses</option>
+            {ACCESS_FILTERS.map((a) => (
+              <option key={a} value={a}>
+                {ACCESS_LABEL[a]}
+              </option>
+            ))}
+          </Select>
+        </div>
+        <SearchInput
+          className="w-full sm:w-72"
+          aria-label="Search name or email"
+          placeholder="Search name or email…"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setPage(1);
+          }}
+        />
+      </FilterBar>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Accounts</CardTitle>
+          <CardDescription>
+            Access decides what each person sees: <span className="font-medium text-fg">Job seeker</span> gets the Application Hub and Resume builder,{" "}
+            <span className="font-medium text-fg">Employer</span> gets the Hiring dashboard and Talent Match. With only one, the job seekers / employers switch is
+            hidden. Admins always have both. Use the <Eye className="inline size-3.5 align-[-2px]" aria-hidden /> eye action to open that user's dashboard.
+          </CardDescription>
+        </CardHeader>
+        <Table className="min-w-[900px]">
+          <caption className="sr-only">Accounts</caption>
+          <THead>
+            <tr>
+              <TH>User</TH>
+              <TH>Uses as</TH>
+              <TH>Is active</TH>
+              <TH>Is admin</TH>
+              <TH>Is member</TH>
+              <TH>Status</TH>
+              <TH>Expiry</TH>
+              <TH className="text-right">Actions</TH>
+            </tr>
+          </THead>
+          <TBody>
+            {rows.map((u) => (
+              <TR key={u.id}>
+                <TD>
+                  <div className="font-semibold text-fg">
+                    {u.name}
+                    {u.id === me?.id && <span className="font-normal text-muted"> (you)</span>}
+                  </div>
+                  <div className="font-mono text-xs text-muted">{u.email}</div>
+                  {phoneText(u) && <div className="text-xs text-muted">{phoneText(u)}</div>}
+                </TD>
+                <TD className="min-w-[150px]">
+                  <SideBadges u={u} />
+                </TD>
+                <TD>
+                  <YesNo on={u.is_active} />
+                </TD>
+                <TD>
+                  <YesNo on={u.is_admin} />
+                </TD>
+                <TD>
+                  <YesNo on={!!u.is_member} />
+                </TD>
+                <TD className="whitespace-nowrap">
+                  <StatusChip tone={ACCESS_TONE[u.access]}>{ACCESS_LABEL[u.access]}</StatusChip>
+                </TD>
+                <TD className="whitespace-nowrap text-muted">
+                  {u.access === "admin" || u.access === "member" ? "No limit" : u.expiry_date ? formatDate(u.expiry_date) : "—"}
+                </TD>
+                <TD>
+                  <div className="flex flex-nowrap items-center justify-end gap-0.5">
+                    <IconAction to={`/admin/users/${u.id}`} label={`View ${u.name}'s dashboard`} tone="primary" icon={<Eye aria-hidden />} />
+                    <IconAction onClick={() => setEditing(u)} label={`Edit ${u.name}`} icon={<Pencil aria-hidden />} />
+                    <IconAction
+                      onClick={() => setDeleting(u)}
+                      disabled={u.is_admin}
+                      label={u.is_admin ? "Admin accounts can't be deleted" : `Delete ${u.name}`}
+                      tone="danger"
+                      align="end"
+                      icon={<Trash2 aria-hidden />}
+                    />
+                  </div>
+                </TD>
+              </TR>
+            ))}
+            {rows.length === 0 && (
+              <tr>
+                <TD colSpan={8} className="py-10 text-center text-muted">
+                  {users.length === 0 ? "No accounts yet." : "No account matches these filters."}
+                </TD>
+              </tr>
+            )}
+          </TBody>
+        </Table>
+        {shown.length > PAGE_SIZE && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3">
+            <p className="text-xs text-muted tabular-nums">
+              Showing {(current - 1) * PAGE_SIZE + 1}–{Math.min(current * PAGE_SIZE, shown.length)} of {shown.length} accounts
+              {filtering ? " (filtered)" : ""}
+            </p>
+            <Pagination page={current} pages={pages} onChange={setPage} label="Accounts pages" />
+          </div>
+        )}
+      </Card>
+
+      {editing && <UserModal user={editing} isMe={editing !== "new" && editing.id === me?.id} onClose={() => setEditing(null)} />}
+      <Dialog
+        open={!!deleting}
+        onClose={() => setDeleting(null)}
+        title={deleting ? `Delete ${deleting.name}?` : "Delete user?"}
+        description={deleting ? `The account ${deleting.email} and its data will be removed. This can't be undone.` : undefined}
+        footer={
           <>
-            <input className="inp" style={{ width: 220 }} placeholder="Search name or email" aria-label="Search" value={query} onChange={(e) => setQuery(e.target.value)} />
-            <button type="button" className="btn" onClick={() => setEditing("new")}>
-              Invite by email
-            </button>
+            <Button variant="secondary" onClick={() => setDeleting(null)}>
+              Cancel
+            </Button>
+            <Button variant="destructive" onClick={() => void remove()}>
+              Delete user
+            </Button>
           </>
         }
       />
-      <div className="card sx">
-        <table className="tbl">
-          <thead>
-            <tr>
-              <th>User</th>
-              <th>Access</th>
-              <th>Is active</th>
-              <th>Is admin</th>
-              <th>Is member</th>
-              <th>Status</th>
-              <th>Expiry</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {shown.map((u) => (
-              <tr key={u.id}>
-                <td>
-                  <b style={{ color: "#fff" }}>
-                    {u.name}
-                    {u.id === me?.id ? " (you)" : ""}
-                  </b>
-                  <div className="xs mono muted">{u.email}</div>
-                  {phoneText(u) && <div className="xs muted">{phoneText(u)}</div>}
-                </td>
-                <td style={{ minWidth: 150 }}>
-                  <SideBadges u={u} />
-                </td>
-                <td>
-                  <YesNo on={u.is_active} />
-                </td>
-                <td>
-                  <YesNo on={u.is_admin} />
-                </td>
-                <td>
-                  <YesNo on={!!u.is_member} />
-                </td>
-                <td>
-                  <span className={`badge ${u.access === "admin" ? "b-indigo" : u.access === "member" ? "b-good" : u.access === "expired" ? "b-poor" : "b-cyan"}`}>
-                    {ACCESS_LABEL[u.access]}
-                  </span>
-                </td>
-                <td className="small">{u.access === "admin" || u.access === "member" ? "No limit" : fmtD(u.expiry_date) || "—"}</td>
-                <td>
-                  <div className="row" style={{ gap: 2, flexWrap: "nowrap" }}>
-                    <button type="button" className="btn ghost sm ic" title="View this user's dashboard" aria-label={`View dashboard of ${u.name}`} onClick={() => navigate(`/admin/users/${u.id}`)}>
-                      👁
-                    </button>
-                    <button type="button" className="btn ghost sm ic" title="Edit" aria-label={`Edit ${u.name}`} onClick={() => setEditing(u)}>
-                      ✎
-                    </button>
-                    <button
-                      type="button"
-                      className="btn ghost sm ic"
-                      title={u.is_admin ? "Admin accounts can't be deleted" : "Delete"}
-                      aria-label={`Delete ${u.name}`}
-                      disabled={u.is_admin}
-                      style={{ color: "var(--poor)" }}
-                      onClick={() => setDeleting(u)}
-                    >
-                      🗑
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            ))}
-            {shown.length === 0 && (
-              <tr>
-                <td colSpan={8} className="muted" style={{ textAlign: "center", padding: 24 }}>
-                  No account matches “{query}”.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-      <p className="xs muted" style={{ marginTop: 10 }}>
-        Access decides what each person sees: <b>Job seeker</b> gets the Application Hub and Resume builder, <b>Employer</b> gets the Hiring dashboard and Talent
-        Match. With only one, the job seekers / employers switch is hidden. Admins always have both. Use 👁 to open that user's dashboard.
-      </p>
-
-      {editing && <UserModal user={editing} isMe={editing !== "new" && editing.id === me?.id} onClose={() => setEditing(null)} />}
-      <Modal open={!!deleting} onClose={() => setDeleting(null)}>
-        {deleting && (
-          <>
-            <h3>Delete {deleting.name}?</h3>
-            <p className="cd">The account {deleting.email} and its data will be removed. This can't be undone.</p>
-            <div className="row end" style={{ marginTop: 16 }}>
-              <button type="button" className="btn out" onClick={() => setDeleting(null)}>
-                Cancel
-              </button>
-              <button type="button" className="btn danger" onClick={() => void remove()}>
-                Delete user
-              </button>
-            </div>
-          </>
-        )}
-      </Modal>
     </>
   );
 }

@@ -26,10 +26,10 @@ export function CoverLetterView({
     <div className="space-y-4">
       <div className="space-y-1.5">
         <div className="flex items-baseline justify-between gap-2">
-          <label htmlFor="cover-letter-text" className="text-xs font-semibold uppercase tracking-wide text-slate-300">
+          <label htmlFor="cover-letter-text" className="text-xs font-semibold uppercase tracking-wide text-muted">
             Draft for the {letter.role} role
           </label>
-          <span className="text-xs text-slate-400">{wordCount(text)} words</span>
+          <span className="text-xs text-muted">{wordCount(text)} words</span>
         </div>
         <Textarea
           id="cover-letter-text"
@@ -37,32 +37,32 @@ export function CoverLetterView({
           onChange={(e) => onTextChange(e.target.value)}
           className="min-h-[320px] font-sans text-sm"
         />
-        <p className="text-xs text-slate-400">Edit freely, but keep it true: an interviewer can ask about every line.</p>
+        <p className="text-xs text-muted">Edit freely, but keep it true: an interviewer can ask about every line.</p>
       </div>
       <section aria-label="Evidence used" className="space-y-2">
-        <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">Evidence used</h3>
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">Evidence used</h3>
         {letter.claims.length ? (
           <ul className="space-y-2">
             {letter.claims.map((claim) => (
-              <li key={claim.requirement_id} className="rounded-md border border-slate-800 bg-slate-950/40 p-2.5 text-sm">
-                <p className="font-medium text-slate-100">
+              <li key={claim.requirement_id} className="rounded-lg border border-line bg-canvas p-2.5 text-sm">
+                <p className="font-medium text-fg">
                   {claim.label}
-                  {claim.status === "equivalent" && <span className="font-normal text-slate-400"> (equivalent)</span>}
+                  {claim.status === "equivalent" && <span className="font-normal text-muted"> (equivalent)</span>}
                 </p>
-                <p className="text-slate-300">
+                <p className="text-body">
                   Line {claim.line + 1}: “{claim.evidence}”
                 </p>
               </li>
             ))}
           </ul>
         ) : (
-          <p className="text-sm text-slate-400">
+          <p className="text-sm text-muted">
             No requirement had a resume line from a role to quote, so the draft makes no claims. Add bullets with Skill
             Check-in, then open this again.
           </p>
         )}
-        {letter.ramping && <p className="text-sm text-slate-400">Named honestly as still ramping up: {letter.ramping}.</p>}
-        <p className="text-xs text-slate-500">Skills marked missing, answered No in Check-in or flagged by Truth Guard are left out.</p>
+        {letter.ramping && <p className="text-sm text-muted">Named honestly as still ramping up: {letter.ramping}.</p>}
+        <p className="text-xs text-muted">Skills marked missing, answered No in Check-in or flagged by Truth Guard are left out.</p>
       </section>
     </div>
   );
@@ -124,7 +124,7 @@ export function CoverLetterDialog({ audit, version, onClose }: { audit: Audit; v
       }
     >
       {error ? (
-        <p role="alert" className="text-sm text-rose-300">
+        <p role="alert" className="text-sm text-danger-fg">
           {error}
         </p>
       ) : letter ? (

@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { toast } from "sonner";
 
-import { Button } from "@/components/ui/button";
+import { Button, focusRing } from "@/components/ui/button";
+import { pastelChip } from "@/components/ui/pastel";
 import { Badge, Card, Skeleton } from "@/components/ui/primitives";
 import { money } from "@/lib/account";
 import { api } from "@/lib/api";
@@ -49,7 +50,12 @@ export function AdminContact({ email }: { email: string | null | undefined }) {
   return (
     <>
       the administrator at <span className="select-all font-mono font-semibold">{email}</span>{" "}
-      <button type="button" onClick={copy} className="inline-flex items-center gap-1 align-middle underline underline-offset-2" aria-label={`Copy ${email}`}>
+      <button
+        type="button"
+        onClick={copy}
+        className={`inline-flex items-center gap-1 rounded-sm align-middle font-medium underline underline-offset-2 ${focusRing}`}
+        aria-label={`Copy ${email}`}
+      >
         <Copy className="size-3.5" aria-hidden />
         Copy
       </button>
@@ -64,7 +70,7 @@ function AudienceToggle({ value, onChange }: { value: Audience; onChange: (a: Au
     { id: "employer", label: "Employers" },
   ];
   return (
-    <div role="radiogroup" aria-label="Plans for" className="inline-flex rounded-lg border border-slate-700 bg-slate-900 p-0.5 text-sm font-semibold">
+    <div role="radiogroup" aria-label="Plans for" className="inline-flex gap-1 rounded-lg border border-line bg-subtle p-1 text-sm font-semibold">
       {options.map((o) => (
         <button
           key={o.id}
@@ -73,12 +79,8 @@ function AudienceToggle({ value, onChange }: { value: Audience; onChange: (a: Au
           aria-checked={value === o.id}
           onClick={() => onChange(o.id)}
           className={cn(
-            "rounded-md px-3 py-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            value === o.id
-              ? o.id === "employer"
-                ? "bg-cyan-600 text-white"
-                : "bg-indigo-600 text-white"
-              : "text-slate-300 hover:bg-slate-800 hover:text-white",
+            "rounded-md px-3 py-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+            value === o.id ? "bg-surface text-fg shadow-card" : "text-muted hover:text-fg",
           )}
         >
           {o.label}
@@ -95,27 +97,29 @@ function EmployerPlan({ contact }: { contact: string | null | undefined }) {
   const hasAccess = !!user && (!!user.is_recruiter || user.is_admin);
   return (
     <div className="space-y-4">
-      <Card className="space-y-4 border-cyan-800 p-6">
-        <p className="flex items-center gap-2 text-sm font-semibold text-slate-300">
-          <Briefcase className="size-4 text-cyan-300" aria-hidden />
+      <Card className="space-y-4 p-6">
+        <p className="flex items-center gap-2.5 text-sm font-semibold text-body">
+          <span className={cn("flex size-8 items-center justify-center rounded-full [&_svg]:size-4", pastelChip.mint)}>
+            <Briefcase aria-hidden />
+          </span>
           Employer plan
         </p>
-        <p className="text-2xl font-bold text-white">Talent Match</p>
-        <ul className="grid gap-1.5 text-sm text-slate-300 sm:grid-cols-2">
+        <p className="text-2xl font-semibold tracking-tight text-fg">Talent Match</p>
+        <ul className="grid gap-2 text-sm text-body sm:grid-cols-2">
           {EMPLOYER_INCLUDED.map((item) => (
             <li key={item} className="flex items-start gap-2">
-              <Check className="mt-0.5 size-4 shrink-0 text-cyan-400" aria-hidden />
+              <Check className="mt-0.5 size-4 shrink-0 text-success-fg" aria-hidden />
               {item}
             </li>
           ))}
         </ul>
-        <p className="text-xs text-slate-400">Scores are advisory. A person makes every hiring decision.</p>
+        <p className="text-xs text-muted">Scores are advisory. A person makes every hiring decision.</p>
         <Button variant="secondary" disabled={hasAccess} onClick={() => setAsked(true)}>
           {hasAccess ? "Employer access is on" : "Contact admin to enable"}
         </Button>
       </Card>
       {asked && (
-        <p role="status" className="rounded-md border border-cyan-800/70 bg-cyan-950/30 p-3 text-sm text-cyan-100">
+        <p role="status" className="rounded-lg border border-info/25 bg-info-soft p-3 text-sm text-info-fg">
           Employer access is turned on by the administrator. Ask <AdminContact email={contact} /> to mark your account
           as a recruiter; the Hiring dashboard and Talent Match appear under "For employers" as soon as they do.
         </p>
@@ -180,12 +184,14 @@ export function MembershipPlans({ compact = false }: { compact?: boolean }) {
       <div className={cn("grid gap-4", compact ? "sm:grid-cols-2" : "md:grid-cols-3")}>
         {!compact && (
           <Card className="space-y-3 p-6">
-            <p className="flex items-center gap-2 text-sm font-semibold text-slate-300">
-              <Sparkles className="size-4 text-cyan-300" aria-hidden />
+            <p className="flex items-center gap-2.5 text-sm font-semibold text-body">
+              <span className={cn("flex size-8 items-center justify-center rounded-full [&_svg]:size-4", pastelChip.sky)}>
+                <Sparkles aria-hidden />
+              </span>
               Free trial
             </p>
-            <p className="text-3xl font-bold text-white">{money(0, plans.currency)}</p>
-            <p className="text-sm text-slate-400">
+            <p className="text-3xl font-semibold tracking-tight text-fg tabular-nums">{money(0, plans.currency)}</p>
+            <p className="text-sm text-muted">
               {plans.trial_days} days of full access for every new account. After that you keep reading your saved reports.
             </p>
           </Card>
@@ -194,24 +200,26 @@ export function MembershipPlans({ compact = false }: { compact?: boolean }) {
           <Card
             key={plan.id}
             className={cn(
-              "relative space-y-3 p-6 transition-colors",
-              chosen === plan.id ? "border-indigo-500 bg-indigo-950/30" : plan.best && "border-indigo-800",
+              "space-y-3 p-6 transition-colors",
+              chosen === plan.id ? "border-primary ring-1 ring-primary" : plan.best && "border-primary/40",
             )}
           >
-            {plan.best && (
-              <Badge tone="indigo" className="absolute right-4 top-4">
-                Best value
-              </Badge>
-            )}
-            <p className="flex items-center gap-2 text-sm font-semibold text-slate-300">
-              <Crown className="size-4 text-amber-300" aria-hidden />
+            <p className="flex items-center gap-2.5 text-sm font-semibold text-body">
+              <span className={cn("flex size-8 items-center justify-center rounded-full [&_svg]:size-4", pastelChip.butter)}>
+                <Crown aria-hidden />
+              </span>
               {plan.name} membership
+              {plan.best && (
+                <Badge tone="primary" className="ml-auto">
+                  Best value
+                </Badge>
+              )}
             </p>
-            <p className="text-3xl font-bold text-white">
+            <p className="text-3xl font-semibold tracking-tight text-fg tabular-nums">
               {money(plan.price, plans.currency)}
-              <span className="ml-1 text-sm font-normal text-slate-400">{plan.per}</span>
+              <span className="ml-1 text-sm font-normal text-muted">{plan.per}</span>
             </p>
-            {plan.note && <p className="text-sm text-emerald-300">{plan.note}</p>}
+            {plan.note && <p className="text-sm font-medium text-success-fg">{plan.note}</p>}
             <Button
               className="w-full"
               variant={chosen === plan.id ? "default" : "secondary"}
@@ -223,16 +231,16 @@ export function MembershipPlans({ compact = false }: { compact?: boolean }) {
           </Card>
         ))}
       </div>
-      <ul className="grid gap-1.5 text-sm text-slate-300 sm:grid-cols-2">
+      <ul className="grid gap-2 text-sm text-body sm:grid-cols-2">
         {INCLUDED.map((item) => (
           <li key={item} className="flex items-start gap-2">
-            <Check className="mt-0.5 size-4 shrink-0 text-emerald-400" aria-hidden />
+            <Check className="mt-0.5 size-4 shrink-0 text-success-fg" aria-hidden />
             {item}
           </li>
         ))}
       </ul>
       {chosen && (
-        <p role="status" className="rounded-md border border-amber-800/70 bg-amber-950/30 p-3 text-sm text-amber-100">
+        <p role="status" className="rounded-lg border border-warning/30 bg-warning-soft p-3 text-sm text-warning-fg">
           Online payment is coming soon. Until then, contact <AdminContact email={plans.admin_contact} /> to activate
           your {chosen} membership; it turns on as soon as they mark your account as a member.
         </p>

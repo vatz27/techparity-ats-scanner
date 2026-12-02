@@ -8,12 +8,13 @@ import { PageHeader } from "@/components/Layout";
 import { MembershipPlans } from "@/components/MembershipPlans";
 import { CountryCodeSelect } from "@/components/PhoneFields";
 import { Button } from "@/components/ui/button";
-import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Label } from "@/components/ui/primitives";
+import { pastelChip } from "@/components/ui/pastel";
+import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Label, StatusChip } from "@/components/ui/primitives";
 import { ACCESS_LABEL, ACCESS_TONE, daysLeft, phoneText } from "@/lib/account";
 import { errorMessage, safeNext } from "@/lib/api";
 import { homeFor } from "@/lib/sides";
 import type { ProfileInput, User } from "@/lib/types";
-import { formatDate } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { useAuth } from "@/store/auth";
 import { useMode } from "@/store/mode";
 
@@ -51,10 +52,10 @@ export function profileProblem(form: ProfileForm): string | null {
 function Fact({ icon, label, children }: { icon: ReactNode; label: string; children: ReactNode }) {
   return (
     <div className="flex items-start gap-3">
-      <span className="mt-0.5 text-slate-400 [&_svg]:size-4">{icon}</span>
-      <div>
-        <p className="text-xs uppercase tracking-wide text-slate-500">{label}</p>
-        <p className="text-sm text-slate-100">{children}</p>
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-subtle text-muted [&_svg]:size-4">{icon}</span>
+      <div className="min-w-0">
+        <p className="text-xs font-medium text-muted">{label}</p>
+        <p className="text-sm font-medium text-fg">{children}</p>
       </div>
     </div>
   );
@@ -64,12 +65,12 @@ function PhoneField({ id, form, current, onChange }: { id: string; form: Profile
   return (
     <div className="space-y-1.5 sm:col-span-2">
       <Label htmlFor={id}>
-        Contact number <span className="font-normal normal-case text-slate-500">(optional)</span>
+        Contact number <span className="font-normal text-muted">(optional)</span>
       </Label>
       <div className="flex gap-2">
         <CountryCodeSelect
           aria-label="Country code"
-          className="w-44"
+          className="w-36 shrink-0 sm:w-44"
           current={current}
           value={form.phone_country_code}
           onChange={(e) => onChange({ phone_country_code: e.target.value })}
@@ -85,8 +86,8 @@ function EmailField({ id, email }: { id: string; email: string }) {
   return (
     <div className="space-y-1.5 sm:col-span-2">
       <Label htmlFor={id}>Email</Label>
-      <Input id={id} type="email" readOnly aria-describedby={`${id}-hint`} value={email} className="cursor-default text-slate-400" />
-      <p id={`${id}-hint`} className="text-xs text-slate-500">
+      <Input id={id} type="email" readOnly aria-describedby={`${id}-hint`} value={email} className="cursor-default bg-subtle text-muted hover:border-line-strong" />
+      <p id={`${id}-hint`} className="text-xs text-muted">
         Managed by Google. It's the address you sign in with.
       </p>
     </div>
@@ -112,18 +113,21 @@ export function WelcomeCard({ user, saving, onSave, onSkip }: WelcomeCardProps) 
   };
 
   return (
-    <Card className="mx-auto max-w-2xl bg-slate-900/70">
-      <CardHeader className="items-center gap-3 text-center">
-        <Avatar user={user} size="lg" />
-        <h1 className="flex items-center gap-2 text-2xl font-bold text-white">
-          <Sparkles className="size-5 text-indigo-300" aria-hidden />
-          Welcome, {firstName}
-        </h1>
-        <CardDescription>
-          Your account is ready, with a free trial. Tell us the role you're aiming for and every audit is read against it.
-        </CardDescription>
+    <Card className="mx-auto max-w-2xl">
+      <CardHeader className="p-6 pb-5 sm:p-8 sm:pb-6">
+        <div className="flex flex-col items-center gap-3 text-center">
+          <Avatar user={user} size="lg" />
+          <Badge tone="primary">
+            <Sparkles className="size-3.5" aria-hidden />
+            Free trial started
+          </Badge>
+          <h1 className="text-balance text-2xl font-semibold tracking-tight text-fg">Welcome, {firstName}</h1>
+          <CardDescription className="max-w-md">
+            Your account is ready, with a free trial. Tell us the role you're aiming for and every audit is read against it.
+          </CardDescription>
+        </div>
       </CardHeader>
-      <CardContent>
+      <CardContent className="border-t border-line p-6 sm:p-8">
         <form className="grid gap-4 sm:grid-cols-2" onSubmit={submit}>
           <div className="space-y-1.5">
             <Label htmlFor="w-name">Full name</Label>
@@ -239,19 +243,21 @@ export default function Profile() {
       <div className="grid gap-6 lg:grid-cols-[2fr_3fr]">
         <Card>
           <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Crown className="size-4 text-amber-300" aria-hidden />
+            <CardTitle className="flex items-center gap-2.5">
+              <span className={cn("flex size-8 items-center justify-center rounded-full [&_svg]:size-4", pastelChip.butter)}>
+                <Crown aria-hidden />
+              </span>
               Subscription
             </CardTitle>
             <CardDescription>What your account can do right now.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="flex items-center gap-3">
-              <Badge tone={ACCESS_TONE[user.access]} className="px-3 py-1 text-sm">
+            <div className="flex flex-wrap items-center gap-3">
+              <StatusChip tone={ACCESS_TONE[user.access]} className="px-3 py-1 text-sm">
                 {ACCESS_LABEL[user.access]}
-              </Badge>
+              </StatusChip>
               {user.access === "trial" && left !== null && (
-                <span className="text-sm text-slate-300">{left <= 0 ? "Ends today" : `${left} ${left === 1 ? "day" : "days"} left`}</span>
+                <span className="text-sm text-muted tabular-nums">{left <= 0 ? "Ends today" : `${left} ${left === 1 ? "day" : "days"} left`}</span>
               )}
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
@@ -268,7 +274,7 @@ export default function Profile() {
                 {formatDate(user.created_at)}
               </Fact>
             </div>
-            <p className="rounded-md border border-slate-800 bg-slate-950/40 p-3 text-sm text-slate-300">
+            <p className="rounded-lg border border-line bg-subtle p-3 text-sm text-body">
               {user.can_scan
                 ? "You can run new scans, re-scans, uploads and triage."
                 : "Your saved reports stay available. New scans, uploads and triage need a membership."}
@@ -277,11 +283,13 @@ export default function Profile() {
         </Card>
 
         <Card>
-          <CardHeader className="flex-row items-center gap-3">
-            <Avatar user={user} size="md" />
-            <div className="min-w-0 space-y-0.5">
-              <CardTitle>Details</CardTitle>
-              <CardDescription>Your name and contact details. Only an administrator can change your access.</CardDescription>
+          <CardHeader>
+            <div className="flex items-center gap-3">
+              <Avatar user={user} size="md" />
+              <div className="min-w-0 space-y-0.5">
+                <CardTitle>Details</CardTitle>
+                <CardDescription>Your name and contact details. Only an administrator can change your access.</CardDescription>
+              </div>
             </div>
           </CardHeader>
           <CardContent>
@@ -297,7 +305,7 @@ export default function Profile() {
               <EmailField id="p-email" email={user.email} />
               <PhoneField id="p-phone" form={form} current={user.phone_country_code} onChange={(patch) => setForm({ ...form, ...patch })} />
               <div className="flex flex-wrap items-center justify-between gap-3 sm:col-span-2">
-                <span className="text-sm text-slate-400">
+                <span className="text-sm text-muted">
                   {phoneText(user) && (
                     <span className="inline-flex items-center gap-1.5">
                       <Phone className="size-4" aria-hidden />
@@ -316,7 +324,7 @@ export default function Profile() {
 
       {user.access !== "admin" && (
         <section id="membership" aria-labelledby="membership-heading" className="space-y-4">
-          <h2 id="membership-heading" className="text-xl font-bold text-white">
+          <h2 id="membership-heading" className="text-lg font-semibold text-fg">
             Membership
           </h2>
           <MembershipPlans compact />

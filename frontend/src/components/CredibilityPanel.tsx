@@ -1,8 +1,10 @@
 import { ShieldCheck, TriangleAlert } from "lucide-react";
 
+import { SectionHeader } from "@/components/ReportCard";
 import type { EvidenceFocus } from "@/components/EvidenceMap";
 import { Button } from "@/components/ui/button";
-import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/primitives";
+import { Badge, Card, CardContent } from "@/components/ui/primitives";
+import { pastelCallout } from "@/lib/reportTone";
 import { listedAfterNo, removeSkillEdit } from "@/lib/truthguard";
 import type { Credibility, CredibilityFlag, CredibilityKind, ResumeEdit } from "@/lib/types";
 
@@ -57,17 +59,16 @@ export function CredibilityPanel({
   const summary = credibilitySummary(credibility);
   return (
     <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <ShieldCheck className="size-4 text-indigo-300" aria-hidden />
-          Credibility
-        </CardTitle>
-        <CardDescription>
-          {credibility.flags.length === 0
+      <SectionHeader
+        icon={<ShieldCheck />}
+        tone="rose"
+        title="Credibility"
+        description={
+          credibility.flags.length === 0
             ? "Nothing a recruiter would question: every skill you list is shown in a role."
-            : summary || "Things a recruiter would question before reading further."}
-        </CardDescription>
-      </CardHeader>
+            : summary || "Things a recruiter would question before reading further."
+        }
+      />
       {credibility.flags.length > 0 && (
         <CardContent>
           <ul className="max-h-[360px] space-y-2 overflow-auto pr-1" aria-label="Credibility flags">
@@ -76,21 +77,21 @@ export function CredibilityPanel({
               const backUp = onBackUp && flag.kind === "unsupported_claim" ? flag.requirement_id : null;
               const remove = onRemove ? removeSkillEdit(flag, lines) : null;
               return (
-                <li key={index} className="space-y-1 rounded-md border border-slate-800 px-3 py-2">
+                <li key={index} className="space-y-1.5 rounded-lg border border-line px-3.5 py-2.5">
                   <span className="flex flex-wrap items-center gap-1.5">
                     <Badge tone={KIND[flag.kind].tone}>{KIND[flag.kind].label}</Badge>
                     {link && (
                       <button
                         type="button"
                         onClick={() => onShow(link.focus)}
-                        className="rounded-sm font-mono text-xs text-indigo-300 hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                        className="rounded-sm font-mono text-xs text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                       >
                         {link.label}
                       </button>
                     )}
                   </span>
-                  <p className="text-sm text-slate-200">{flag.message}</p>
-                  <p className="text-xs text-slate-400">{flag.fix}</p>
+                  <p className="text-sm text-fg">{flag.message}</p>
+                  <p className="text-xs text-muted">{flag.fix}</p>
                   {(backUp || remove) && (
                     <span className="flex flex-wrap gap-2">
                       {backUp && (
@@ -133,9 +134,9 @@ export function ListedAfterNo({
   if (listed.length === 0) return null;
   const names = [...new Set(listed.map(({ flag }) => flag.term))].join(", ");
   return (
-    <Card className="space-y-3 border-amber-800/70 bg-amber-950/20 p-4" role="status">
-      <p className="flex gap-2 text-sm text-amber-100">
-        <TriangleAlert className="mt-0.5 size-4 shrink-0 text-amber-300" aria-hidden />
+    <Card className={`space-y-3 p-4 ${pastelCallout.butter}`} role="status">
+      <p className="flex gap-2 text-sm text-fg">
+        <TriangleAlert className="mt-0.5 size-4 shrink-0 text-pastel-butter-ink" aria-hidden />
         You said you haven't done {names}, but your resume still lists {listed.length === 1 ? "it" : "them"}. Recruiters ask
         about every skill listed: remove it, or back it up in a role if you have used it.
       </p>

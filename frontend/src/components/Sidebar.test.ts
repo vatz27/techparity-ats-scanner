@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 
-import { isItemActive, SidebarView, sidebarSections } from "./Sidebar";
+import { isItemActive, pageTitle, SidebarView, sidebarSections } from "./Sidebar";
 
 const items = (user: Parameters<typeof sidebarSections>[0]) =>
   sidebarSections(user).flatMap((s) => s.items.map((i) => `${s.title}:${i.to}`));
@@ -46,9 +46,29 @@ describe("Sidebar", () => {
   it("renders items as real links (open in a new tab works) and marks the current page", () => {
     const sections = sidebarSections({ is_admin: false, is_recruiter: true, is_job_seeker: false });
     const html = renderToStaticMarkup(createElement(MemoryRouter, { future: { v7_startTransition: true, v7_relativeSplatPath: true } }, createElement(SidebarView, { sections, pathname: "/hire" })));
-    expect(html).toMatch(/<a [^>]*class="it on"[^>]*aria-current="page"[^>]*href="\/hire"|<a [^>]*href="\/hire"[^>]*aria-current="page"/);
+    expect(html).toMatch(/<a [^>]*aria-current="page"[^>]*href="\/hire"/);
     expect(html).toContain('href="/hire/candidates"');
     expect(html).toContain('href="/tech-search"');
-    expect(html).not.toContain("<button");
+    // Items are links; buttons only fold a group or act (sign out, collapse).
+    for (const label of ["Hiring dashboard", "Talent Match", "Candidate pool", "Tech Search"]) {
+      expect(html).toMatch(new RegExp(`<a [^>]*>(?:(?!</a>).)*${label}(?:(?!</a>).)*</a>`));
+    }
+  });
+
+  it("lets each group fold with a button that says whether it is open", () => {
+    const sections = sidebarSections({ is_admin: true, role: "admin" });
+    const html = renderToStaticMarkup(createElement(MemoryRouter, { future: { v7_startTransition: true, v7_relativeSplatPath: true } }, createElement(SidebarView, { sections, pathname: "/dashboard" })));
+    expect(html.match(/<button[^>]*aria-expanded="true"[^>]*aria-controls="nav-group-/g)).toHaveLength(4);
+  });
+});
+
+describe("pageTitle", () => {
+  it("names the page in the top bar from the route", () => {
+    expect(pageTitle("/dashboard")).toBe("Application Hub");
+    expect(pageTitle("/hiring")).toBe("Hiring dashboard");
+    expect(pageTitle("/hire/candidates")).toBe("Candidate pool");
+    expect(pageTitle("/audits/7")).toBe("Audit report");
+    expect(pageTitle("/hiring/jobs/3/edit")).toBe("Edit job opening");
+    expect(pageTitle("/profile")).toBe("Profile");
   });
 });

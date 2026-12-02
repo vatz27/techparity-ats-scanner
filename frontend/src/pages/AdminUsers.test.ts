@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { NEW_USER, editPayload, invitePayload, userFormProblem } from "./AdminUsers";
+import { NEW_USER, editPayload, filterUsers, invitePayload, userFormProblem } from "./AdminUsers";
 import type { AdminUser } from "@/lib/types";
 
 const existing = {
@@ -62,5 +62,17 @@ describe("editing a user", () => {
 
   it("still needs a name", () => {
     expect(userFormProblem({ ...form, name: "" }, false)).toBe("Enter their name");
+  });
+});
+
+describe("filtering the accounts table", () => {
+  const trial = { ...existing, access: "trial" } as AdminUser;
+  const admin = { ...existing, id: 1, name: "Alex Admin", email: "alex@example.com", is_admin: true, access: "admin" } as AdminUser;
+
+  it("matches the status and the name or email", () => {
+    expect(filterUsers([trial, admin], "", "")).toHaveLength(2);
+    expect(filterUsers([trial, admin], "admin", "")).toEqual([admin]);
+    expect(filterUsers([trial, admin], "", " CYBER ")).toEqual([trial]);
+    expect(filterUsers([trial, admin], "member", "")).toEqual([]);
   });
 });

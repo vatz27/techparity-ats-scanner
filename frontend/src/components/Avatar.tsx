@@ -25,7 +25,7 @@ export function Avatar({ user, size = "sm", className }: { user: Pick<User, "nam
       />
     );
   return (
-    <span aria-hidden className={cn(box, "bg-indigo-600/80 font-semibold text-white")}>
+    <span aria-hidden className={cn(box, "bg-primary-soft font-semibold text-primary-soft-fg")}>
       {initials(user.name, user.email)}
     </span>
   );

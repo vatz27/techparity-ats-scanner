@@ -1,14 +1,17 @@
+import { ArrowLeft, Download, FileQuestion, Pencil, ScanSearch } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
-import { PageHeader } from "@/components/Layout";
+import { EmptyState, PageHeader } from "@/components/Layout";
 import { printResume } from "@/components/resume/print";
 import { isReviewTab, ReviewTabs, type ReviewTab } from "@/components/resume/ReviewTabs";
 import { ScanDialog } from "@/components/resume/ScanDialog";
 import { TemplateGallery } from "@/components/resume/TemplateGallery";
 import { useResumeAnalysis } from "@/components/resume/useResumeAnalysis";
 import { tone } from "@/components/resume/ui";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Badge, Skeleton } from "@/components/ui/primitives";
 import { api, ApiError, errorMessage } from "@/lib/api";
 import { normalize } from "@/lib/resumeData";
 import { resumeApi } from "@/lib/resumeApi";
@@ -59,14 +62,27 @@ export default function ResumeReview() {
 
   if (missing)
     return (
-      <div className="card pad" style={{ textAlign: "center" }}>
-        <p className="muted">This resume doesn't exist or belongs to another account.</p>
-        <Link className="btn" to="/dashboard">
-          ← Application Hub
-        </Link>
+      <EmptyState
+        heading="h1"
+        icon={<FileQuestion />}
+        title="Resume not found"
+        body="This resume doesn't exist or belongs to another account."
+        action={
+          <Link className={buttonVariants()} to="/dashboard">
+            <ArrowLeft aria-hidden />
+            Application Hub
+          </Link>
+        }
+      />
+    );
+  if (!resume)
+    return (
+      <div className="space-y-4" aria-busy="true" aria-label="Loading resume">
+        <Skeleton className="h-9 w-72" />
+        <Skeleton className="h-5 w-full max-w-xl" />
+        <Skeleton className="h-96" />
       </div>
     );
-  if (!resume) return <p className="muted">Loading…</p>;
 
   const best = atsPicks(recs)[0]?.template ?? getTemplate("clarity");
   const top = analysis?.roles[0];
@@ -79,49 +95,50 @@ export default function ResumeReview() {
         description="ATS scan, AI suggestions, recommended templates and the roles your profile fits best."
         actions={
           <>
-            <Link className="btn out" to="/dashboard">
-              ← Application Hub
+            <Link className={buttonVariants({ variant: "secondary" })} to="/dashboard">
+              <ArrowLeft aria-hidden />
+              Application Hub
             </Link>
-            <Link className="btn sec" to={`/resumes/${resume.id}/edit`}>
+            <Link className={buttonVariants({ variant: "secondary" })} to={`/resumes/${resume.id}/edit`}>
+              <Pencil aria-hidden />
               Edit
             </Link>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => printResume({ data: resume.data, templateId: resume.template_id, accent: resume.accent, font: resume.font, title: resume.title })}
-            >
-              ⬇ Preview & download
-            </button>
+            <Button onClick={() => printResume({ data: resume.data, templateId: resume.template_id, accent: resume.accent, font: resume.font, title: resume.title })}>
+              <Download aria-hidden />
+              Preview & download
+            </Button>
           </>
         }
       />
-      <div className="row small muted" style={{ margin: "-8px 0 14px", gap: 16 }}>
+      <div className="-mt-2 mb-5 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-muted">
         <span>
-          Template: <b style={{ color: "#fff" }}>{hasTemplate(resume.template_id) ? getTemplate(resume.template_id).name : "No template yet"}</b>
+          Template: <span className="font-semibold text-fg">{hasTemplate(resume.template_id) ? getTemplate(resume.template_id).name : "No template yet"}</span>
         </span>
         {top && (
-          <span>
-            Top match: <b style={{ color: "#fff" }}>{top.title}</b> <span className={`badge b-${tone(top.pct)}`}>{top.pct}%</span>
+          <span className="inline-flex flex-wrap items-center gap-1.5">
+            Top match: <span className="font-semibold text-fg">{top.title}</span> <Badge tone={tone(top.pct)}>{top.pct}%</Badge>
           </span>
         )}
         <span>
-          Best ATS template: <b style={{ color: "#fff" }}>{best.name}</b>
+          Best ATS template: <span className="font-semibold text-fg">{best.name}</span>
         </span>
         <span>
           {last ? (
             <>
               Last scan:{" "}
-              <Link to={`/audits/${last.id}`}>
+              <Link to={`/audits/${last.id}`} className="font-medium text-link">
                 {last.title} · {last.overall}%
               </Link>
             </>
           ) : (
             "Not scanned yet"
-          )}{" "}
-          ·{" "}
-          <a role="button" tabIndex={0} onClick={openScan} onKeyDown={(e) => e.key === "Enter" && void openScan()}>
-            ⚡ {last ? "Scan again" : "Scan my resume"}
-          </a>
+          )}
+        </span>
+        <span>
+          <Button variant="link" className="h-auto px-0 gap-1 text-sm" onClick={() => void openScan()}>
+            <ScanSearch aria-hidden />
+            {last ? "Scan again" : "Scan my resume"}
+          </Button>
         </span>
       </div>
       <ReviewTabs

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 import { PageHeader } from "@/components/Layout";
-import { Badge, Card } from "@/components/ui/primitives";
+import { Badge, Card, CardHeader, CardTitle } from "@/components/ui/primitives";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { DEMO } from "@/lib/demo";
 import { useDevLogin } from "@/lib/useDemoLogin";
@@ -128,9 +128,9 @@ function ReqTable({ rows, headers }: { rows: string[][]; headers: [string, strin
       <TBody>
         {rows.map(([id, a, b]) => (
           <TR key={id}>
-            <TD className="whitespace-nowrap font-mono text-xs text-indigo-300">{id}</TD>
-            <TD className="text-slate-200">{a}</TD>
-            <TD className="text-slate-400">{b}</TD>
+            <TD className="whitespace-nowrap align-top font-mono text-xs font-medium text-pastel-rose-ink">{id}</TD>
+            <TD className="min-w-[200px] align-top font-medium text-fg">{a}</TD>
+            <TD className="min-w-[240px] align-top text-muted">{b}</TD>
           </TR>
         ))}
       </TBody>
@@ -140,32 +140,34 @@ function ReqTable({ rows, headers }: { rows: string[][]; headers: [string, strin
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="space-y-3">
-      <h2 className="text-lg font-semibold text-white">{title}</h2>
-      <Card className="overflow-hidden">{children}</Card>
-    </section>
+    <Card className="overflow-hidden">
+      <CardHeader>
+        <CardTitle>{title}</CardTitle>
+      </CardHeader>
+      {children}
+    </Card>
   );
 }
 
 export default function Srs() {
   const devLogin = useDevLogin();
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <PageHeader
         title="Software requirements specification"
         description="TechParity AI Audit Suite v2.0 · what each requirement is and how this build meets it"
         actions={<Badge tone="good">Approved for development</Badge>}
       />
 
-      <Card className="space-y-3 p-5 text-sm text-slate-300">
-        <h2 className="text-base font-semibold text-white">Scope</h2>
+      <Card className="space-y-3 p-5 text-sm leading-relaxed text-body">
+        <h2 className="text-base font-semibold text-fg">Scope</h2>
         <p>
           TechParity AI lets job seekers, engineers and technical recruiters evaluate resumes against job descriptions using a
           technology matching engine that also credits equivalent tools. By default it runs locally (semantic matching with a
           small open-source model); a rule-based engine is the fallback and Claude is optional.
         </p>
         <p>
-          <span className="font-semibold text-white">Architecture change from the baseline:</span> the SRS's migration path is
+          <span className="font-semibold text-fg">Architecture change from the baseline:</span> the SRS's migration path is
           already taken. The Zustand stores (auth, audits and talent; mode only remembers the side) call a FastAPI backend instead of writing to localStorage. Accounts, audits and
           versions live in a database (SQLite by default, Postgres in production). People sign in with Google, sessions live in
           an httpOnly cookie, and admin rules are enforced by the API, not only by the UI. The scan engine runs server-side.

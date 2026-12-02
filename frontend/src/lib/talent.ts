@@ -30,16 +30,14 @@ export const LABEL_TONE: Record<EmployerLabel, "good" | "indigo" | "fair" | "neu
 
 export interface FitBand {
   label: EmployerLabel;
-  /** stroke / text colour */
-  hex: string;
-  text: string;
 }
 
+/** The band's colours live with the components (FitRing, CandidateDrawer), on design tokens. */
 export function fitBand(score: number): FitBand {
-  if (score >= 80) return { label: "Strong", hex: "#34d399", text: "text-emerald-400" };
-  if (score >= 65) return { label: "Good", hex: "#818cf8", text: "text-indigo-300" };
-  if (score >= 50) return { label: "Stretch", hex: "#fbbf24", text: "text-amber-400" };
-  return { label: "Low", hex: "#94a3b8", text: "text-slate-400" };
+  if (score >= 80) return { label: "Strong" };
+  if (score >= 65) return { label: "Good" };
+  if (score >= 50) return { label: "Stretch" };
+  return { label: "Low" };
 }
 
 // ---------- Blind mode ----------

@@ -1,11 +1,13 @@
 import { CircleCheck, ClipboardCheck, FilePlus2, GraduationCap, Info, Target, Type } from "lucide-react";
 import { Link } from "react-router-dom";
 
+import { Eyebrow, ScoreMeter, SectionHeader } from "@/components/ReportCard";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle, Progress } from "@/components/ui/primitives";
+import { Badge, Card, CardContent } from "@/components/ui/primitives";
 import { BUILDER_STEPS } from "@/lib/resumeData";
 import type { LiftStep, Metrics } from "@/lib/types";
-import { cn, scoreTone, toneHex, toneText } from "@/lib/utils";
+import { pastelCallout } from "@/lib/reportTone";
+import { cn } from "@/lib/utils";
 
 const ACTION_ICON: Record<LiftStep["action"], typeof Type> = {
   checkin: ClipboardCheck,
@@ -64,19 +66,6 @@ function headline(view: LiftView): string {
   return `You're at ${view.now}%. ${fixes} you to ~${view.projected}%, part of the way to ${view.target}%.`;
 }
 
-function Meter({ label, value }: { label: string; value: number }) {
-  const tone = scoreTone(value);
-  return (
-    <div className="space-y-1.5">
-      <div className="flex items-baseline justify-between gap-2 text-sm">
-        <span className="text-slate-300">{label}</span>
-        <span className={cn("font-semibold tabular-nums", toneText[tone])}>{value}%</span>
-      </div>
-      <Progress value={value} color={toneHex[tone]} label={`${label} ${value}%`} />
-    </div>
-  );
-}
-
 /**
  * Path to 85%: what already works (with the resume line that proves it), then the fewest fixes that lift the overall
  * match to the target, each with its projected score. A lower target is explained, never hidden.
@@ -103,42 +92,36 @@ export function LiftPlan({
   if (!view || !m.lift) return null;
   const { note, strengths } = m.lift;
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <Target className="size-4 text-indigo-300" aria-hidden />
-          Path to {view.target}%
-        </CardTitle>
-        <CardDescription>{headline(view)}</CardDescription>
-      </CardHeader>
+    <Card className="border-pastel-lavender-ink/15 bg-pastel-lavender/60">
+      <SectionHeader icon={<Target />} tone="lavender" iconClassName="bg-surface" title={`Path to ${view.target}%`} description={headline(view)} />
       <CardContent className="space-y-5">
         {!view.already && view.steps.length > 0 && (
-          <div className="grid gap-3 sm:grid-cols-2" aria-label="Lift meter">
-            <Meter label="Now" value={view.now} />
-            <Meter label={`After ${view.steps.length === 1 ? "this fix" : "these fixes"} (estimate)`} value={view.projected} />
+          <div className="grid gap-4 rounded-lg border border-line bg-surface p-4 sm:grid-cols-2" aria-label="Lift meter">
+            <ScoreMeter label="Now" value={view.now} />
+            <ScoreMeter label={`After ${view.steps.length === 1 ? "this fix" : "these fixes"} (estimate)`} value={view.projected} />
           </div>
         )}
         {note && (
-          <p className="flex gap-2 rounded-md border border-amber-800/70 bg-amber-950/30 p-3 text-sm text-amber-100">
-            <Info className="mt-0.5 size-4 shrink-0 text-amber-300" aria-hidden />
-            {note}
+          <p className={cn("flex gap-2 rounded-lg border p-3 text-sm", pastelCallout.butter)}>
+            <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
+            <span className="text-fg">{note}</span>
           </p>
         )}
         {strengths.length > 0 && (
           <div className="space-y-2">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">What's already working</h3>
-            <ul className="space-y-2">
+            <Eyebrow>What's already working</Eyebrow>
+            <ul className="divide-y divide-line rounded-lg border border-line bg-surface">
               {strengths.map((s) => (
-                <li key={s.id} className="flex gap-2 text-sm">
-                  <CircleCheck className="mt-0.5 size-4 shrink-0 text-emerald-400" aria-hidden />
+                <li key={s.id} className="flex gap-2.5 px-4 py-2.5 text-sm">
+                  <CircleCheck className="mt-0.5 size-4 shrink-0 text-success-fg" aria-hidden />
                   <span className="min-w-0">
-                    <span className="font-medium text-slate-100">{s.label}</span>
+                    <span className="font-medium text-fg">{s.label}</span>
                     {s.importance === "must" && (
-                      <Badge tone="good" className="ml-2">
+                      <Badge tone="success" className="ml-2">
                         Must-have
                       </Badge>
                     )}
-                    {s.proof && <span className="block text-slate-400">“{s.proof}”</span>}
+                    {s.proof && <span className="block text-muted">“{s.proof}”</span>}
                   </span>
                 </li>
               ))}
@@ -147,56 +130,62 @@ export function LiftPlan({
         )}
         {view.steps.length > 0 && (
           <div className="space-y-2">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">The plan, biggest lift first</h3>
-            <p className="text-xs text-slate-500">
+            <Eyebrow>The plan, biggest lift first</Eyebrow>
+            <p className="text-xs text-muted">
               Steps build on each other: each gain is measured with the steps above it done, so it can differ from the
               estimate Skill Check-in shows for that skill on its own.
             </p>
-            <ol className="space-y-2">
+            <ol className="space-y-2.5">
               {view.steps.map((step, index) => {
                 const Icon = ACTION_ICON[step.action];
                 const canCheckIn = onCheckIn && checkinIds?.has(step.id);
                 return (
-                  <li key={step.id} className="rounded-md border border-slate-800 p-3">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <p className="flex flex-wrap items-center gap-2 text-sm">
-                        <span className="flex size-6 items-center justify-center rounded-full bg-indigo-950 text-xs font-bold text-indigo-300">
-                          {index + 1}
-                        </span>
-                        <span className="font-semibold text-white">{step.label}</span>
-                        <Badge>{step.category}</Badge>
-                        <Badge tone={step.importance === "must" ? "indigo" : "neutral"}>
-                          {step.importance === "must" ? "Must-have" : "Nice to have"}
-                        </Badge>
+                  <li key={step.id} className="flex gap-3 rounded-lg border border-line bg-surface p-4 shadow-card">
+                    <span aria-hidden className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-fg">
+                      {index + 1}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <p className="flex flex-wrap items-center gap-2 text-sm">
+                          <span className="sr-only">Step {index + 1}: </span>
+                          <span className="font-semibold text-fg">{step.label}</span>
+                          <Badge>{step.category}</Badge>
+                          <Badge tone={step.importance === "must" ? "indigo" : "neutral"}>
+                            {step.importance === "must" ? "Must-have" : "Nice to have"}
+                          </Badge>
+                        </p>
+                        <p className="flex items-center gap-2 text-sm tabular-nums">
+                          <span className="rounded-full bg-pastel-mint px-2 py-0.5 text-xs font-semibold text-pastel-mint-ink">+{step.gain}</span>
+                          <span className="text-muted">→ ~{step.projected}%</span>
+                        </p>
+                      </div>
+                      <p className="mt-2 flex items-center gap-1.5 text-sm font-medium text-pastel-lavender-ink">
+                        <Icon className="size-4 shrink-0" aria-hidden />
+                        {step.action_label}
                       </p>
-                      <p className="text-sm tabular-nums">
-                        <span className="text-emerald-400">+{step.gain}</span>{" "}
-                        <span className="text-slate-400">→ ~{step.projected}%</span>
-                      </p>
+                      <p className="mt-1 text-sm text-body">{step.detail}</p>
+                      {canCheckIn && (
+                        <Button variant="secondary" size="sm" className="mt-3" onClick={() => onCheckIn(step.id)}>
+                          <ClipboardCheck aria-hidden />
+                          Check in on {step.label}
+                        </Button>
+                      )}
+                      {!canCheckIn && step.action === "add_evidence" && resumeId && (
+                        <Link
+                          to={`/resumes/${resumeId}/edit?step=${BUILDER_STEPS.indexOf("Experience")}`}
+                          className={buttonVariants({ variant: "secondary", size: "sm", className: "mt-3" })}
+                        >
+                          <FilePlus2 aria-hidden />
+                          Add it under a role in the resume builder
+                        </Link>
+                      )}
+                      {!canCheckIn && step.action === "add_evidence" && !resumeId && onShowEvidence && (
+                        <Button variant="secondary" size="sm" className="mt-3" onClick={() => onShowEvidence(step.id)}>
+                          <FilePlus2 aria-hidden />
+                          Show in the Evidence map
+                        </Button>
+                      )}
                     </div>
-                    <p className="mt-2 flex items-center gap-1.5 text-sm font-medium text-indigo-300">
-                      <Icon className="size-4 shrink-0" aria-hidden />
-                      {step.action_label}
-                    </p>
-                    <p className="mt-1 text-sm text-slate-300">{step.detail}</p>
-                    {canCheckIn && (
-                      <Button variant="secondary" size="sm" className="mt-2" onClick={() => onCheckIn(step.id)}>
-                        <ClipboardCheck aria-hidden />
-                        Check in on {step.label}
-                      </Button>
-                    )}
-                    {!canCheckIn && step.action === "add_evidence" && resumeId && (
-                      <Link to={`/resumes/${resumeId}/edit?step=${BUILDER_STEPS.indexOf("Experience")}`} className={buttonVariants({ variant: "secondary", size: "sm", className: "mt-2" })}>
-                        <FilePlus2 aria-hidden />
-                        Add it under a role in the resume builder
-                      </Link>
-                    )}
-                    {!canCheckIn && step.action === "add_evidence" && !resumeId && onShowEvidence && (
-                      <Button variant="secondary" size="sm" className="mt-2" onClick={() => onShowEvidence(step.id)}>
-                        <FilePlus2 aria-hidden />
-                        Show in the Evidence map
-                      </Button>
-                    )}
                   </li>
                 );
               })}
@@ -204,13 +193,13 @@ export function LiftPlan({
           </div>
         )}
         {view.skipped > 0 && (
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-muted">
             {view.skipped === 1 ? "1 fix is" : `${view.skipped} fixes are`} left out because you told Skill Check-in you
             haven't done {view.skipped === 1 ? "it" : "them"}.
           </p>
         )}
         {!view.already && view.steps.length > 0 && (
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-muted">
             Estimates use the same scoring as a real scan. Only make a change that is true; a rescan shows the real score.
           </p>
         )}

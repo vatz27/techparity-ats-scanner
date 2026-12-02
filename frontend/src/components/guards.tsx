@@ -96,20 +96,20 @@ export function RecruiterUpsell() {
   return (
     <section
       aria-labelledby="recruiter-upsell-heading"
-      className="mx-auto max-w-xl space-y-4 rounded-lg border border-indigo-900 bg-indigo-950/30 p-6 text-center"
+      className="mx-auto max-w-xl space-y-4 rounded-lg border border-line bg-surface p-6 text-center shadow-card"
     >
-      <span className="mx-auto flex size-12 items-center justify-center rounded-full bg-indigo-950 text-indigo-300">
+      <span className="mx-auto flex size-12 items-center justify-center rounded-full bg-primary-soft text-primary-soft-fg">
         <Briefcase className="size-6" aria-hidden />
       </span>
-      <h1 id="recruiter-upsell-heading" className="text-xl font-bold text-white">
+      <h1 id="recruiter-upsell-heading" className="text-xl font-semibold text-fg">
         This page is for employer accounts
       </h1>
-      <p className="text-sm text-slate-300">
+      <p className="text-sm text-body">
         Employers open jobs, review their job descriptions, and rank the resumes they received against one job with
         Talent Match. Every score links to the resume line behind it, Talent Match hides names by default, and nobody
         is rejected automatically.
       </p>
-      <p className="text-sm text-slate-400">Ask the administrator to turn on employer access for your account.</p>
+      <p className="text-sm text-muted">Ask the administrator to turn on employer access for your account.</p>
       <div className="flex flex-wrap justify-center gap-2">
         <Link to="/profile?plans=employer#membership" className={buttonVariants({ size: "sm" })}>
           See the employer plan

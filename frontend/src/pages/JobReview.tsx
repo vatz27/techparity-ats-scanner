@@ -1,10 +1,38 @@
+import {
+  ArrowLeft,
+  ArrowRight,
+  Building2,
+  CalendarClock,
+  Check,
+  CircleCheck,
+  Copy,
+  Gauge,
+  MapPin,
+  Plus,
+  Puzzle,
+  RefreshCw,
+  Send,
+  Sparkles,
+  Star,
+  TriangleAlert,
+  UsersRound,
+} from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
-import { FitRingPv, Modal, fmtD } from "@/components/pv";
+import { PageHeader } from "@/components/Layout";
+import { fmtD } from "@/components/pv";
+import { FitRing, ScoreRing, qualityStroke } from "@/components/talent/FitRing";
+import { SkillChips } from "@/components/talent/SkillChips";
+import { filterChip } from "@/components/talent/ThresholdChips";
+import { Button, buttonVariants, focusRing } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
+import { Badge, Card, Input, Label, Progress, Skeleton, StatCard, StatusChip, Textarea, type BadgeTone } from "@/components/ui/primitives";
+import { Tabs } from "@/components/ui/tabs";
 import { errorMessage } from "@/lib/api";
 import {
+  CANDIDATE_STATUS_TONE,
   DEFAULT_EMAIL_BODY,
   EMAIL_PLACEHOLDERS,
   LOG_MODE_NOTE,
@@ -19,10 +47,12 @@ import {
 } from "@/lib/hiring";
 import { hiringApi } from "@/lib/hiringApi";
 import type { HiringJob, HiringReview, HiringSuggestion, SuggestedProfile } from "@/lib/hiringTypes";
+import { pastelCallout } from "@/lib/reportTone";
+import { cn } from "@/lib/utils";
 import { useAuth } from "@/store/auth";
 import { useTalent } from "@/store/talent";
 
-import { STATUS_CLASS } from "./HiringDashboard";
+import { STATUS_TONE } from "./HiringDashboard";
 
 type Tab = "ai" | "roles" | "email" | "tailor" | "profiles";
 const TABS: Tab[] = ["ai", "roles", "email", "tailor", "profiles"];
@@ -46,11 +76,30 @@ function readEmail(): Partial<EmailDraft> {
   }
 }
 
-const SEV_BORDER = { high: "#f43f5e", med: "#f59e0b", low: "#64748b" } as const;
-const SEV_BADGE = { high: "b-poor", med: "b-fair", low: "" } as const;
+const SEV_BORDER = { high: "border-l-danger", med: "border-l-warning", low: "border-l-line-strong" } as const;
+const SEV_TONE: Record<HiringSuggestion["severity"], BadgeTone> = { high: "danger", med: "warning", low: "neutral" };
 const SEV_LABEL = { high: "High", med: "Medium", low: "Low" } as const;
-const qColor = (q: number) => (q >= 75 ? "#34d399" : q >= 50 ? "#fbbf24" : "#fb7185");
-const markStyle = { background: "rgba(99,102,241,.3)", color: "#e0e7ff", borderRadius: 3, padding: "0 2px" };
+/** Text colour for a 0-100 match percentage. */
+const pctInk = (pct: number) => (pct >= 75 ? "text-success-fg" : pct >= 50 ? "text-warning-fg" : "text-danger-fg");
+/** An ATS keyword highlighted inside the JD text. */
+const markClass = "rounded-sm bg-primary-soft px-0.5 text-primary-soft-fg";
+/** A boxed block of text inside a tab (preview, JD text). */
+const inset = "rounded-lg border border-line bg-canvas p-4 text-sm leading-relaxed text-body";
+
+function SectionTitle({ children, className }: { children: ReactNode; className?: string }) {
+  return <h3 className={cn("text-sm font-semibold text-fg", className)}>{children}</h3>;
+}
+
+function Field({ id, label, children }: { id: string; label: string; children: ReactNode }) {
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={id} className="block">
+        {label}
+      </Label>
+      {children}
+    </div>
+  );
+}
 
 /** Readable text for an opaque fix operation from the API. */
 function fixText(fix: unknown): string | null {
@@ -62,7 +111,7 @@ function fixText(fix: unknown): string | null {
   return null;
 }
 
-/** Port of the preview's V.jobreview (with jdSuggestions), on /api/hiring/jobs/{id}/*. */
+/** One job's JD review: AI suggestions, matched roles, outreach email, tailoring and suggested profiles. */
 export default function JobReview() {
   const jobId = Number(useParams().id);
   const navigate = useNavigate();
@@ -213,7 +262,18 @@ export default function JobReview() {
     }
   };
 
-  if (!J) return <p className="muted">Loading…</p>;
+  if (!J)
+    return (
+      <div className="space-y-4" aria-busy="true" aria-label="Loading the job">
+        <Skeleton className="h-8 w-64" />
+        <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-24" />
+          ))}
+        </div>
+        <Skeleton className="h-80" />
+      </div>
+    );
 
   const sug = review?.suggestions ?? [];
   const canFix = fixable(sug);
@@ -224,86 +284,88 @@ export default function JobReview() {
   const shown = profiles.filter((p) => p.fit >= threshold);
   const preview = profiles.find((p) => p.email) ?? null;
 
-  let body: ReactNode = <p className="muted">{reviewError ?? "Reviewing the JD…"}</p>;
+  let body: ReactNode = <p className="text-sm text-muted">{reviewError ?? "Reviewing the JD…"}</p>;
   if (review && tab === "ai") {
     body = (
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1.5fr) minmax(0,1fr)", gap: 20 }} className="rvw">
-        <div>
-          <div className="row between">
-            <b style={{ color: "#fff" }}>How to improve this JD</b>
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <SectionTitle>How to improve this JD</SectionTitle>
             {canFix.length > 0 && (
-              <button type="button" className="btn cyan sm" disabled={busy} onClick={() => void fix(null)}>
-                ✨ Fix all ({canFix.length})
-              </button>
+              <Button size="sm" disabled={busy} onClick={() => void fix(null)}>
+                <Sparkles aria-hidden />
+                Fix all ({canFix.length})
+              </Button>
             )}
           </div>
           {sug.length ? (
-            sug.map((s) => {
-              const fixes = s.fixes.map(fixText).filter((x): x is string => !!x);
-              return (
-                <div className="entry" key={s.id} style={{ marginTop: 10, borderLeft: `3px solid ${SEV_BORDER[s.severity]}` }}>
-                  <div className="row between">
-                    <div className="row" style={{ gap: 8 }}>
-                      <span className={`badge ${SEV_BADGE[s.severity]}`}>{SEV_LABEL[s.severity]}</span>
-                      <b style={{ color: "#fff" }}>{s.title}</b>
+            <ul className="mt-3 space-y-2.5">
+              {sug.map((s) => {
+                const fixes = s.fixes.map(fixText).filter((x): x is string => !!x);
+                return (
+                  <li className={cn("rounded-lg border border-l-[3px] border-line bg-surface p-3.5", SEV_BORDER[s.severity])} key={s.id}>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        <Badge tone={SEV_TONE[s.severity]}>{SEV_LABEL[s.severity]}</Badge>
+                        <b className="font-semibold text-fg">{s.title}</b>
+                      </div>
+                      {s.fixes.length > 0 && (
+                        <Button variant="secondary" size="sm" disabled={busy} onClick={() => void fix(s)}>
+                          Apply fix
+                        </Button>
+                      )}
                     </div>
-                    {s.fixes.length > 0 && (
-                      <button type="button" className="btn sec sm" disabled={busy} onClick={() => void fix(s)}>
-                        Apply fix
-                      </button>
-                    )}
-                  </div>
-                  <p className="small muted" style={{ margin: "6px 0" }}>
-                    {s.desc}
-                  </p>
-                  {s.evidence.map((e) => (
-                    <div className="mono xs del" key={e}>
-                      {e}
-                    </div>
-                  ))}
-                  {fixes.map((f) => (
-                    <div className="mono xs ins" key={f}>
-                      {s.evidence.length ? "" : "+ "}
-                      {f}
-                    </div>
-                  ))}
-                </div>
-              );
-            })
+                    <p className="my-1.5 text-sm text-muted">{s.desc}</p>
+                    {s.evidence.map((e) => (
+                      <div className="break-words font-mono text-xs text-danger-fg line-through" key={e}>
+                        {e}
+                      </div>
+                    ))}
+                    {fixes.map((f) => (
+                      <div className="break-words font-mono text-xs text-success-fg" key={f}>
+                        {s.evidence.length ? "" : "+ "}
+                        {f}
+                      </div>
+                    ))}
+                  </li>
+                );
+              })}
+            </ul>
           ) : (
-            <div className="entry" style={{ marginTop: 10 }}>
-              <span className="badge b-good">Good</span> <b style={{ color: "#fff" }}>No issues found</b>
-              <p className="small muted" style={{ margin: "6px 0 0" }}>
-                This JD is clear, specific and inclusive.
-              </p>
+            <div className="mt-3 rounded-lg border border-line bg-surface p-3.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge tone="success">Good</Badge> <b className="font-semibold text-fg">No issues found</b>
+              </div>
+              <p className="mt-1.5 text-sm text-muted">This JD is clear, specific and inclusive.</p>
             </div>
           )}
           {review.strengths.length > 0 && (
             <>
-              <p className="lbl" style={{ marginTop: 16 }}>
-                What's already good
-              </p>
-              <ul className="small muted" style={{ margin: 0, paddingLeft: 18, lineHeight: 1.8 }}>
+              <p className="mb-2 mt-5 text-xs font-semibold uppercase tracking-wide text-muted">What's already good</p>
+              <ul className="space-y-1.5">
                 {review.strengths.map((s) => (
-                  <li key={s}>✓ {s}</li>
+                  <li key={s} className="flex items-start gap-2 text-sm text-body">
+                    <CircleCheck className="mt-0.5 size-4 shrink-0 text-success-fg" aria-hidden />
+                    {s}
+                  </li>
                 ))}
               </ul>
             </>
           )}
         </div>
-        <div>
-          <b style={{ color: "#fff" }}>ATS keywords in this JD</b>
-          <p className="xs muted">Candidates are scored against these skills. Equivalent skills (e.g. AWS ↔ Azure) count as partial matches.</p>
+        <div className="min-w-0">
+          <SectionTitle>ATS keywords in this JD</SectionTitle>
+          <p className="mt-1 text-xs text-muted">Candidates are scored against these skills. Equivalent skills (e.g. AWS ↔ Azure) count as partial matches.</p>
           {review.categories.map((c) => (
-            <div key={c.name}>
-              <p className="lbl" style={{ margin: "10px 0 4px" }}>
-                {c.name}
-              </p>
-              {c.skills.map((k) => (
-                <span className="tag" key={k} style={{ borderColor: "#155e75", color: "var(--cy300)" }}>
-                  {k}
-                </span>
-              ))}
+            <div key={c.name} className="mt-3">
+              <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted">{c.name}</p>
+              <div className="flex flex-wrap gap-1.5">
+                {c.skills.map((k) => (
+                  <Badge tone="sky" key={k}>
+                    {k}
+                  </Badge>
+                ))}
+              </div>
             </div>
           ))}
         </div>
@@ -312,34 +374,43 @@ export default function JobReview() {
   } else if (review && tab === "roles") {
     body = (
       <>
-        <p className="small muted" style={{ marginTop: 0 }}>
+        <p className="mb-4 text-sm text-muted">
           Standard roles this JD lines up with, from the skills it asks for and the title. Use the closest one to sanity-check the title and level.
         </p>
-        <div className="g2">
+        <div className="grid gap-3 md:grid-cols-2">
           {review.roles.map((r, i) => (
-            <div className="entry" key={r.title} style={i === 0 ? { borderColor: "var(--cy)" } : undefined}>
-              <div className="row between">
-                <b style={{ color: "#fff" }}>{r.title}</b>
-                <b className="num" style={{ color: r.pct >= 75 ? "var(--good)" : r.pct >= 50 ? "var(--fair)" : "var(--poor)" }}>
-                  {r.pct}%
-                </b>
+            <div className={cn("space-y-2 rounded-lg border bg-surface p-4", i === 0 ? "border-pastel-mint-ink/50 ring-1 ring-pastel-mint-ink/30" : "border-line")} key={r.title}>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <b className="font-semibold text-fg">{r.title}</b>
+                  {i === 0 && (
+                    <Badge tone="mint" className="ml-2 align-middle">
+                      Closest
+                    </Badge>
+                  )}
+                  <div className="text-xs text-muted">
+                    {r.domain} · {r.level}
+                  </div>
+                </div>
+                <b className={cn("font-semibold tabular-nums", pctInk(r.pct))}>{r.pct}%</b>
               </div>
-              <div className="xs muted">
-                {r.domain} · {r.level}
+              <Progress value={r.pct} color="rgb(var(--tp-pastel-mint-ink))" label={`${r.title} ${r.pct}%`} />
+              <div className="flex flex-wrap gap-1.5">
+                {r.matched.map((k) => (
+                  <Badge tone="success" key={k}>
+                    <Check className="size-3" aria-hidden />
+                    <span className="sr-only">In your JD: </span>
+                    {k}
+                  </Badge>
+                ))}
+                {r.missing.map((k) => (
+                  <Badge key={k} title="Typical for this role but not in your JD">
+                    <Plus className="size-3" aria-hidden />
+                    <span className="sr-only">Not in your JD: </span>
+                    {k}
+                  </Badge>
+                ))}
               </div>
-              <div className="bar" style={{ margin: "8px 0" }}>
-                <span style={{ width: `${r.pct}%`, background: "var(--cy)" }} />
-              </div>
-              {r.matched.map((k) => (
-                <span className="tag ok" key={k}>
-                  ✓ {k}
-                </span>
-              ))}
-              {r.missing.map((k) => (
-                <span className="tag" key={k} title="Typical for this role but not in your JD">
-                  + {k}
-                </span>
-              ))}
             </div>
           ))}
         </div>
@@ -347,77 +418,74 @@ export default function JobReview() {
     );
   } else if (review && tab === "email") {
     body = (
-      <div className="g2" style={{ alignItems: "start" }}>
-        <div className="stack" style={{ gap: 10 }}>
-          <b style={{ color: "#fff" }}>Outreach email</b>
-          <div className="g2">
-            <div className="fld">
-              <label className="lbl" htmlFor="em-fn">
-                From name
-              </label>
-              <input className="inp" id="em-fn" value={em.from_name} placeholder="Your name" onChange={(e) => setEmail({ from_name: e.target.value })} />
-            </div>
-            <div className="fld">
-              <label className="lbl" htmlFor="em-fe">
-                Reply-to email (replies go here)
-              </label>
-              <input className="inp" id="em-fe" value={em.reply_to} placeholder="you@company.com" onChange={(e) => setEmail({ reply_to: e.target.value })} />
-            </div>
+      <div className="grid items-start gap-6 lg:grid-cols-2">
+        <div className="min-w-0 space-y-3">
+          <SectionTitle>Outreach email</SectionTitle>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field id="em-fn" label="From name">
+              <Input id="em-fn" value={em.from_name} placeholder="Your name" onChange={(e) => setEmail({ from_name: e.target.value })} />
+            </Field>
+            <Field id="em-fe" label="Reply-to email (replies go here)">
+              <Input id="em-fe" value={em.reply_to} placeholder="you@company.com" onChange={(e) => setEmail({ reply_to: e.target.value })} />
+            </Field>
           </div>
-          <div className="fld">
-            <label className="lbl" htmlFor="em-co">
-              Company
-            </label>
-            <input className="inp" id="em-co" value={em.company} placeholder="Company name" onChange={(e) => setEmail({ company: e.target.value })} />
-          </div>
-          <div className="fld">
-            <label className="lbl" htmlFor="em-su">
-              Subject
-            </label>
-            <input className="inp" id="em-su" value={em.subject} onChange={(e) => setEmail({ subject: e.target.value })} />
-          </div>
-          <div className="fld">
-            <label className="lbl" htmlFor="em-bd">
-              Email content
-            </label>
-            <textarea className="ta prose" id="em-bd" rows={10} value={em.body} onChange={(e) => setEmail({ body: e.target.value })} />
-          </div>
-          <p className="xs muted" style={{ margin: 0 }}>
-            Placeholders: {EMAIL_PLACEHOLDERS.join(" ")}
+          <Field id="em-co" label="Company">
+            <Input id="em-co" value={em.company} placeholder="Company name" onChange={(e) => setEmail({ company: e.target.value })} />
+          </Field>
+          <Field id="em-su" label="Subject">
+            <Input id="em-su" value={em.subject} onChange={(e) => setEmail({ subject: e.target.value })} />
+          </Field>
+          <Field id="em-bd" label="Email content">
+            <Textarea id="em-bd" rows={10} className="font-sans text-sm" value={em.body} onChange={(e) => setEmail({ body: e.target.value })} />
+          </Field>
+          <p className="text-xs text-muted">
+            Placeholders:{" "}
+            {EMAIL_PLACEHOLDERS.map((ph) => (
+              <code key={ph} className="mr-1 inline-block rounded bg-subtle px-1 font-mono text-[11px] text-body">
+                {ph}
+              </code>
+            ))}
           </p>
-          {emailMode === "log" && <div className="amberbox small">{LOG_MODE_NOTE}: emails you send here are not delivered.</div>}
+          {emailMode === "log" && (
+            <p className={cn("flex items-start gap-2 rounded-lg border px-3.5 py-2.5 text-sm", pastelCallout.butter)} role="note">
+              <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+              {LOG_MODE_NOTE}: emails you send here are not delivered.
+            </p>
+          )}
         </div>
-        <div>
-          <b style={{ color: "#fff" }}>Preview for {preview ? profileName(preview, blind) : "a candidate"}</b>
-          <div className="entry small" style={{ marginTop: 10, lineHeight: 1.7 }}>
+        <div className="min-w-0">
+          <SectionTitle>Preview for {preview ? profileName(preview, blind) : "a candidate"}</SectionTitle>
+          <div className={cn(inset, "mt-3")}>
             <div>
-              <span className="muted">From:</span> {em.from_name} · <span className="muted">Reply-to:</span> {em.reply_to}
+              <span className="text-muted">From:</span> {em.from_name} · <span className="text-muted">Reply-to:</span> {em.reply_to}
             </div>
             <div>
-              <span className="muted">To:</span> {preview?.email ?? "—"}
+              <span className="text-muted">To:</span> {preview?.email ?? "—"}
             </div>
             <div>
-              <span className="muted">Subject:</span> {fillTemplate(em.subject, vars(preview))}
+              <span className="text-muted">Subject:</span> {fillTemplate(em.subject, vars(preview))}
             </div>
-            <hr style={{ borderColor: "var(--pv-border)" }} />
-            <div style={{ whiteSpace: "pre-wrap" }}>{fillTemplate(em.body, vars(preview))}</div>
+            <hr className="my-3 border-line" />
+            <div className="whitespace-pre-wrap break-words">{fillTemplate(em.body, vars(preview))}</div>
           </div>
-          <p className="xs muted">"Send" on a suggested profile sends this email from the server and adds that person to your candidate pool as Contacted.</p>
+          <p className="mt-2 text-xs text-muted">"Send" on a suggested profile sends this email from the server and adds that person to your candidate pool as Contacted.</p>
         </div>
       </div>
     );
   } else if (review && tab === "tailor") {
     body = (
-      <div className="g2" style={{ alignItems: "start" }}>
-        <div>
-          <b style={{ color: "#fff" }}>Your JD</b>{" "}
-          <span className="xs muted">
-            <mark style={markStyle}>highlighted</mark> = ATS keywords
-          </span>
-          <div className="entry small" style={{ marginTop: 8, whiteSpace: "pre-wrap", lineHeight: 1.7 }}>
+      <div className="grid items-start gap-6 lg:grid-cols-2">
+        <div className="min-w-0">
+          <div className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1">
+            <SectionTitle>Your JD</SectionTitle>
+            <span className="text-xs text-muted">
+              <mark className={markClass}>highlighted</mark> = ATS keywords
+            </span>
+          </div>
+          <div className={cn(inset, "mt-2 whitespace-pre-wrap break-words")}>
             {highlightParts(J.jd_text, review.skills).map((p, i) =>
               p.hit ? (
-                <mark key={i} style={markStyle}>
+                <mark key={i} className={markClass}>
                   {p.text}
                 </mark>
               ) : (
@@ -426,15 +494,15 @@ export default function JobReview() {
             )}
           </div>
         </div>
-        <div>
-          <div className="row between">
-            <span>
-              <b style={{ color: "#fff" }}>Tailored JD</b> <span className="badge b-cyan">Structured</span>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2">
+              <SectionTitle>Tailored JD</SectionTitle> <Badge tone="sky">Structured</Badge>
             </span>
-            <div className="row" style={{ gap: 6 }}>
-              <button
-                type="button"
-                className="btn sec sm"
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
                 onClick={() =>
                   navigator.clipboard?.writeText(tailored).then(
                     () => toast("Tailored JD copied"),
@@ -442,167 +510,191 @@ export default function JobReview() {
                   )
                 }
               >
-                ⧉ Copy
-              </button>
-              <button type="button" className="btn cyan sm" disabled={busy || tailored.trim().length < 30} onClick={() => void adoptTailored()}>
-                Use this JD ↻
-              </button>
+                <Copy aria-hidden />
+                Copy
+              </Button>
+              <Button size="sm" disabled={busy || tailored.trim().length < 30} onClick={() => void adoptTailored()}>
+                <RefreshCw aria-hidden />
+                Use this JD
+              </Button>
             </div>
           </div>
-          <textarea className="ta prose" rows={16} style={{ marginTop: 8 }} value={tailored} aria-label="Tailored JD" onChange={(e) => setTailored(e.target.value)} />
+          <Textarea rows={16} className="mt-2 font-sans text-sm" value={tailored} aria-label="Tailored JD" onChange={(e) => setTailored(e.target.value)} />
         </div>
       </div>
     );
   } else if (tab === "profiles") {
     body = (
       <>
-        <div className="row between">
-          <div>
-            <b style={{ color: "#fff" }}>🏢 Your candidates and suggested profiles ({profiles.length})</b>
-            <p className="xs muted" style={{ margin: "2px 0 0" }}>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 max-w-3xl">
+            <SectionTitle>Your candidates and suggested profiles ({profiles.length})</SectionTitle>
+            <p className="mt-0.5 text-xs text-muted">
               TechParity resumes whose owners opted in to employers, plus your own candidate pool, scored against this JD with the Talent Match engine. Sending an
               email adds the person to your candidate pool.
             </p>
           </div>
-          <div className="row" style={{ gap: 6 }}>
+          <div role="group" aria-label="Minimum fit" className="flex flex-wrap items-center gap-1.5">
             {THRESHOLDS.map((x) => (
-              <button type="button" key={x} className={`chip${threshold === x ? " on" : ""}`} onClick={() => setThreshold(x)}>
+              <button type="button" key={x} aria-pressed={threshold === x} className={filterChip(threshold === x)} onClick={() => setThreshold(x)}>
                 {x ? `${x}%+` : "All"}
               </button>
             ))}
           </div>
         </div>
-        <div className="stack" style={{ gap: 10, marginTop: 12 }}>
+        <ul className="mt-4 space-y-2.5">
           {shown.map((c) => (
-            <div className="entry" key={c.key} style={{ display: "grid", gridTemplateColumns: "58px minmax(0,1fr) auto", gap: 14, alignItems: "start" }}>
-              <FitRingPv value={c.fit} />
-              <div style={{ minWidth: 0 }}>
-                <div className="row" style={{ gap: 6 }}>
-                  <b style={{ color: "#fff" }}>{profileName(c, blind)}</b>
-                  {c === best && <span className="badge b-good">★ Best match</span>}
-                  <span className="badge">{c.source === "platform" ? "Platform" : "Your pool"}</span>
-                  {c.contacted && <span className="badge b-cyan">✓ Contacted · in your pool</span>}
+            <li className="flex flex-wrap items-start gap-4 rounded-lg border border-line bg-surface p-4 sm:flex-nowrap" key={c.key}>
+              <FitRing value={c.fit} size={58} caption="fit" />
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <b className="font-semibold text-fg">{profileName(c, blind)}</b>
+                  {c === best && (
+                    <Badge tone="success">
+                      <Star className="size-3" aria-hidden />
+                      Best match
+                    </Badge>
+                  )}
+                  <Badge>{c.source === "platform" ? "Platform" : "Your pool"}</Badge>
+                  {c.contacted && <StatusChip tone={CANDIDATE_STATUS_TONE.contacted}>Contacted · in your pool</StatusChip>}
                 </div>
-                <div className="small muted">{c.headline}</div>
-                <div className="xs" style={{ margin: "4px 0" }}>
+                <p className="text-sm text-muted">{c.headline}</p>
+                <p className="text-xs text-body">
                   {c.total_years}y total · {c.relevant_years}y relevant to this JD{J.years ? ` · ${J.years}+ asked` : ""}
-                </div>
-                {c.matched.map((k) => (
-                  <span className="tag ok" key={`m-${k}`}>
-                    ✓ {k}
-                  </span>
-                ))}
-                {c.partial.map((p) => (
-                  <span className="tag par" key={`p-${p.skill}`}>
-                    ≈ {p.skill} ({p.via})
-                  </span>
-                ))}
-                {c.missing.map((k) => (
-                  <span className="tag bad" key={`x-${k}`}>
-                    ✕ {k}
-                  </span>
-                ))}
+                </p>
+                <SkillChips
+                  matched={c.matched}
+                  equivalent={c.partial.map((p) => `${p.skill} (${p.via})`)}
+                  missing={c.missing}
+                  max={Number.POSITIVE_INFINITY}
+                />
               </div>
-              <div className="stack" style={{ gap: 6 }}>
+              <div className="flex w-full shrink-0 flex-col gap-1.5 sm:w-auto sm:items-end">
                 {c.email ? (
                   c.contacted ? (
-                    <Link className="btn sec sm" to={`/hire/candidates?job=${J.id}`}>
+                    <Link className={buttonVariants({ variant: "secondary", size: "sm" })} to={`/hire/candidates?job=${J.id}`}>
                       View in pool
                     </Link>
                   ) : emailOk ? (
-                    <button type="button" className="btn cyan sm" onClick={() => setSendTo(c)}>
-                      ➤ Send email
-                    </button>
+                    <Button size="sm" onClick={() => setSendTo(c)}>
+                      <Send aria-hidden />
+                      Send email
+                    </Button>
                   ) : (
-                    <span className="xs muted">{J.status === "Completed" ? "Job completed" : "Job expired"}</span>
+                    <span className="text-xs text-muted">{J.status === "Completed" ? "Job completed" : "Job expired"}</span>
                   )
                 ) : (
-                  <span className="xs muted">No public email</span>
+                  <span className="text-xs text-muted">No public email</span>
                 )}
               </div>
-            </div>
+            </li>
           ))}
-          {shown.length === 0 && <p className="small muted">{profiles.length ? `No one reaches ${threshold}% fit for this JD.` : "No profiles yet."}</p>}
-        </div>
+        </ul>
+        {shown.length === 0 && <p className="mt-4 text-sm text-muted">{profiles.length ? `No one reaches ${threshold}% fit for this JD.` : "No profiles yet."}</p>}
       </>
     );
   }
 
+  const status = jobStatusLabel(J);
+  const meta = "inline-flex items-center gap-1";
+
   return (
     <>
-      <div className="row between" style={{ marginBottom: 14 }}>
-        <div className="row" style={{ gap: 10 }}>
-          <Link className="btn out sm" to={`/hiring/jobs/${J.id}/edit`}>
-            ← Back · edit JD
-          </Link>
-          <b style={{ color: "#fff", fontSize: 18 }}>{J.role}</b>
-          <span className="badge b-cyan">Employer</span>
-          {J.client && <span className="small muted">🏢 {J.client}</span>}
-          <span className="small muted">📍 {J.location}</span>
-          <span className={`badge ${STATUS_CLASS[jobStatusLabel(J)] ?? ""}`}>{jobStatusLabel(J)}</span>
-          {J.expiry_date && <span className="small muted">Expires {fmtD(J.expiry_date)}</span>}
-          {J.years ? <span className="small muted">{J.years}+ yrs</span> : null}
-          <span className="small muted">
-            {words} words · {review?.skills.length ?? 0} skills
+      <Link to={`/hiring/jobs/${J.id}/edit`} className={cn("mb-3 inline-flex items-center gap-1.5 rounded-sm text-sm font-medium text-link hover:underline", focusRing)}>
+        <ArrowLeft className="size-4" aria-hidden />
+        Back · edit JD
+      </Link>
+      <PageHeader
+        title={
+          <span className="inline-flex flex-wrap items-center gap-2">
+            {J.role}
+            <Badge tone="mint">Employer</Badge>
           </span>
-        </div>
-        <div className="row">
-          <Link className="btn sec sm" to="/hiring">
-            Hiring dashboard
-          </Link>
-          <Link className="btn cyan sm" to="/hiring/jobs/new">
-            ＋ New job opening
-          </Link>
-        </div>
+        }
+        description={
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <StatusChip tone={STATUS_TONE[status] ?? "neutral"}>{status}</StatusChip>
+            {J.client && (
+              <span className={meta}>
+                <Building2 className="size-3.5 text-faint" aria-hidden />
+                {J.client}
+              </span>
+            )}
+            <span className={meta}>
+              <MapPin className="size-3.5 text-faint" aria-hidden />
+              {J.location}
+            </span>
+            {J.expiry_date && (
+              <span className={meta}>
+                <CalendarClock className="size-3.5 text-faint" aria-hidden />
+                Expires {fmtD(J.expiry_date)}
+              </span>
+            )}
+            {J.years ? <span>{J.years}+ yrs</span> : null}
+            <span>
+              {words} words · {review?.skills.length ?? 0} skills
+            </span>
+          </span>
+        }
+        actions={
+          <>
+            <Link className={buttonVariants({ variant: "secondary", size: "sm" })} to="/hiring">
+              Hiring dashboard
+            </Link>
+            <Link className={buttonVariants({ variant: "secondary", size: "sm" })} to="/hiring/jobs/new">
+              <Plus aria-hidden />
+              New job opening
+            </Link>
+          </>
+        }
+      />
+      <div className="mb-5 grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+        <Card className="flex flex-col items-start gap-2.5 p-4 sm:flex-row sm:items-center sm:gap-3.5">
+          <ScoreRing value={q} size={48} caption="JD" label={`JD quality ${q} out of 100`} strokeClass={qualityStroke(q)} />
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-muted">JD quality</p>
+            <p className="mt-0.5 font-semibold text-fg">{review ? (sug.length ? `${sug.length} fixes suggested` : "No issues found") : "Reviewing…"}</p>
+            <p className="mt-0.5 text-xs text-muted">{review?.mode === "claude" ? "AI review" : "rules review"}</p>
+          </div>
+        </Card>
+        <StatCard
+          label="Level"
+          value={review?.level || "—"}
+          pastel="peach"
+          icon={<Gauge />}
+          hint={`${review?.years ? `${review.years}+ years asked · ` : ""}${words} words`}
+        />
+        <StatCard
+          label="Skills detected"
+          value={review?.skills.length ?? 0}
+          pastel="sky"
+          icon={<Puzzle />}
+          hint={(review?.categories ?? [])
+            .slice(0, 3)
+            .map((c) => c.name)
+            .join(" · ")}
+        />
+        <button type="button" className={cn("rounded-lg text-left transition-shadow hover:shadow-pop", focusRing)} onClick={() => setTab("profiles")}>
+          <StatCard
+            label="Strong match (80%+)"
+            value={profiles.filter((c) => c.fit >= 80).length}
+            pastel="mint"
+            icon={<UsersRound />}
+            hint={
+              <span className="inline-flex items-center gap-1">
+                {profiles.length} suggested{best ? ` · best: ${profileName(best, blind)} ${best.fit}%` : ""}
+                <ArrowRight className="size-3" aria-hidden />
+              </span>
+            }
+          />
+        </button>
       </div>
-      <div className="g4" style={{ marginBottom: 16 }}>
-        <div className="stat row" style={{ gap: 12, flexWrap: "nowrap" }}>
-          <div className="fitr" style={{ background: `conic-gradient(${qColor(q)} ${q}%, var(--pv-muted) 0)` }}>
-            <div>
-              <div>
-                <b className="num">{q}</b>JD
-              </div>
-            </div>
-          </div>
-          <div>
-            <b style={{ color: "#fff" }}>JD quality</b>
-            <div className="xs muted">
-              {review ? (sug.length ? `${sug.length} fixes suggested` : "No issues found") : "Reviewing…"} · {review?.mode === "claude" ? "AI review" : "rules review"}
-            </div>
-          </div>
-        </div>
-        <div className="stat">
-          <div style={{ fontSize: 20 }}>🎚</div>
-          <b style={{ color: "#fff" }}>{review?.level || "—"}</b>
-          <div className="xs muted">
-            {review?.years ? `${review.years}+ years asked · ` : ""}
-            {words} words
-          </div>
-        </div>
-        <div className="stat">
-          <div style={{ fontSize: 20 }}>🧩</div>
-          <b style={{ color: "#fff" }}>{review?.skills.length ?? 0} skills detected</b>
-          <div className="xs muted">{(review?.categories ?? []).slice(0, 3).map((c) => c.name).join(" · ")}</div>
-        </div>
-        <a
-          className="stat"
-          href="#"
-          style={{ cursor: "pointer", textDecoration: "none" }}
-          onClick={(e) => {
-            e.preventDefault();
-            setTab("profiles");
-          }}
-        >
-          <div style={{ fontSize: 20 }}>👥</div>
-          <b style={{ color: "#fff" }}>{profiles.filter((c) => c.fit >= 80).length} strong match (80%+)</b>
-          <div className="xs muted">
-            {profiles.length} suggested{best ? ` · best: ${profileName(best, blind)} ${best.fit}%` : ""} →
-          </div>
-        </a>
-      </div>
-      <div className="card pad">
-        <div className="tabs" role="tablist">
-          {(
+      <Card className="p-4 sm:p-5">
+        <Tabs
+          label="JD review"
+          value={tab}
+          onChange={setTab}
+          items={(
             [
               ["ai", "AI suggestions", sug.length],
               ["roles", "Matched roles", null],
@@ -610,48 +702,68 @@ export default function JobReview() {
               ["tailor", "Tailor the job", null],
               ["profiles", "Suggested profiles", profiles.length],
             ] as const
-          ).map(([k, l, n]) => (
-            <button type="button" role="tab" aria-selected={tab === k} key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>
-              {l} {n !== null && <span className="badge b-cyan">{n}</span>}
-            </button>
-          ))}
+          ).map(([k, l, n]) => ({
+            value: k,
+            label: (
+              <span className="inline-flex items-center gap-1.5">
+                {l}
+                {n !== null && (
+                  <Badge tone="mint" className="px-1.5 py-0">
+                    {n}
+                  </Badge>
+                )}
+              </span>
+            ),
+          }))}
+        />
+        <div role="tabpanel" className="mt-5">
+          {body}
         </div>
-        {body}
-      </div>
-      <div className="row end" style={{ marginTop: 16 }}>
-        <Link className="btn cyan" to={`/hire?job=${J.id}`}>
-          Rank my candidate pool in Talent Match →
+      </Card>
+      <div className="mt-5 flex justify-end">
+        <Link className={cn(buttonVariants(), "max-sm:w-full")} to={`/hire?job=${J.id}`}>
+          Rank my candidate pool in Talent Match
+          <ArrowRight aria-hidden />
         </Link>
       </div>
 
-      <Modal open={!!sendTo} onClose={() => setSendTo(null)}>
-        {sendTo && (
+      <Dialog
+        open={!!sendTo}
+        onClose={() => setSendTo(null)}
+        title={sendTo ? `Send email to ${profileName(sendTo, blind)}?` : "Send email"}
+        description={sendTo ? `From ${em.from_name} · Reply-to ${em.reply_to} · To ${sendTo.email}` : undefined}
+        footer={
           <>
-            <h3>Send email to {profileName(sendTo, blind)}?</h3>
-            <p className="cd">
-              From {em.from_name} · Reply-to {em.reply_to} · To {sendTo.email}
-            </p>
-            {emailMode === "log" && <div className="amberbox small">{LOG_MODE_NOTE}: it won't reach {profileName(sendTo, blind)}.</div>}
-            <div className="entry small" style={{ marginTop: 10, whiteSpace: "pre-wrap", lineHeight: 1.7 }}>
-              <b>{fillTemplate(em.subject, vars(sendTo))}</b>
+            <Button variant="secondary" onClick={() => setSendTo(null)}>
+              Cancel
+            </Button>
+            <Button disabled={!em.from_name.trim() || !em.reply_to.trim()} loading={busy} onClick={() => void send()}>
+              {!busy && <Send aria-hidden />}
+              Send
+            </Button>
+          </>
+        }
+      >
+        {sendTo && (
+          <div className="space-y-3">
+            {emailMode === "log" && (
+              <p className={cn("flex items-start gap-2 rounded-lg border px-3.5 py-2.5 text-sm", pastelCallout.butter)} role="note">
+                <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+                {LOG_MODE_NOTE}: it won't reach {profileName(sendTo, blind)}.
+              </p>
+            )}
+            <div className={cn(inset, "whitespace-pre-wrap break-words")}>
+              <b className="font-semibold text-fg">{fillTemplate(em.subject, vars(sendTo))}</b>
               {"\n\n"}
               {fillTemplate(em.body, vars(sendTo))}
             </div>
-            <div className="cyanbox" style={{ marginTop: 12 }}>
-              After sending, this person is in your candidate pool. Someone new is added for this job as <b>Contacted</b>; someone already in your pool keeps their
-              status and job.
-            </div>
-            <div className="row end" style={{ marginTop: 14 }}>
-              <button type="button" className="btn out" onClick={() => setSendTo(null)}>
-                Cancel
-              </button>
-              <button type="button" className="btn cyan" disabled={busy || !em.from_name.trim() || !em.reply_to.trim()} onClick={() => void send()}>
-                ➤ Send
-              </button>
-            </div>
-          </>
+            <p className={cn("rounded-lg border px-3.5 py-2.5 text-sm", pastelCallout.sky)}>
+              After sending, this person is in your candidate pool. Someone new is added for this job as <b className="font-semibold">Contacted</b>; someone
+              already in your pool keeps their status and job.
+            </p>
+          </div>
         )}
-      </Modal>
+      </Dialog>
     </>
   );
 }

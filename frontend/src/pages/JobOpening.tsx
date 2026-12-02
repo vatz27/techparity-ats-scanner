@@ -1,13 +1,18 @@
-import { useEffect, useRef, useState } from "react";
+import { ArrowLeft, ArrowRight, PenLine, Sparkles, Upload, Wand2 } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/Layout";
 import { RichTextEditor } from "@/components/RichTextEditor";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Badge, Card, Checkbox, Input, Label, Select } from "@/components/ui/primitives";
+import { Tabs } from "@/components/ui/tabs";
 import { api, errorMessage } from "@/lib/api";
 import { COUNTRIES, SAMPLE_JOB, enhancedMessage, htmlToText, jobLocation, savedJobMessage, textToHtml, wordCount } from "@/lib/hiring";
 import { hiringApi } from "@/lib/hiringApi";
 import { JOB_STATUSES, type HiringJob, type HiringJobInput, type JobStatus } from "@/lib/hiringTypes";
+import { cn } from "@/lib/utils";
 
 interface Draft {
   role: string;
@@ -56,7 +61,24 @@ const jobToDraft = (j: HiringJob): Draft => ({
   showCompany: j.show_company,
 });
 
-const stepCircle = { background: "var(--cy)", borderColor: "var(--cy)" };
+const STEPS = [
+  { n: 1, label: "Role & location", on: true },
+  { n: 2, label: "Job description", on: true },
+  { n: 3, label: "Review", on: false },
+] as const;
+
+/** A labelled form field: label above, control, optional hint below. */
+function Field({ id, label, hint, children }: { id: string; label: string; hint?: string; children: ReactNode }) {
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={id} className="block">
+        {label}
+      </Label>
+      {children}
+      {hint && <p className="text-xs text-muted">{hint}</p>}
+    </div>
+  );
+}
 
 /** Port of the preview's V.newjob (new and edit), saving through /api/hiring/jobs. */
 export default function JobOpening() {
@@ -158,156 +180,141 @@ export default function JobOpening() {
         title={editId === null ? "New job opening" : "Edit job opening"}
         description="Describe the role. TechParity reviews the job description, then ranks your candidate pool and suggests profiles."
         actions={
-          <Link className="btn out" to="/hiring">
-            ← Hiring dashboard
+          <Link className={buttonVariants({ variant: "secondary" })} to="/hiring">
+            <ArrowLeft aria-hidden />
+            Hiring dashboard
           </Link>
         }
       />
-      <div className="steps">
-        <span className="s on">
-          <span className="c" style={stepCircle}>
-            1
-          </span>
-          Role & location
-        </span>
-        ·
-        <span className="s on">
-          <span className="c" style={stepCircle}>
-            2
-          </span>
-          Job description
-        </span>
-        ·
-        <span className="s">
-          <span className="c">3</span>Review
-        </span>
-      </div>
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(0,340px) minmax(0,1fr)", gap: 18 }} className="rvw">
-        <div className="card pad stack" style={{ gap: 14 }}>
-          <div className="fld">
-            <label className="lbl" htmlFor="nj-role">
-              Target role
-            </label>
-            <input className="inp" id="nj-role" value={d.role} placeholder="e.g. Senior .NET Developer" onChange={(e) => set({ role: e.target.value })} />
-          </div>
-          <div className="fld">
-            <label className="lbl" htmlFor="nj-client">
-              Client name
-            </label>
-            <input className="inp" id="nj-client" value={d.client} placeholder="e.g. Northwind Fintech" onChange={(e) => set({ client: e.target.value })} />
-          </div>
-          <div className="g2" style={{ gap: 10 }}>
-            <div className="fld">
-              <label className="lbl" htmlFor="nj-status">
-                Job status
-              </label>
-              <select className="sel" id="nj-status" value={d.status} onChange={(e) => set({ status: e.target.value as JobStatus })}>
+      <ol className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm font-semibold" aria-label="Steps">
+        {STEPS.map((step, i) => (
+          <li key={step.n} className={cn("inline-flex items-center gap-2", step.on ? "text-fg" : "text-muted")}>
+            {i > 0 && <span aria-hidden className="mr-1 hidden h-px w-6 bg-line-strong sm:inline-block" />}
+            <span
+              className={cn(
+                "inline-flex size-6 items-center justify-center rounded-full text-xs tabular-nums",
+                step.on ? "bg-primary text-primary-fg" : "border border-line-strong text-muted",
+              )}
+              aria-hidden
+            >
+              {step.n}
+            </span>
+            {step.label}
+          </li>
+        ))}
+      </ol>
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,340px)_minmax(0,1fr)]">
+        <Card className="space-y-4 p-5">
+          <Field id="nj-role" label="Target role">
+            <Input id="nj-role" value={d.role} placeholder="e.g. Senior .NET Developer" onChange={(e) => set({ role: e.target.value })} />
+          </Field>
+          <Field id="nj-client" label="Client name">
+            <Input id="nj-client" value={d.client} placeholder="e.g. Northwind Fintech" onChange={(e) => set({ client: e.target.value })} />
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field id="nj-status" label="Job status">
+              <Select id="nj-status" value={d.status} onChange={(e) => set({ status: e.target.value as JobStatus })}>
                 {JOB_STATUSES.map((s) => (
                   <option key={s}>{s}</option>
                 ))}
-              </select>
-            </div>
-            <div className="fld">
-              <label className="lbl" htmlFor="nj-expiry">
-                Expiry date
-              </label>
-              <input className="inp" type="date" id="nj-expiry" value={d.expiry} onChange={(e) => set({ expiry: e.target.value })} />
-            </div>
+              </Select>
+            </Field>
+            <Field id="nj-expiry" label="Expiry date">
+              <Input type="date" id="nj-expiry" value={d.expiry} onChange={(e) => set({ expiry: e.target.value })} />
+            </Field>
           </div>
-          <div className="fld">
-            <label className="lbl" htmlFor="nj-years">
-              Years of experience (optional)
-            </label>
-            <input className="inp" type="number" min={0} max={40} id="nj-years" value={d.years} placeholder="e.g. 6" onChange={(e) => set({ years: e.target.value })} />
-          </div>
-          <div className="fld">
-            <label className="lbl" htmlFor="nj-skills">
-              Skills (optional, comma-separated)
-            </label>
-            <input className="inp" id="nj-skills" value={d.skills} placeholder="e.g. C#, ASP.NET Core, Azure" onChange={(e) => set({ skills: e.target.value })} />
-            <span className="xs muted" style={{ marginTop: 4 }}>
-              Added to the JD's must-haves when you review.
-            </span>
-          </div>
-          <div className="fld">
-            <label className="lbl" htmlFor="nj-country">
-              Location · country
-            </label>
-            <select className="sel" id="nj-country" value={d.country} onChange={(e) => set({ country: e.target.value })}>
+          <Field id="nj-years" label="Years of experience (optional)">
+            <Input type="number" min={0} max={40} id="nj-years" value={d.years} placeholder="e.g. 6" onChange={(e) => set({ years: e.target.value })} />
+          </Field>
+          <Field id="nj-skills" label="Skills (optional, comma-separated)" hint="Added to the JD's must-haves when you review.">
+            <Input id="nj-skills" value={d.skills} placeholder="e.g. C#, ASP.NET Core, Azure" onChange={(e) => set({ skills: e.target.value })} />
+          </Field>
+          <Field id="nj-country" label="Location · country">
+            <Select id="nj-country" value={d.country} onChange={(e) => set({ country: e.target.value })}>
               {(COUNTRIES.includes(d.country) ? COUNTRIES : [d.country, ...COUNTRIES]).map((c) => (
                 <option key={c}>{c}</option>
               ))}
-            </select>
+            </Select>
+          </Field>
+          <Field id="nj-city" label="City (optional)">
+            <Input id="nj-city" value={d.city} placeholder="e.g. Chennai" onChange={(e) => set({ city: e.target.value })} />
+          </Field>
+          <div className="space-y-1">
+            <Checkbox label="Post to job seekers" checked={d.posted} onChange={(e) => set({ posted: e.target.checked })} />
+            <p className="pl-6 text-xs text-muted">Job seekers on TechParity see this job in Job openings while it is Open and not expired, and can apply.</p>
           </div>
-          <div className="fld">
-            <label className="lbl" htmlFor="nj-city">
-              City (optional)
-            </label>
-            <input className="inp" id="nj-city" value={d.city} placeholder="e.g. Chennai" onChange={(e) => set({ city: e.target.value })} />
+          <div className="space-y-1">
+            <Checkbox label="Show company name" checked={d.showCompany} onChange={(e) => set({ showCompany: e.target.checked })} />
+            <p className="pl-6 text-xs text-muted">Job seekers see the client name (or yours). Off: they see "Confidential company".</p>
           </div>
-          <div className="fld">
-            <label className="sw">
-              <input type="checkbox" checked={d.posted} onChange={(e) => set({ posted: e.target.checked })} />
-              Post to job seekers
-            </label>
-            <span className="xs muted" style={{ marginTop: 4 }}>
-              Job seekers on TechParity see this job in Job openings while it is Open and not expired, and can apply.
-            </span>
-          </div>
-          <div className="fld">
-            <label className="sw">
-              <input type="checkbox" checked={d.showCompany} onChange={(e) => set({ showCompany: e.target.checked })} />
-              Show company name
-            </label>
-            <span className="xs muted" style={{ marginTop: 4 }}>
-              Job seekers see the client name (or yours). Off: they see "Confidential company".
-            </span>
-          </div>
-          <button
-            type="button"
-            className="btn sec"
+          <Button
+            variant="secondary"
+            className="w-full"
             onClick={() => {
               setD({ ...blankDraft(), ...SAMPLE_JOB, expiry: d.expiry, html: SAMPLE_JOB.jd_html });
               setJdMode("write");
             }}
           >
-            🪄 Try a sample JD
-          </button>
-        </div>
-        <div className="card pad" style={{ minWidth: 0 }}>
-          <div className="row between">
-            <label className="lbl" id="nj-jd-label" style={{ margin: 0 }}>
+            <Wand2 aria-hidden />
+            Try a sample JD
+          </Button>
+        </Card>
+        <Card className="min-w-0 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <Label id="nj-jd-label" className="text-base font-semibold">
               Job description
-            </label>
-            <div className="segt">
-              <button type="button" className={jdMode === "write" ? "on" : ""} onClick={() => setJdMode("write")}>
-                ✎ Write / paste
-              </button>
-              <button type="button" className={jdMode === "upload" ? "on" : ""} onClick={() => setJdMode("upload")}>
-                ⇪ Upload file
-              </button>
-            </div>
+            </Label>
+            <Tabs
+              label="How to add the job description"
+              value={jdMode}
+              onChange={setJdMode}
+              items={[
+                {
+                  value: "write",
+                  label: (
+                    <span className="inline-flex items-center gap-1.5">
+                      <PenLine className="size-3.5" aria-hidden />
+                      Write / paste
+                    </span>
+                  ),
+                },
+                {
+                  value: "upload",
+                  label: (
+                    <span className="inline-flex items-center gap-1.5">
+                      <Upload className="size-3.5" aria-hidden />
+                      Upload file
+                    </span>
+                  ),
+                },
+              ]}
+            />
           </div>
           {jdMode === "upload" ? (
-            <>
+            <div role="tabpanel" aria-label="Upload file">
               <label
-                className="drop"
+                className={
+                  "mt-3 flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-pastel-mint-ink/35 bg-pastel-mint/40 " +
+                  "px-4 py-10 text-center transition-colors hover:border-pastel-mint-ink/60 hover:bg-pastel-mint/70 " +
+                  "focus-within:ring-2 focus-within:ring-primary focus-within:ring-offset-2 focus-within:ring-offset-surface"
+                }
                 htmlFor="nj-file"
-                style={{ marginTop: 12 }}
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={(e) => {
                   e.preventDefault();
                   void onFile(e.dataTransfer.files[0]);
                 }}
               >
-                <div style={{ fontSize: 26 }}>⇪</div>
-                <b>{busy === "upload" ? "Reading the file…" : "Drop the JD here or click to choose"}</b>
-                <div className="small muted">PDF, DOCX or TXT · up to 5 MB. The text opens in the editor so you can format and check it.</div>
+                <span className="flex size-11 items-center justify-center rounded-full bg-pastel-mint text-pastel-mint-ink">
+                  <Upload className="size-5" aria-hidden />
+                </span>
+                <b className="font-semibold text-fg">{busy === "upload" ? "Reading the file…" : "Drop the JD here or click to choose"}</b>
+                <span className="text-sm text-muted">PDF, DOCX or TXT · up to 5 MB. The text opens in the editor so you can format and check it.</span>
               </label>
-              <input type="file" id="nj-file" ref={fileRef} hidden accept=".pdf,.docx,.txt,.md" onChange={(e) => void onFile(e.target.files?.[0])} />
-            </>
+              <input type="file" id="nj-file" ref={fileRef} className="sr-only" accept=".pdf,.docx,.txt,.md" onChange={(e) => void onFile(e.target.files?.[0])} />
+            </div>
           ) : (
-            <>
+            <div role="tabpanel" aria-label="Write or paste">
               <RichTextEditor
                 id="nj-jd"
                 labelledBy="nj-jd-label"
@@ -315,26 +322,33 @@ export default function JobOpening() {
                 onChange={(html) => set({ html })}
                 placeholder="Write or paste the job description: about the company, responsibilities, requirements, benefits…"
                 toolbarEnd={
-                  <button type="button" className="btn sm" id="nj-enhance" disabled={busy === "enhance"} onClick={() => void enhance()}>
-                    {busy === "enhance" ? "Enhancing…" : "✨ Enhance with AI"}
-                  </button>
+                  <Button size="sm" variant="secondary" id="nj-enhance" loading={busy === "enhance"} onClick={() => void enhance()}>
+                    {busy !== "enhance" && <Sparkles aria-hidden />}
+                    {busy === "enhance" ? "Enhancing…" : "Enhance with AI"}
+                  </Button>
                 }
               />
-              <div className="row between xs muted" style={{ marginTop: 6 }}>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
                 <span>{words} words · use bold for headings and bullet lists for duties and skills</span>
-                {d.enhanced && <span className="badge b-cyan">✨ Enhanced · review before posting</span>}
+                {d.enhanced && (
+                  <Badge tone="mint">
+                    <Sparkles className="size-3" aria-hidden />
+                    Enhanced · review before posting
+                  </Badge>
+                )}
               </div>
-            </>
+            </div>
           )}
-        </div>
+        </Card>
       </div>
-      <div className="row end" style={{ marginTop: 16 }}>
-        <Link className="btn out" to="/hiring">
+      <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
+        <Link className={buttonVariants({ variant: "secondary" })} to="/hiring">
           Cancel
         </Link>
-        <button type="button" className="btn cyan lg" disabled={busy === "save"} onClick={() => void go()}>
-          Review →
-        </button>
+        <Button size="lg" loading={busy === "save"} onClick={() => void go()}>
+          Review
+          <ArrowRight aria-hidden />
+        </Button>
       </div>
     </>
   );

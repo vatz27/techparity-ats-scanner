@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { FIT_BANDS, fitBand } from "./utils";
+import { FIT_BANDS, fitBand, toneHex, toneText } from "./utils";
 
 describe("fitBand", () => {
   it("splits scores at the shared fit bands", () => {
@@ -15,5 +15,12 @@ describe("fitBand", () => {
       "low",
       "low",
     ]);
+  });
+});
+
+describe("score tone colours", () => {
+  it("come from the theme tokens, so they read on light and dark pages", () => {
+    expect(toneText).toEqual({ good: "text-success-fg", fair: "text-warning-fg", poor: "text-danger-fg" });
+    expect(Object.values(toneHex).every((c) => c.startsWith("rgb(var(--tp-"))).toBe(true);
   });
 });

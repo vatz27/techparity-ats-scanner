@@ -1,8 +1,8 @@
-import { ArrowRight, ClipboardCheck, GitMerge } from "lucide-react";
+import { ArrowRight, ClipboardCheck, GitMerge, Sparkles } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/primitives";
 import type { CheckinCard } from "@/lib/checkin";
+import { cn } from "@/lib/utils";
 
 export interface NextAction {
   /** "Check in on Kafka" */
@@ -44,33 +44,52 @@ export function nextAction(cards: CheckinCard[], mergeableCount: number): NextAc
   return null;
 }
 
-/** One ranked next step under the score, with Auto-Merge as the secondary action. */
+/**
+ * One ranked next step on a lavender card, with Auto-Merge as the secondary action. `compact` stacks it for the
+ * report's narrow right rail.
+ */
 export function NextActionCard({
   cards,
   mergeableCount,
   onCheckin,
   onMerge,
   busy,
+  compact = false,
+  className,
 }: {
   cards: CheckinCard[];
   mergeableCount: number;
   onCheckin: (id: string) => void;
   onMerge: () => void;
   busy?: boolean;
+  compact?: boolean;
+  className?: string;
 }) {
   const action = nextAction(cards, mergeableCount);
   if (!action) return null;
   return (
-    <Card className="no-print flex flex-col gap-3 border-indigo-800/70 bg-indigo-950/20 p-4 sm:flex-row sm:items-center sm:justify-between">
-      <div className="min-w-0 space-y-1">
-        <p className="text-xs font-semibold uppercase tracking-wide text-indigo-300">Your best next step</p>
-        <p className="flex flex-wrap items-baseline gap-x-2 text-base font-semibold text-white">
-          {action.title}
-          {action.gain && <span className="text-emerald-400">· {action.gain}</span>}
+    <section
+      aria-label="Your best next step"
+      className={cn(
+        "no-print flex flex-col rounded-lg border border-pastel-lavender-ink/15 bg-pastel-lavender p-4",
+        compact ? "gap-3" : "gap-4 sm:flex-row sm:items-center sm:justify-between sm:p-5",
+        className,
+      )}
+    >
+      <div className="min-w-0 space-y-1.5">
+        <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-pastel-lavender-ink">
+          <Sparkles className="size-3.5" aria-hidden />
+          Your best next step
         </p>
-        <p className="text-sm text-slate-300">{action.detail}</p>
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-base font-semibold text-fg">
+          {action.title}
+          {action.gain && <span className="rounded-full bg-surface px-2 py-0.5 text-xs font-semibold text-success-fg">{action.gain}</span>}
+        </p>
+        <p className={cn("text-sm text-body", compact && "line-clamp-3")} title={compact ? action.detail : undefined}>
+          {action.detail}
+        </p>
       </div>
-      <div className="flex shrink-0 flex-wrap gap-2">
+      <div className={cn("flex shrink-0 flex-wrap gap-2", compact && "flex-col gap-1 [&>button]:w-full")}>
         {action.kind === "checkin" ? (
           <Button onClick={() => onCheckin(action.id!)} disabled={busy} title="Skill Check-in">
             <ClipboardCheck aria-hidden />
@@ -84,12 +103,12 @@ export function NextActionCard({
           </Button>
         )}
         {action.kind === "checkin" && mergeableCount > 0 && (
-          <Button variant="ghost" onClick={onMerge} disabled={busy} title="Auto-Merge">
+          <Button variant="ghost" className="rounded-full text-pastel-lavender-ink hover:bg-surface/70 hover:text-pastel-lavender-ink" onClick={onMerge} disabled={busy} title="Auto-Merge">
             <GitMerge aria-hidden />
             Add missing keywords
           </Button>
         )}
       </div>
-    </Card>
+    </section>
   );
 }

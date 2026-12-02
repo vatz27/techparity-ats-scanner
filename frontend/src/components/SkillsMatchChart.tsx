@@ -1,17 +1,18 @@
-import { CircleCheck, CircleDashed, CircleX } from "lucide-react";
-import { useState } from "react";
+import { ChartPie, CircleCheck, CircleDashed, CircleX } from "lucide-react";
+import { useState, type ReactNode } from "react";
 
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/primitives";
+import { SectionHeader } from "@/components/ReportCard";
+import { Card, CardContent } from "@/components/ui/primitives";
 import { pct, skillsMatch, type SkillGroup, type SkillStatus } from "@/lib/skills";
 import type { Metrics } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-// Status fills (validated for colour-blind separation on the dark card surface). Text never uses these:
-// every segment also has an icon and a label in the legend and tooltip.
-const STATUS: Record<SkillStatus, { label: string; fill: string; icon: typeof CircleCheck; iconClass: string }> = {
-  matched: { label: "Matched", fill: "#10b981", icon: CircleCheck, iconClass: "text-emerald-400" },
-  partial: { label: "Partial / equivalent", fill: "#f59e0b", icon: CircleDashed, iconClass: "text-amber-400" },
-  missing: { label: "Missing", fill: "#f43f5e", icon: CircleX, iconClass: "text-rose-400" },
+// Status fills from the solid status tokens (the same in both themes, 3:1 or more on the card surface). Text never
+// relies on them alone: every segment also has an icon and a label in the legend and tooltip.
+const STATUS: Record<SkillStatus, { label: string; fill: string; stroke: string; icon: typeof CircleCheck; iconClass: string }> = {
+  matched: { label: "Matched", fill: "bg-success", stroke: "stroke-success", icon: CircleCheck, iconClass: "text-success-fg" },
+  partial: { label: "Partial / equivalent", fill: "bg-warning", stroke: "stroke-warning", icon: CircleDashed, iconClass: "text-warning-fg" },
+  missing: { label: "Missing", fill: "bg-danger", stroke: "stroke-danger", icon: CircleX, iconClass: "text-danger-fg" },
 };
 const ORDER: SkillStatus[] = ["matched", "partial", "missing"];
 const TOOLTIP_TERMS = 8;
@@ -48,7 +49,7 @@ function Donut({ totals }: { totals: Record<SkillStatus, number> & { all: number
           aria-label={ORDER.map((s) => `${STATUS[s].label} ${totals[s]}`).join(", ")}
           className="-rotate-90"
         >
-          <circle cx={size / 2} cy={size / 2} r={RADIUS} fill="none" stroke="#1e293b" strokeWidth={STROKE} />
+          <circle cx={size / 2} cy={size / 2} r={RADIUS} fill="none" className="stroke-line" strokeWidth={STROKE} />
           {segments.map((seg) => (
             <circle
               key={seg.status}
@@ -56,20 +57,19 @@ function Donut({ totals }: { totals: Record<SkillStatus, number> & { all: number
               cy={size / 2}
               r={RADIUS}
               fill="none"
-              stroke={STATUS[seg.status].fill}
               strokeWidth={active === seg.status ? STROKE + 4 : STROKE}
               strokeDasharray={`${seg.dash} ${CIRCUMFERENCE}`}
               strokeDashoffset={-seg.offset}
-              className={cn("cursor-pointer transition-all", active && active !== seg.status && "opacity-40")}
+              className={cn("cursor-pointer transition-all", STATUS[seg.status].stroke, active && active !== seg.status && "opacity-40")}
               onMouseEnter={() => setActive(seg.status)}
               onMouseLeave={() => setActive(null)}
             />
           ))}
         </svg>
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-          <span className="text-4xl font-extrabold tabular-nums text-white">{pct(totals[focus], totals.all)}%</span>
-          <span className="text-xs text-slate-400">{STATUS[focus].label.toLowerCase()}</span>
-          <span className="text-xs tabular-nums text-slate-500">
+          <span className="text-4xl font-bold tabular-nums text-fg">{pct(totals[focus], totals.all)}%</span>
+          <span className="text-xs text-muted">{STATUS[focus].label.toLowerCase()}</span>
+          <span className="text-xs tabular-nums text-muted">
             {totals[focus]} of {totals.all}
           </span>
         </div>
@@ -86,23 +86,23 @@ function Donut({ totals }: { totals: Record<SkillStatus, number> & { all: number
                 onFocus={() => setActive(s)}
                 onBlur={() => setActive(null)}
                 className={cn(
-                  "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-slate-800/60 " +
-                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  active === s && "bg-slate-800/60",
+                  "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-subtle " +
+                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+                  active === s && "bg-subtle",
                 )}
               >
-                <span className="size-3 shrink-0 rounded-sm" style={{ backgroundColor: STATUS[s].fill }} aria-hidden />
+                <span className={cn("size-3 shrink-0 rounded-sm", STATUS[s].fill)} aria-hidden />
                 <Icon className={cn("size-4 shrink-0", STATUS[s].iconClass)} aria-hidden />
-                <span className="flex-1 text-left text-slate-200">{STATUS[s].label}</span>
-                <span className="font-semibold tabular-nums text-white">{totals[s]}</span>
-                <span className="w-10 text-right text-xs tabular-nums text-slate-400">{pct(totals[s], totals.all)}%</span>
+                <span className="flex-1 text-left text-body">{STATUS[s].label}</span>
+                <span className="font-semibold tabular-nums text-fg">{totals[s]}</span>
+                <span className="w-10 text-right text-xs tabular-nums text-muted">{pct(totals[s], totals.all)}%</span>
               </button>
             </li>
           );
         })}
       </ul>
       {totals.mustMissing > 0 && (
-        <p className="w-full rounded-md border border-rose-900 bg-rose-950/40 px-3 py-2 text-center text-xs font-semibold text-rose-200">
+        <p className="w-full rounded-md bg-danger-soft px-3 py-2 text-center text-xs font-semibold text-danger-fg">
           {totals.mustMissing} missing {totals.mustMissing === 1 ? "skill is a" : "skills are"} must-have
         </p>
       )}
@@ -132,10 +132,11 @@ function StackedBar({ group, tall = false }: { group: SkillGroup; tall?: boolean
             onFocus={() => setActive(s)}
             onBlur={() => setActive(null)}
             className={cn(
-              "h-full rounded-[4px] transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "h-full rounded-[4px] transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+              STATUS[s].fill,
               active && active !== s && "opacity-40",
             )}
-            style={{ width: `${(100 * terms[s].length) / all}%`, backgroundColor: STATUS[s].fill }}
+            style={{ width: `${(100 * terms[s].length) / all}%` }}
           />
         ))}
       </div>
@@ -143,23 +144,23 @@ function StackedBar({ group, tall = false }: { group: SkillGroup; tall?: boolean
         <div
           role="tooltip"
           style={anchor}
-          className="absolute bottom-full z-20 mb-2 w-max max-w-xs rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-xs shadow-xl"
+          className="absolute bottom-full z-20 mb-2 w-max max-w-xs rounded-md border border-line bg-surface px-3 py-2 text-xs shadow-pop"
         >
-          <p className="flex items-center gap-1.5 font-semibold text-white">
+          <p className="flex items-center gap-1.5 font-semibold text-fg">
             {(() => {
               const Icon = STATUS[active].icon;
               return <Icon className={cn("size-3.5", STATUS[active].iconClass)} aria-hidden />;
             })()}
             {STATUS[active].label}: {terms[active].length} of {all} ({pct(terms[active].length, all)}%)
           </p>
-          <ul className="mt-1 space-y-0.5 text-slate-300">
+          <ul className="mt-1 space-y-0.5 text-body">
             {terms[active].slice(0, TOOLTIP_TERMS).map((t) => (
               <li key={t} className="truncate">
                 {t}
-                {active === "missing" && must.has(t) && <span className="ml-1 font-semibold text-rose-300">(must-have)</span>}
+                {active === "missing" && must.has(t) && <span className="ml-1 font-semibold text-danger-fg">(must-have)</span>}
               </li>
             ))}
-            {terms[active].length > TOOLTIP_TERMS && <li className="text-slate-500">+{terms[active].length - TOOLTIP_TERMS} more</li>}
+            {terms[active].length > TOOLTIP_TERMS && <li className="text-muted">+{terms[active].length - TOOLTIP_TERMS} more</li>}
           </ul>
         </div>
       )}
@@ -168,7 +169,7 @@ function StackedBar({ group, tall = false }: { group: SkillGroup; tall?: boolean
 }
 
 /** How many of the JD's skills the resume matches, in total and per category. */
-export function SkillsMatchChart({ m }: { m: Metrics }) {
+export function SkillsMatchChart({ m, actions }: { m: Metrics; actions?: ReactNode }) {
   const { groups, totals } = skillsMatch(m);
   if (!totals.all) return null;
   const overall: SkillGroup = {
@@ -180,20 +181,18 @@ export function SkillsMatchChart({ m }: { m: Metrics }) {
   };
   return (
     <Card>
-      <CardHeader className="flex-row flex-wrap items-end justify-between gap-3">
-        <div className="space-y-1">
-          <CardTitle>Skills match with the JD</CardTitle>
-          <CardDescription>
-            {totals.matched} of {totals.all} skills and requirements the job asks for are matched. Hover the chart or a bar
-            to see which.
-          </CardDescription>
-        </div>
-      </CardHeader>
+      <SectionHeader
+        icon={<ChartPie />}
+        tone="mint"
+        title="Skills match with the JD"
+        description={`${totals.matched} of ${totals.all} skills and requirements the job asks for are matched. Hover the chart or a bar to see which.`}
+        actions={actions}
+      />
       <CardContent className="grid gap-8 lg:grid-cols-[17rem_1fr]">
         <Donut totals={totals} />
         <div className="space-y-4">
           <div className="space-y-1.5">
-            <p className="flex items-baseline justify-between text-xs font-semibold uppercase tracking-wide text-slate-400">
+            <p className="flex items-baseline justify-between text-xs font-semibold uppercase tracking-wide text-muted">
               <span>All JD skills</span>
               <span className="normal-case tracking-normal">{totals.all} total</span>
             </p>
@@ -205,12 +204,12 @@ export function SkillsMatchChart({ m }: { m: Metrics }) {
               const share = pct(g.matched.length, all);
               return (
                 <li key={g.name} className="grid grid-cols-[minmax(0,9rem)_1fr_3rem] items-center gap-3 sm:grid-cols-[minmax(0,12rem)_1fr_5.5rem]">
-                  <span className="truncate text-sm text-slate-200" title={g.name}>
+                  <span className="truncate text-sm text-body" title={g.name}>
                     {g.name}
                   </span>
                   <StackedBar group={g} />
-                  <span className="text-right text-xs tabular-nums text-slate-400">
-                    <span className="font-semibold text-slate-200">{g.matched.length}</span>/{all}
+                  <span className="text-right text-xs tabular-nums text-muted">
+                    <span className="font-semibold text-fg">{g.matched.length}</span>/{all}
                     <span className="hidden sm:inline"> · {share}%</span>
                   </span>
                 </li>
