@@ -214,3 +214,15 @@ class TestDemoSeeding:
     def test_seeded_when_enabled(self, monkeypatch):
         monkeypatch.setattr("app.main.settings", replace(settings, seed_demo_data=True))
         assert self.user_count_after_startup() == 3
+
+
+class TestDatabaseUrl:
+    def test_hosted_postgres_urls_use_the_installed_driver(self):
+        from app.config import _driver_url
+
+        assert _driver_url("postgres://u:p@ep-x.neon.tech/db?sslmode=require") == (
+            "postgresql+psycopg://u:p@ep-x.neon.tech/db?sslmode=require"
+        )
+        assert _driver_url("postgresql://u@h/db") == "postgresql+psycopg://u@h/db"
+        assert _driver_url("postgresql+psycopg://u@h/db") == "postgresql+psycopg://u@h/db"
+        assert _driver_url("sqlite:///./techparity.db") == "sqlite:///./techparity.db"

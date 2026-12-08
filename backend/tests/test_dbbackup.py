@@ -113,6 +113,13 @@ class TestRestore:
 
 
 class TestPreMigrate:
+    def test_skips_a_server_database(self, monkeypatch, tmp_path, capsys):
+        monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://user@db.example/skora")
+        monkeypatch.setenv("BACKUP_DIR", str(tmp_path / "backups"))
+        assert dbbackup.main(["pre-migrate"]) == 0
+        assert "skipped" in capsys.readouterr().out
+        assert not (tmp_path / "backups").exists()
+
     def test_does_nothing_on_a_fresh_volume(self, live):
         assert dbbackup.main(["pre-migrate"]) == 0
         assert not live.exists() and not (live.parent / "backups").exists()

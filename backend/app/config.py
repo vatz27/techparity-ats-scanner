@@ -18,6 +18,15 @@ log = logging.getLogger(__name__)
 DEV_ENVS = {"dev", "development", "local", "test"}
 
 
+def _driver_url(url: str) -> str:
+    """Hosted Postgres (Neon, Render) hands out postgres:// or postgresql:// URLs, which SQLAlchemy maps to psycopg2.
+    The installed driver is psycopg 3, so name it; every other URL is returned as it is."""
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg://" + url[len(prefix) :]
+    return url
+
+
 def _split(value: str) -> list[str]:
     return [item.strip() for item in value.split(",") if item.strip()]
 
@@ -25,7 +34,7 @@ def _split(value: str) -> list[str]:
 @dataclass(frozen=True)
 class Settings:
     env: str = os.getenv("ENV", "production").strip().lower()
-    database_url: str = os.getenv("DATABASE_URL", "sqlite:///./techparity.db")
+    database_url: str = _driver_url(os.getenv("DATABASE_URL", "sqlite:///./techparity.db"))
     secret_key: str = os.getenv("SECRET_KEY", "")
     cors_origins: list[str] = field(
         default_factory=lambda: _split(os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"))

@@ -116,7 +116,11 @@ def restore(source: Path) -> int:
 
 def pre_migrate() -> int:
     """Run by the container entrypoint before `alembic upgrade head`: when the database exists and is behind the code,
-    copy it to BACKUP_DIR first, so a failed or unwanted migration can be undone with deploy/restore.sh."""
+    copy it to BACKUP_DIR first, so a failed or unwanted migration can be undone with deploy/restore.sh.
+    A server database (Postgres) has no file to copy and keeps its own backups, so this step is skipped for it."""
+    if not os.environ.get("DATABASE_URL", DEFAULT_DATABASE_URL).startswith(SQLITE_PREFIX):
+        print("Pre-migration copy skipped: DATABASE_URL is a server database, which keeps its own backups.")
+        return 0
     live = live_path()
     if not live.is_file() or live.stat().st_size == 0:
         return 0  # a fresh volume: the migrations build the schema from nothing

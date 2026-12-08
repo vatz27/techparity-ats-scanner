@@ -1,0 +1,84 @@
+# Render Blueprint: Skora on Render's free plan.
+#
+#   skora-app      static site: the React build. /api/* is rewritten (proxied) to the API, so the browser sees one
+#                  origin and the sign-in cookies stay first-party.
+#   skora-app-api  web service: the FastAPI image from backend/Dockerfile. Migrations run on each start.
+#
+# The database is Postgres on Neon's free plan (Render's free disk is wiped on every restart). Values marked
+# `sync: false` are typed into the Render dashboard when the Blueprint is created; they are never committed.
+# Free services sleep after 15 minutes without traffic, and the first request after that takes about a minute.
+
+services:
+  - type: web
+    name: skora-app-api
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: feat-lift-plan-prep-export
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /api/health
+    envVars:
+      - key: ENV
+        value: production
+      # The image's uvicorn listens on 8000; Render routes traffic to PORT.
+      - key: PORT
+        value: "8000"
+      # Requests reach the API through Render's proxy (and the static site's rewrite), which set X-Forwarded-*.
+      - key: FORWARDED_ALLOW_IPS
+        value: "*"
+      - key: PUBLIC_BASE_URL
+        value: https://skora-app.onrender.com
+      - key: CORS_ORIGINS
+        value: https://skora-app.onrender.com
+      - key: SECRET_KEY
+        generateValue: true
+      # Neon connection string (postgresql://...?sslmode=require).
+      - key: DATABASE_URL
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: ADMIN_EMAILS
+        sync: false
+
+  - type: web
+    name: skora-app
+    runtime: static
+    branch: feat-lift-plan-prep-export
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+    routes:
+      - type: rewrite
+        source: /api/*
+        destination: https://skora-app-api.onrender.com/api/*
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    headers:
+      - path: /*
+        name: Strict-Transport-Security
+        value: max-age=31536000; includeSubDomains
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      - path: /*
+        name: Permissions-Policy
+        value: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+      - path: /*
+        name: Content-Security-Policy
+        value: "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
+      - path: /assets/*
+        name: Cache-Control
+        value: public, max-age=31536000, immutable
