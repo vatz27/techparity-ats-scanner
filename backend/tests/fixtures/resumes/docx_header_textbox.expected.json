@@ -1,0 +1,41 @@
+{
+  "source": "python-docx",
+  "layout": "Word, contact details in the page header, skills in a floating text box",
+  "name": "Hannah Kim",
+  "email": "hannah.kim@example.com",
+  "phone": "+1 (206) 555-0163",
+  "roles": [
+    {
+      "title": "Mobile Developer",
+      "company": "Lucerne Publishing",
+      "start": "Aug 2021",
+      "end": "Present"
+    },
+    {
+      "title": "Junior Mobile Developer",
+      "company": "Alpine Ski House",
+      "start": "Jun 2019",
+      "end": "Jul 2021"
+    }
+  ],
+  "bullets": [
+    "Rebuilt the reading app in Swift and SwiftUI, raising the App Store rating from 3.9 to 4.7",
+    "Shipped the Android app in Kotlin with Jetpack Compose to 2 million monthly users",
+    "Built booking screens in React Native backed by Firebase for 40 ski resorts"
+  ],
+  "skills": [
+    "Swift",
+    "SwiftUI",
+    "Kotlin",
+    "Jetpack Compose",
+    "React Native",
+    "Firebase",
+    "Android",
+    "iOS"
+  ],
+  "jd": "Mobile Developer\nRequirements\n- 3+ years building mobile apps\n- Must have: Swift, SwiftUI and Kotlin\n- Jetpack Compose and Android\n- React Native and Firebase\n- iOS",
+  "lines": [
+    "Swift · SwiftUI · Kotlin · Jetpack Compose · React Native · Firebase · Android · iOS",
+    "hannah.kim@example.com | +1 (206) 555-0163 | Seattle, WA"
+  ]
+}

@@ -56,10 +56,12 @@ def upload(client, headers, name: str, data: bytes):
 
 class TestFileText:
     def test_txt_and_md(self, client, user_headers):
-        for name in ("resume.txt", "resume.md"):
-            response = upload(client, user_headers, name, b"# Resume\nGo and Kafka")
+        # Text comes through as written; Markdown as the text it shows, so "# Resume" is read as a heading.
+        cases = [("resume.txt", "# Resume\nGo and **Kafka**"), ("resume.md", "Resume\nGo and Kafka")]
+        for name, text in cases:
+            response = upload(client, user_headers, name, b"# Resume\nGo and **Kafka**")
             assert response.status_code == 200
-            assert response.json()["text"] == "# Resume\nGo and Kafka"
+            assert response.json()["text"] == text
 
     def test_pdf(self, client, user_headers):
         response = upload(client, user_headers, "resume.pdf", tiny_pdf("Senior Kafka engineer"))

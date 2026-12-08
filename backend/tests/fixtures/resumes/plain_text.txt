@@ -1,0 +1,20 @@
+Liam O'Connor
+Data Engineer
+liam.oconnor@example.com | +44 161 496 0723 | Manchester, UK
+
+SUMMARY
+Data engineer with 7 years building batch and streaming pipelines on the modern data stack.
+
+EXPERIENCE
+Senior Data Engineer, Trey Research (Apr 2021 – Present)
+• Built dbt models on Snowflake for 60 analysts, replacing 300 hand-written SQL reports
+• Ran Airflow DAGs that load 2 TB a day from Kafka into the warehouse
+
+Data Engineer, Northwind Traders (Sep 2017 – Mar 2021)
+• Wrote Spark jobs in Scala and Python that cut the nightly batch from 6 hours to 50 minutes
+
+EDUCATION
+B.Sc. Mathematics, University of Leeds (2017)
+
+SKILLS
+Python, SQL, Spark, Scala, Airflow, dbt, Snowflake, Kafka

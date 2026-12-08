@@ -19,6 +19,12 @@ GLOSSARY = {
     "RN": "registered nurse",
     "OPD": "outpatient department",
     "NABH": "hospital accreditation standards",
+    "NABL": "laboratory accreditation standards",
+    "DMLT": "diploma in medical laboratory technology",
+    "MLT": "medical laboratory technology",
+    "LIS": "laboratory information system",
+    "QC": "quality control",
+    "IQC": "internal quality control",
     # HR
     "HRIS": "human resources information system",
     "HRMS": "human resources management system",
@@ -35,12 +41,14 @@ GLOSSARY = {
     "CPA": "certified public accountant",
     "ACCA": "chartered certified accountant qualification",
     "GST": "goods and services tax",
+    "TDS": "tax deducted at source",
     "VAT": "value added tax",
     "FP&A": "financial planning and analysis",
     # Sales and marketing
     "CRM": "customer relationship management",
     "SEO": "search engine optimisation",
     "SEM": "search engine marketing",
+    "PPC": "pay-per-click search advertising",
     "CAC": "customer acquisition cost",
     "ROAS": "return on ad spend",
     "CPA/CPL": "cost per acquisition or lead",
@@ -54,6 +62,14 @@ GLOSSARY = {
     "SOP": "standard operating procedure",
     "QA": "quality assurance",
     "PMP": "project management professional certification",
+    "RFQ": "request for quotation",
+    "CIPS": "procurement and supply professional qualification",
+    "ITIL": "IT service management framework",
+    # Engineering and construction
+    "PLC": "programmable logic controller",
+    "VFD": "variable frequency drive",
+    "BBS": "bar bending schedule",
+    "BOQ": "bill of quantities",
     # Tech
     "CI/CD": "continuous integration and delivery",
     "IaC": "infrastructure as code",
@@ -61,6 +77,11 @@ GLOSSARY = {
     "CV": "computer vision",
     "NLP": "natural language processing",
     "ETL": "extract transform load data pipelines",
+    "EC2": "Amazon Elastic Compute Cloud virtual servers",
+    "S3": "Amazon Simple Storage Service object storage",
+    "RDS": "Amazon Relational Database Service managed databases",
+    "IAM": "identity and access management",
+    "VPC": "virtual private cloud network",
 }
 
 _PATTERN = re.compile(

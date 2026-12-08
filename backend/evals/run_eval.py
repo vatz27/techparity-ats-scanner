@@ -25,7 +25,8 @@ from app.engine.assess import keyword_pattern
 from app.engine.bridge import BRIDGE_SOURCES
 from app.engine.semantic.engine import semantic_scan
 from app.engine.semantic.parse import WORK_SECTIONS, resume_sections
-from evals.cases import CASES, Case
+from evals.all_cases import CASES
+from evals.cases import Case
 
 # List prices, USD per million tokens (Haiku 5.5: prompts up to 100K tokens).
 PRICES_PER_MTOK = {

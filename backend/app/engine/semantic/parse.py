@@ -3,6 +3,7 @@
 import re
 from dataclasses import dataclass, field
 from datetime import date
+from itertools import takewhile
 
 from app.engine import onet
 from app.engine.scan import find_terms
@@ -14,15 +15,27 @@ MIN_RESIDUAL_WORDS = 3
 # A first line longer than this is a sentence or a list, not a job title.
 TITLE_MAX_WORDS = 10
 
-_BULLET = re.compile(r"^\s*(?:[-*•▪◦·‣>]|\d+[.)])\s*")
+_BULLET = re.compile(r"^\s*(?:[-*•▪◦·‣>▹►▸➤➢✓✔■□●○◆◇❖]|\d+[.)])\s*")
+# Template decoration around a heading: "// Experience", "— EXPERIENCE —", "## Skills", "| Education |".
+_HEADING_DECORATION = re.compile(r"^[\W_]+|[^\w:]+$")
 _SENTENCE_END = re.compile(r"(?<=[.;])\s+")
 # "5+ years", "3-5 years" (group 1 is the lower bound of a range), "minimum 4 yrs".
 _YEARS = re.compile(r"(?:(\d{1,2})\s*(?:-|–|—|to)\s*)?(\d{1,2})\s*\+?\s*(?:years?|yrs?)\b", re.I)
 _ACRONYM = re.compile(r"(?<![A-Za-z0-9])([A-Z][A-Z0-9]{1,6}(?:-[A-Z0-9]{1,4})?)(?![A-Za-z0-9])")
 _LONG_FORM = re.compile(r"([A-Z][A-Za-z]+(?:[ -][A-Za-z][a-z]+){1,5})\s*\(([A-Z][A-Z0-9-]{1,8})\)")
+# "B.E." needs its dots or capitals: "must be based in Mumbai" is not a degree.
 _DEGREE = re.compile(
-    r"\b(?:b\.?\s?e\.?|b\.?\s?tech|b\.?\s?sc\.?|bachelor'?s?|m\.?\s?sc\.?|master(?:'?s| of| in)|m\.?\s?tech|"
-    r"mba|ph\.?\s?d|associate'?s? degree|diploma|degree)\b",
+    r"\b(?:b\.\s?e\b\.?|(?-i:BE)|b\.?\s?tech|b\.?\s?sc\.?|bachelor'?s?|m\.?\s?sc\.?|master(?:'?s| of| in)|m\.?\s?tech|"
+    r"mba|ph\.?\s?d|associate'?s? degree|diploma|degree|(?-i:[BM]\.\s?A\.)|b\.?\s?com|m\.?\s?com|bba|bca|mca|"
+    r"llb|llm|mbbs|b\.?\s?pharm|pharm\.?\s?d|b\.\s?ed|m\.\s?ed|b\.?\s?arch|b\.?\s?des)(?!\w)",
+    re.I,
+)
+# A JD asking for "any graduate" or "graduation" asks for a degree; on a resume "Graduate Trainee" is a job title.
+_GRADUATE = re.compile(r"\b(?:post-?|under)?graduat(?:e|ion)\b(?!\s+(?:trainee|engineer|program|scheme))", re.I)
+# A degree named as what the job works with ("guide B.Tech projects", "teach MBA students"), not what it asks for.
+_DEGREE_OBJECT = re.compile(
+    r"\s*(?:students?|projects?|courses?|classes|programmes?|programs?|curricul\w*|labs?|batch(?:es)?|syllabus|"
+    r"subjects?|theses|thesis|dissertations?|admissions?)\b",
     re.I,
 )
 _CERT = re.compile(r"\b(certif\w*|licen[cs]\w*)\b", re.I)
@@ -44,11 +57,52 @@ _STOP_ACRONYMS = {"US", "UK", "USA", "EU", "AND", "OR", "THE", "FOR", "TO", "IT"
 # Product-style names with an inner capital: OpenCV, PyTorch, BambooHR, iOS.
 _CAMEL = re.compile(r"(?<![A-Za-z0-9])((?:[A-Z][a-z]+|[a-z]+)[A-Z][A-Za-z0-9]*)(?![A-Za-z0-9])")
 
+# Words that make a longer O*NET name generic rather than another product: "Spring Framework", "Jenkins CI".
+_GENERIC_PRODUCT_WORDS = {
+    "software",
+    "framework",
+    "architecture",
+    "ci",
+    "api",
+    "apis",
+    "services",
+    "service",
+    "platform",
+    "suite",
+    "system",
+    "systems",
+    "tools",
+    "language",
+}
+_VERSION = re.compile(r"\s?v?(\d+(?:\.\d+)*\+?)(?![\d.]|\s*\+?\s*(?:years?|yrs?|%|x\b|k\b|m\b))", re.I)
+_MS_PRODUCT = re.compile(r"(?<![/\w])MS\s+([A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+)?)")
+# List structure on a JD line: clauses, words that start a list after a head ("Python with pandas"), and separators.
+_CLAUSE = re.compile(r"[;:()\[\]]|\.\s|\s[-–—]\s")
+_LIST_INTRO = re.compile(r"\s+(?:with|using|including|such as|like|e\.g\.?|esp\.?|especially)\s+", re.I)
+_LIST_SEPARATOR = re.compile(r",|\s&\s|\s/\s|(?<=[A-Za-z0-9]{2})/(?=[A-Za-z0-9]{2})|\s+(?:and|or)\s+", re.I)
+MAX_NAME_WORDS = 3
+# A lower-case name ("pandas") is read from a list of at least this many items, all others known names.
+MIN_LIST_FOR_LOWER = 3
+# Longer lower-case words in such a list are techniques ("quantisation"), not tool names ("pandas", "dbt").
+MAX_LOWER_NAME_CHARS = 8
+MIN_CLAUSE_WORDS = 3
+_BONUS = re.compile(r"\b(?:is|are|would be|will be) (?:an? )?(?:plus|advantage|bonus|preferred|desirable)\b", re.I)
+_RELAXATION = re.compile(r"\b(?:may|can|are welcome to|are encouraged to) apply\b|\bwelcome to apply\b", re.I)
+# An abbreviated credential ("B.Pharm", "Pharm.D", "M.Sc"), not a tool name.
+_CREDENTIAL = re.compile(r"[A-Z][a-z]*\.\s?[A-Z]")
 _NICE = re.compile(r"nice to have|preferred|bonus|good to have|desirable|\bplus\b|optional|advantageous", re.I)
 _SKIP = re.compile(
     r"about (?:the|us|you|this)|who we are|benefits|perks|what we offer|why (?:join|us)|position purpose|"
-    r"role charter|our (?:company|team|mission)|equal opportunity|how to apply|compensation|salary|"
-    r"location|department|employment type|job title|reports to",
+    r"role charter|our (?:company|team|mission|culture|values|story)|equal opportunity|how to apply|compensation|"
+    r"salary|location|department|employment type|job title|reports to|"
+    r"^(?:eeo|equal employment opportunity|diversity(?:,? equity)?,? (?:&|and) inclusion)(?: statement| policy)?:?$",
+    re.I,
+)
+# Equal-opportunity boilerplate is never a requirement, with or without a heading above it.
+_BOILERPLATE = re.compile(
+    r"equal (?:employment )?opportunity employer|\b(?:do|does|will) not discriminate|"
+    r"(?:without regard to|regardless of|on the basis of)\s+(?:\w+\s+){0,2}"
+    r"(?:race|religion|colou?r|creed|gender|sex|national origin|disability)\b",
     re.I,
 )
 _MUST = re.compile(
@@ -67,14 +121,19 @@ _SECTION_LABEL = re.compile(
 )
 _META = re.compile(r"^(job title|department|employment type|location|reports to|salary|position field)\b", re.I)
 
+CENTURY = 100
 MONTHS = {
     m: i
     for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], start=1)
 }
-# A year with an optional month: "Jan 2020", "03/2019", "2018/04". Groups: n (month name), m/r (month number), y.
+# A year with an optional month: "Jan 2020", "Sept, 2021", "03/2019", "2018/04", "2021-09", "2020.01". Groups: n (month
+# name), m/r (month number), y. A two-digit year only after an apostrophe ("Mar'21", "Mar '21") or a month name
+# ("Sep 21"), never a day ("June 30, 2022").
 _DATE = (
-    r"(?:(?P<n{p}>jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+|(?P<m{p}>0?[1-9]|1[0-2])\s*[/.]\s*)?"
-    r"(?P<y{p}>(?:19|20)\d\d)(?:\s*/\s*(?P<r{p}>0?[1-9]|1[0-2])(?!\d))?"
+    r"(?:(?P<n{p}>jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?(?:,?\s+|\s*['’]\s*(?=\d\d(?!\d)))|"
+    r"(?P<m{p}>0?[1-9]|1[0-2])\s*[/.]\s*)?"
+    r"(?P<y{p}>(?:19|20)\d\d|(?<=['’])\d\d|(?<=['’]\s)\d\d|(?(n{p})\d\d(?!\d|[:,]?\s*\d{{4}})|(?!)))"
+    r"(?:\s*/\s*(?P<r{p}>0?[1-9]|1[0-2])(?!\d)|[-.](?P<i{p}>0[1-9]|1[0-2])(?!\d))?"
 )
 _TO = r"\s*(?:-|–|—|(?:to|until|till)\b)\s*"
 _RANGE = re.compile(
@@ -83,18 +142,44 @@ _RANGE = re.compile(
     + _TO
     + r"(?:"
     + _DATE.format(p=2)
-    + r"|(?P<yy>\d\d)|(?P<now>present|current|now|date|today))(?![\d/])",
+    + r"|(?P<yy>\d\d)|(?P<now>present|current|now|(?:(?:till|until|to)\s+)?date|today))(?![\d/])",
     re.I,
 )
 # An open-ended start: "since 2019", "from Jan 2020" (but not "from Jan 2020 to Mar 2022").
 _SINCE = re.compile(r"\b(?:since|from)\s+" + _DATE.format(p=1) + r"(?![\d/]|" + _TO + r")", re.I)
-# Stated years count only in an experience phrase ("5+ years of experience", "3 years in/as/building"),
-# never "kids aged 12 years" or "12 years old".
+# Stated years count only in an experience phrase ("5+ years of experience", "3 years in/as/building", "Sales
+# executive, 3 years."), never "kids aged 12 years" or "12 years old".
 _STATED_YEARS = re.compile(
-    r"(?<!aged )(?<!age )(?<![\d.])(\d{1,2})\s*\+?\s*(?:years?|yrs?)'?\s+"
-    r"(?:of\s+(?!age\b)|in\b|as\b|experience\b|exp\b|(?!during\b)[a-z]+ing\b)",
+    r"(?<!aged )(?<!age )(?<![\d.])(\d{1,2})\s*\+?\s*(?:years?|yrs?)'?(?:\s+"
+    r"(?:of\s+(?!age\b)|in\b|as\b|experience\b|exp\b|(?!during\b)[a-z]+ing\b)|(?<=[a-z])(?=\s*(?:[.;,(]|$)))",
+    re.I | re.M,
+)
+# Years that are the data a task worked on, not time worked: "Spread 3 years of financials", "Analysed 5 years of
+# sales data". A verb right before the number marks them; "worked", "served" or "required" don't.
+_DATA_VERB = re.compile(
+    r"(?:\b(?!(?:work|serv|stay|employ|engag|remain|function|contract|freelanc|requir|preferr?|desir|need|expect|"
+    r"demonstrat|combin|relat|accumulat|establish|verifi|document|experienc|specialis|specializ)ed\b)[a-z]+ed|\b(?:spread|analy[sz]e|"
+    r"review|model|forecast|audit|reconcile|compare|compile|process|clean|migrate|digiti[sz]e|archive|scan|read|pull|"
+    r"extract|load|backfill|collect|gather|track|summari[sz]e|aggregate|map|chart|plot|built|pulled))\s+$",
     re.I,
 )
+# A bare "N years" counts only right after a comma or "for"/"over" ("Social media executive, 3 years").
+_BARE_YEARS_LEAD = re.compile(r"(?:,|\b(?:for|over|nearly|almost|about|around))\s*$", re.I)
+_BARE_YEARS_END = re.compile(r"(?:years?|yrs?)'?$", re.I)
+
+
+def stated_years(text: str) -> list[int]:
+    """Years of experience stated in the text: experience phrases only, not data spans or ages."""
+    found = []
+    for m in _STATED_YEARS.finditer(text):
+        before = text[max(0, m.start() - 40) : m.start()]
+        bare = bool(_BARE_YEARS_END.search(m[0]))
+        if _DATA_VERB.search(before) or (bare and not _BARE_YEARS_LEAD.search(before)):
+            continue
+        found.append(int(m[1]))
+    return found
+
+
 # Resume section headings ("EXPERIENCE", "Work History:", "Education & Certifications", Auto-Merge's
 # "ATS-ALIGNED SKILLS"): a heading word alone or after a qualifier; the group name is the section.
 _SECTION_HEADING = re.compile(
@@ -108,13 +193,27 @@ _SECTION_HEADING = re.compile(
     re.I,
 )
 WORK_SECTIONS = {"experience", "projects"}
+# Left over around a role title once its dates are cut out: spaces, tabs (DOCX tab stops) and separators.
+_TITLE_TRIM = " \t\r\n\v\f,|()[]-–—·:"
 # A role title or heading that marks an internship rather than a job.
 INTERN = re.compile(r"\b(?:intern(?:ship)?s?|trainee|apprentice(?:ship)?|co-?op|placement)\b", re.I)
+# A dated entry that is time away from work, not a job: never counted, so it shows as a gap.
+CAREER_BREAK = re.compile(
+    r"\b(?:career (?:break|gap|pause)|sabbatical|(?:parental|maternity|paternity|medical|family) leave|"
+    r"gap year|break from work|time off|caregiv\w*|full-time (?:parent|carer|caregiver)|stay-at-home)\b",
+    re.I,
+)
+
+
+def _years_asked(text: str) -> re.Match[str] | None:
+    """The first years phrase on a JD line that is time worked, not data worked on ("spread 3 years of financials")."""
+    return next((m for m in _YEARS.finditer(text) if not _DATA_VERB.search(text[: m.start()])), None)
 
 
 def required_years(text: str) -> int | None:
-    """The years a JD line asks for: "5+ years" -> 5, "3-5 years" -> 3 (the lower bound), else None."""
-    found = _YEARS.search(text)
+    """The years a JD line asks for: "5+ years" -> 5, "3-5 years" -> 3 (the lower bound), "0-2 years" -> 0, else
+    None."""
+    found = _years_asked(text)
     return int(found.group(1) or found.group(2)) if found else None
 
 
@@ -132,6 +231,8 @@ class JdRequirement:
     tool: onet.Tool | None = None
     long_form: str | None = None
     years: int | None = None
+    # A version the JD names with the term: "3" in "Python 3", "17" in "Java 17".
+    version: str | None = None
     # Set when the JD names one specific alias of a dictionary term (HIPAA under "Compliance"):
     # sibling aliases count as equivalent and the umbrella name only as partial.
     siblings: list[str] | None = None
@@ -147,13 +248,21 @@ class ParsedJd:
 
 
 # Abbreviations that mean exactly the same thing as the dictionary name.
-_ABBREVIATIONS = {"k8s": "kubernetes", "js": "javascript", "ts": "typescript", "ml": "machine learning"}
+_ABBREVIATIONS = {
+    "k8s": "kubernetes",
+    "js": "javascript",
+    "ts": "typescript",
+    "ml": "machine learning",
+    "gcp": "google cloud",
+    "aws": "amazon web services",
+}
 
 
 def is_synonym(alias: str, name: str) -> bool:
-    """True for spellings of the same thing (ReactJS/React, Golang/Go, K8s/Kubernetes), not sub-types (HIPAA)."""
-    a, n = (re.sub(r"[^a-z0-9]", "", s.lower()) for s in (alias, name))
-    return a in n or n in a or _ABBREVIATIONS.get(alias.lower()) == name.lower()
+    """True for spellings of the same thing (ReactJS/React, Golang/Go, K8s/Kubernetes, Google Cloud/GCP), not sub-types
+    (HIPAA). Either side may be the abbreviation."""
+    a, n = (re.sub(r"[^a-z0-9]", "", _ABBREVIATIONS.get(s.lower(), s).lower()) for s in (alias, name))
+    return a in n or n in a
 
 
 def stems(text: str) -> set[str]:
@@ -189,10 +298,16 @@ def _kb_kind(category: str) -> str:
     return "tool"
 
 
+def _asks_degree(line: str) -> bool:
+    """A JD line asks for a degree when it names one that isn't the object of the work ("guide B.Tech projects")."""
+    mentions = [*_DEGREE.finditer(line), *_GRADUATE.finditer(line)]
+    return any(not _DEGREE_OBJECT.match(line, m.end()) for m in mentions)
+
+
 def _line_kind(line: str) -> str:
-    if _YEARS.search(line):
+    if _years_asked(line):
         return "experience"
-    if _DEGREE.search(line):
+    if _asks_degree(line):
         return "education"
     if _CERT.search(line):
         return "certification"
@@ -217,9 +332,23 @@ def _is_title(line: str) -> bool:
     return len(line.split()) <= TITLE_MAX_WORDS and not _REQUIREMENT_CUE.search(line)
 
 
+def _clauses(line: str) -> list[str]:
+    """A semicolon joins separate asks ("Must be based in Mumbai; travel up to 40%") when each side is a phrase."""
+    clauses = [c.strip() for c in line.split(";")]
+    if len(clauses) > 1 and all(len(c.split()) >= MIN_CLAUSE_WORDS for c in clauses):
+        return clauses
+    return [line]
+
+
 def _parts(line: str, importance: str) -> list[tuple[str, str]]:
-    parts = _SENTENCE_END.split(line) if len(line) > LONG_LINE_CHARS else [line]
-    return [(part.strip(), importance) for part in parts if part.strip()]
+    """Requirement parts of a line: sentences of a long line, else its semicolon clauses. A clause that only relaxes
+    the line ("freshers may apply") is dropped; one marked as a bonus ("Hindi is an advantage") is a nice-to-have."""
+    parts = _SENTENCE_END.split(line) if len(line) > LONG_LINE_CHARS else _clauses(line)
+    return [
+        (part.strip(), "nice" if len(parts) > 1 and _BONUS.search(part) else importance)
+        for part in parts
+        if part.strip() and not _BOILERPLATE.search(part) and not (len(parts) > 1 and _RELAXATION.search(part))
+    ]
 
 
 def _requirement_lines(jd_text: str) -> tuple[str, list[str], list[tuple[str, str]]]:
@@ -284,6 +413,189 @@ def _without_sub_terms(named: list[JdRequirement], line: str) -> list[JdRequirem
     return kept
 
 
+def jd_terms(line: str) -> dict:
+    """Tech dictionary hits on a JD line, leaving out one that is only the start of a longer product name: "React" in
+    "React Native", "SAP" in "SAP Ariba" (but not "Jenkins" in "Jenkins CI" or "Spring" in "Spring Framework")."""
+    longer = [(start, start + len(found), found) for _, found, start in onet.find_tools(line)]
+    out = {}
+    for term_id, hit in find_terms(line).items():
+        end = hit.position + len(hit.spelling)
+        extended = any(
+            lo <= hit.position and end < hi and _names_a_product(found[end - lo :]) for lo, hi, found in longer
+        )
+        if not extended:
+            out[term_id] = hit
+    return out
+
+
+def _names_a_product(extension: str) -> bool:
+    """The words a longer name adds are a product's own name (capitalised, not a generic word like "Framework")."""
+    words = extension.split()
+    return bool(words) and all(w[0].isupper() and w.lower() not in _GENERIC_PRODUCT_WORDS for w in words)
+
+
+def _version(line: str, end: int) -> str | None:
+    """A version written right after a named term: "Python 3", "Java 17", "Angular 15+", not "Java 5+ years"."""
+    found = _VERSION.match(line, end)
+    return found[1] if found else None
+
+
+def _kb_requirements(line: str, importance: str) -> list[JdRequirement]:
+    named = []
+    for term_id, hit in jd_terms(line).items():
+        term = hit.term
+        kind = _kb_kind(term.category)
+        # If the line also names the term itself ("Infrastructure as code with Terraform"), use the name.
+        names_term = bool(re.search(rf"(?<![A-Za-z0-9]){re.escape(term.name)}(?![A-Za-z0-9])", line, re.I))
+        version = _version(line, hit.position + len(hit.spelling))
+        if hit.via_alias and not names_term and not is_synonym(hit.spelling, term.name):
+            siblings = [s for s in term.aliases if s.lower() != hit.spelling.lower()]
+            req = JdRequirement(
+                "",
+                line,
+                hit.spelling,
+                kind,
+                importance,
+                [hit.spelling],
+                "kb",
+                term_id=term_id,
+                siblings=siblings,
+                umbrella=term.name,
+            )
+        else:
+            req = JdRequirement("", line, term.name, kind, importance, list(term.spellings), "kb", term_id=term_id)
+        if version:
+            req.label, req.version = f"{req.label} {version}", version
+        named.append(req)
+    return named
+
+
+def _ms_products(line: str, importance: str) -> list[JdRequirement]:
+    """ "MS Excel", "MS Office": Microsoft products under their short vendor name, which O*NET spells out."""
+    named = []
+    for m in _MS_PRODUCT.finditer(line):
+        hits = onet.find_tools(f"Microsoft {m[1]}")
+        if hits and hits[0][2] == 0:
+            tool, found, _ = hits[0]
+            named.append(JdRequirement("", line, m[0], "tool", importance, [m[0], found], "tool", tool=tool))
+    return named
+
+
+def _list_items(line: str) -> list[list[tuple[str, bool]]]:
+    """Each list on the line, as its items with whether the item can be a name (not the head before "with")."""
+    lists = []
+    for clause in _CLAUSE.split(line):
+        pieces = _LIST_INTRO.split(clause)
+        for index, piece in enumerate(pieces):
+            items = [item.strip(" .") for item in _LIST_SEPARATOR.split(piece) if item.strip(" .")]
+            head = index == 0 and len(pieces) > 1 and len(items) == 1
+            if index and lists:
+                lists[-1].extend((item, True) for item in items)  # "Python with pandas, NumPy": one list
+            else:
+                lists.append([(item, not head) for item in items])
+    return lists
+
+
+def _is_name(item: str) -> bool:
+    words = item.split()
+    return (
+        0 < len(words) <= MAX_NAME_WORDS
+        and any(ch.isalpha() for ch in item)
+        and all((w[0].isupper() or any(ch.isdigit() for ch in w)) and w.lower() not in _STOPWORDS for w in words)
+    )
+
+
+def _known(item: str, covered: list[str]) -> bool:
+    """The item names something already found on the line, or a dictionary term or tool of its own."""
+    lowered = item.lower()
+    return any(c.lower() in lowered or lowered in c.lower() for c in covered) or bool(
+        find_terms(item) or onet.find_tools(item)
+    )
+
+
+def _name_prefix(item: str) -> str:
+    """The capitalised name leading an item ("Grafana" in "Grafana monitoring"), or the item itself."""
+    words = item.split()
+    lead = len(list(takewhile(lambda w: w[0].isupper(), words)))
+    rest = words[lead:]
+    return " ".join(words[:lead]) if lead and rest and all(w.islower() for w in rest) else item
+
+
+def _vendor_tool(vendor: str, item: str) -> tuple[onet.Tool, str, int] | None:
+    """The O*NET tool named by a vendor and an item ("Adobe" + "Photoshop"), only when that is the whole name."""
+    hits = onet.find_tools(f"{vendor} {item}")
+    return hits[0] if hits and hits[0][2] == 0 and len(hits[0][1]) == len(vendor) + 1 + len(item) else None
+
+
+def _list_names(line: str, importance: str, covered: list[str]) -> list[JdRequirement]:
+    """Names in a list beside named skills that no dictionary knows: "Storybook" in "Storybook, CSS and Figma",
+    "Tokio" in "Rust with Tokio", "pandas" in "Python, SQL, pandas and scikit-learn" (a lower-case name only in a
+    list of three or more where every other item is a known one). A name sharing a vendor with a known item is
+    looked up under that vendor ("Photoshop" after "Adobe Illustrator")."""
+    named = []
+    for items in _list_items(line):
+        known = [item for item, _ in items if _known(item, covered)]
+        if not known:
+            continue
+        vendors = {item.split()[0] for item in known if len(item.split()) > 1}
+        for position, (whole, can_name) in enumerate(items):
+            item = whole if _is_name(whole) or position == 0 else _name_prefix(whole)
+            # A sentence starts with a capital, so a line's first item is a name only as one word in a list
+            # ("Storybook, CSS"), not a verb joined to the next ("Monitor and triage alerts").
+            sentence_start = line.startswith(item) and (
+                len(item.split()) > 1 or not re.match(rf"{re.escape(item)}\s*,|\S+\s+(?:and|or)\s+[A-Z]", line)
+            )
+            if not can_name or sentence_start or whole in known or _SOFT.search(item) or _CREDENTIAL.match(item):
+                continue
+            lower_ok = (
+                item.isalpha()
+                and item.islower()
+                and len(item) <= MAX_LOWER_NAME_CHARS
+                and item not in _STOPWORDS
+                and len(items) >= MIN_LIST_FOR_LOWER
+                and len(known) == len(items) - 1
+            )
+            if not (_is_name(item) or lower_ok):
+                continue
+            keywords = [item]
+            tool = next((hit for v in sorted(vendors) if (hit := _vendor_tool(v, item))), None)
+            if tool:
+                keywords.append(tool[1])
+            source = "tool" if tool else "acronym"
+            named.append(
+                JdRequirement("", line, item, "tool", importance, keywords, source, tool=tool[0] if tool else None)
+            )
+    return named
+
+
+def _named_requirements(
+    line: str, importance: str, long_forms: dict[str, str]
+) -> tuple[list[JdRequirement], list[str]]:
+    """Tech dictionary terms, O*NET tools, acronyms and listed names on one JD line, and the spellings they cover."""
+    named = _kb_requirements(line, importance)
+    hits = jd_terms(line).values()
+    spans = [(hit.position, hit.position + len(hit.spelling)) for hit in hits]
+    covered = [hit.spelling for hit in hits]
+    for req in _ms_products(line, importance):
+        named.append(req)
+        covered.append(req.label)
+    for tool, found, start in onet.find_tools(line):
+        if any(lo <= start < hi for lo, hi in spans) or any(found in c for c in covered):
+            continue  # already covered by the tech dictionary ("GitHub" inside "GitHub Actions")
+        named.append(JdRequirement("", line, found, "tool", importance, [found], "tool", tool=tool))
+        covered.append(found)
+    for acronym in [*_ACRONYM.findall(line), *_CAMEL.findall(line)]:
+        if acronym in _STOP_ACRONYMS or any(acronym in c for c in covered):
+            continue
+        long_form = long_forms.get(acronym)
+        keywords = [acronym, long_form] if long_form else [acronym]
+        kind = "certification" if _CERT.search(line) else "domain_knowledge"
+        named.append(JdRequirement("", line, acronym, kind, importance, keywords, "acronym", long_form=long_form))
+        covered.append(acronym)
+    listed = _list_names(line, importance, covered)
+    return named + listed, covered + [req.label for req in listed]
+
+
 def parse_jd(jd_text: str) -> ParsedJd:
     title, intro, lines = _requirement_lines(jd_text)
     # dict.fromkeys: a first line that is both the title and intro text is in the profile once.
@@ -301,57 +613,16 @@ def parse_jd(jd_text: str) -> ParsedJd:
         parsed.requirements.append(req)
 
     for line, importance in lines:
-        named: list[JdRequirement] = []
-        covered: list[str] = []
-        spans: list[tuple[int, int]] = []
-        for term_id, hit in find_terms(line).items():
-            spans.append((hit.position, hit.position + len(hit.spelling)))
-            term = hit.term
-            kind = _kb_kind(term.category)
-            # If the line also names the term itself ("Infrastructure as code with Terraform"), use the name.
-            names_term = bool(re.search(rf"(?<![A-Za-z0-9]){re.escape(term.name)}(?![A-Za-z0-9])", line, re.I))
-            if hit.via_alias and not names_term and not is_synonym(hit.spelling, term.name):
-                siblings = [s for s in term.aliases if s.lower() != hit.spelling.lower()]
-                named.append(
-                    JdRequirement(
-                        "",
-                        line,
-                        hit.spelling,
-                        kind,
-                        importance,
-                        [hit.spelling],
-                        "kb",
-                        term_id=term_id,
-                        siblings=siblings,
-                        umbrella=term.name,
-                    )
-                )
-            else:
-                named.append(
-                    JdRequirement("", line, term.name, kind, importance, list(term.spellings), "kb", term_id=term_id)
-                )
-            covered.append(hit.spelling)
-        for tool, found, start in onet.find_tools(line):
-            if any(lo <= start < hi for lo, hi in spans):
-                continue  # already covered by the tech dictionary ("GitHub" inside "GitHub Actions")
-            named.append(JdRequirement("", line, found, "tool", importance, [found], "tool", tool=tool))
-            covered.append(found)
-        for acronym in [*_ACRONYM.findall(line), *_CAMEL.findall(line)]:
-            if acronym in _STOP_ACRONYMS or any(acronym in c for c in covered):
-                continue
-            long_form = long_forms.get(acronym)
-            keywords = [acronym, long_form] if long_form else [acronym]
-            kind = "certification" if _CERT.search(line) else "domain_knowledge"
-            named.append(JdRequirement("", line, acronym, kind, importance, keywords, "acronym", long_form=long_form))
-            covered.append(acronym)
-
+        named, covered = _named_requirements(line, importance, long_forms)
         for req in _without_sub_terms(named, line):
             add(req)
         residual = line
         for spelling in sorted(covered, key=len, reverse=True):  # "SQL Server" before the "SQL" inside it
             residual = residual.replace(spelling, " ")
-        years = _YEARS.search(line)
-        if years or not covered or len(_content_words(residual)) >= MIN_RESIDUAL_WORDS:
+        years = _years_asked(line)
+        # A certificate in a named product ("SAP SuccessFactors certification") is its own row, not the product's.
+        product_cert = _CERT.search(line) and any(req.source in ("kb", "tool") for req in named)
+        if years or product_cert or not covered or len(_content_words(residual)) >= MIN_RESIDUAL_WORDS:
             kind = _line_kind(line)
             add(
                 JdRequirement(
@@ -372,7 +643,7 @@ class Role:
     line: int
     title: str
     end_line: int
-    # Months (year * 12 + month) of the role's dates, the end clamped to today; kind is job, intern or project.
+    # Months (year * 12 + month) of the role's dates, the end clamped to today; kind is job, intern, project or break.
     start: int | None = None
     end: int | None = None
     kind: str = "job"
@@ -398,30 +669,39 @@ class ParsedResume:
 def _month(m: re.Match[str], p: int, default: int) -> int:
     if m[f"n{p}"]:
         return MONTHS[m[f"n{p}"][:3].lower()]
-    number = m[f"m{p}"] or m[f"r{p}"]
+    number = m[f"m{p}"] or m[f"r{p}"] or m[f"i{p}"]
     return int(number) if number else default
 
 
+def _year(text: str, today: date) -> int:
+    """A four-digit year, or a two-digit one ("'21") in this century unless that would be in the future."""
+    year = int(text)
+    if year >= CENTURY:
+        return year
+    return today.year - today.year % CENTURY + year - (CENTURY if year > today.year % CENTURY else 0)
+
+
 def _date_spans(line: str, today: date) -> list[tuple[int, int]]:
-    """(start, end) in months for each date range in the line; "2019 - present" and "since 2019" end today."""
+    """(start, end) in months for each date range in the line; "2019 - present", "till date" and "since 2019" end
+    today."""
     now = today.year * 12 + today.month
     spans = []
     for m in _RANGE.finditer(line):
-        start_year = int(m["y1"])
+        start_year = _year(m["y1"], today)
         if m["now"]:
             end = now
         elif m["yy"]:  # "2019-24"
-            end = (start_year - start_year % 100 + int(m["yy"])) * 12 + 12
+            end = (start_year - start_year % CENTURY + int(m["yy"])) * 12 + 12
         else:
-            end = int(m["y2"]) * 12 + _month(m, 2, 12)
+            end = _year(m["y2"], today) * 12 + _month(m, 2, 12)
         spans.append((start_year * 12 + _month(m, 1, 1), end))
-    spans.extend((int(m["y1"]) * 12 + _month(m, 1, 1), now) for m in _SINCE.finditer(line))
+    spans.extend((_year(m["y1"], today) * 12 + _month(m, 1, 1), now) for m in _SINCE.finditer(line))
     return [(start, end) for start, end in spans if end > start]
 
 
 def _heading(raw: str) -> str | None:
     """The section a raw resume line starts, if it is a heading: not a bullet, in capitals or Title Case."""
-    found = None if _BULLET.match(raw) else _SECTION_HEADING.match(raw.strip())
+    found = None if _BULLET.match(raw) else _SECTION_HEADING.match(_HEADING_DECORATION.sub("", raw.strip()))
     if not found or not all(w[0].isupper() for w in re.findall(r"[A-Za-z]+", raw) if w != "and"):
         return None
     return found.lastgroup
@@ -455,16 +735,17 @@ def _role_dates(raw: str, section: str, counted: set[str]) -> bool:
     return not _BULLET.match(raw) or dates * 2 > len(line)
 
 
-def _experience_years(lines: list[str], sections: list[str], today: date) -> float:
+def _experience_years(lines: list[str], sections: list[str], today: date, breaks: set[int]) -> float:
     """Years covered by dated roles, overlaps merged; a stated "N years of experience" only when nothing is dated.
 
-    Ranges count only under experience or project headings when the resume has them, and never under education.
+    Ranges count only under experience or project headings when the resume has them, never under education, and
+    never on a career break's line (`breaks`).
     """
     counted = _work_sections(sections)
     spans = sorted(
         span
-        for line, section in zip(lines, sections, strict=True)
-        if _role_dates(line, section, counted)
+        for index, (line, section) in enumerate(zip(lines, sections, strict=True))
+        if index not in breaks and _role_dates(line, section, counted)
         for span in _date_spans(_clean(line), today)
     )
     total, current_start, current_end = 0, None, None
@@ -479,7 +760,15 @@ def _experience_years(lines: list[str], sections: list[str], today: date) -> flo
         total += current_end - current_start
     if total:
         return total / 12
-    return float(max((int(n) for n in _STATED_YEARS.findall("\n".join(lines))), default=0))
+    return float(max(stated_years("\n".join(lines)), default=0))
+
+
+def _role_kind(title: str, heading: str, section: str) -> str:
+    if CAREER_BREAK.search(title):
+        return "break"
+    if section == "projects":
+        return "project"
+    return "intern" if INTERN.search(f"{title} {heading}") else "job"
 
 
 def _roles(lines: list[str], sections: list[str], today: date | None = None) -> list[Role]:
@@ -503,14 +792,14 @@ def _roles(lines: list[str], sections: list[str], today: date | None = None) -> 
             in_role = False
             heading = line
         elif _role_dates(raw, section, counted):
-            title = _SINCE.sub(" ", _RANGE.sub(" ", line)).strip(" ,|()[]-–—·:")
+            title = _SINCE.sub(" ", _RANGE.sub(" ", line)).strip(_TITLE_TRIM)
             if not title and seen and not _heading(lines[seen[-1]]):
                 title = _clean(lines[seen[-1]])
                 if in_role and roles[-1].end_line == seen[-1] != roles[-1].line:
                     roles[-1].end_line = seen[-2]
             spans = _date_spans(line, today)
             title = title or line
-            kind = "project" if section == "projects" else "intern" if INTERN.search(f"{title} {heading}") else "job"
+            kind = _role_kind(title, heading, section)
             start = min((s for s, _ in spans), default=None)
             end = min(now, max(e for _, e in spans)) if spans else None
             roles.append(Role(index, title, index, start, end, kind))
@@ -521,11 +810,22 @@ def _roles(lines: list[str], sections: list[str], today: date | None = None) -> 
     return roles
 
 
+def _avatar_line(lines: list[str]) -> int | None:
+    """The index of an avatar's initials above the name ("EM" over "Elena Marchetti"), which is not resume text."""
+    filled = [index for index, line in enumerate(lines) if line.strip()][:2]
+    if len(filled) < 2:
+        return None
+    initials = lines[filled[0]].strip()
+    name = "".join(word[0] for word in re.findall(r"[A-Za-z][A-Za-z'.-]*", lines[filled[1]]))
+    return filled[0] if initials.isupper() and initials.isalpha() and initials == name.upper() else None
+
+
 def parse_resume(resume_text: str, today: date | None = None) -> ParsedResume:
     first_line: dict[str, int] = {}  # unit -> line it first appears on; a repeated line keeps its first position
+    avatar = _avatar_line(resume_text.splitlines())
     for index, raw in enumerate(resume_text.splitlines()):
         line = _clean(raw)
-        if not line:
+        if not line or index == avatar:
             continue
         parts = _SENTENCE_END.split(line) if len(line) > LONG_LINE_CHARS else [line]
         for part in parts:
@@ -538,15 +838,17 @@ def parse_resume(resume_text: str, today: date | None = None) -> ParsedResume:
     lines = resume_text.splitlines()
     sections = resume_sections(lines)
     headings = [index for index, line in enumerate(lines) if _heading(line)]
+    roles = _roles(lines, sections, today)
+    breaks = {role.line for role in roles if role.kind == "break"}
     return ParsedResume(
         resume_text,
         units,
         list(first_line.values()),
         profile,
-        _experience_years(lines, sections, today or date.today()),
+        _experience_years(lines, sections, today or date.today(), breaks),
         degree_units,
         unit_sections=[sections[index] for index in first_line.values()],
-        roles=_roles(lines, sections, today),
+        roles=roles,
         skills_lines=[
             index
             for index, (line, section) in enumerate(zip(lines, sections, strict=True))

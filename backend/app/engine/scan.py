@@ -40,11 +40,26 @@ class Hit:
         return self.spelling.lower() != self.term.name.lower()
 
 
+# Separators inside a spelling: spaces and hyphens anywhere, a dot or slash between letters or digits. A leading dot
+# is part of the name (".NET" is not "net").
+_SEPARATOR = re.compile(r"(?<=[A-Za-z0-9])\s*[./]\s*(?=[A-Za-z0-9])|[\s-]+")
+# Everyday compounds that start like a short name: "Go-to-market", "go-live", "C-suite", "C-level", "R&D".
+NOT_A_SHORT_NAME = r"(?!(?i:[-\u2010](?:to|live|suite|level|section|class)\b)|&)"
+
+
+def case_sensitive(spelling: str) -> bool:
+    """Short all-letter names ("Go", "R", "ML") are ordinary words or initials in other casings, so they match only as
+    written; "c#", "c++" and "k8s" are never anything else, so they match in any case."""
+    return len(spelling) <= CASE_SENSITIVE_MAX_LEN and spelling.isalpha()
+
+
 def _compile(spelling: str) -> re.Pattern[str]:
-    # Spaces and hyphens inside a spelling are interchangeable or optional: "event-driven" == "event driven".
-    body = re.escape(spelling).replace(r"\ ", r"[\s-]*").replace(r"\-", r"[\s-]*")
-    flags = 0 if len(spelling) <= CASE_SENSITIVE_MAX_LEN else re.IGNORECASE
-    return re.compile(rf"(?<![A-Za-z0-9+#.]){body}(?![A-Za-z0-9+#])", flags)
+    # Separators are interchangeable or optional: "event-driven" == "event driven", "Node.js" == "node js" == "NodeJS",
+    # "CI/CD" == "CI-CD".
+    body = r"[\s./-]*".join(re.escape(part) for part in _SEPARATOR.split(spelling))
+    if case_sensitive(spelling):
+        return re.compile(rf"(?<![A-Za-z0-9+#.]){body}(?![A-Za-z0-9+#]){NOT_A_SHORT_NAME}")
+    return re.compile(rf"(?<![A-Za-z0-9+#.]){body}(?![A-Za-z0-9+#])", re.IGNORECASE)
 
 
 def _prefilter_key(spelling: str) -> str:

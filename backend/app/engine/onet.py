@@ -81,13 +81,71 @@ BRAND_WORDS = {
     "Swift",
     "Spark",
     "Looker",
+    # Products named like a plural of an English word.
+    "SAS",
+    "Grails",
+    "Synopsys",
+    "ShipWorks",
+    "Juris",
 }
-# Tools O*NET lists only under their vendor's name, and the name people actually write.
-COMMON_NAMES = {
-    "Atlassian JIRA": "Jira",
-    "Atlassian Confluence": "Confluence",
-    "Atlassian Bitbucket": "Bitbucket",
-    "Google Looker Analytics": "Looker",
+# Tools O*NET lists only under their vendor's name, and the names people actually write. These are trusted as written:
+# a dictionary word here ("Illustrator") is still matched case-sensitively.
+COMMON_NAMES: dict[str, tuple[str, ...]] = {
+    "Atlassian JIRA": ("Jira",),
+    "Atlassian Confluence": ("Confluence",),
+    "Atlassian Bitbucket": ("Bitbucket",),
+    "Google Looker Analytics": ("Looker",),
+    "Microsoft Excel": ("Excel",),
+    "Microsoft PowerPoint": ("PowerPoint",),
+    "Intuit QuickBooks": ("QuickBooks",),
+    "Dassault Systemes SolidWorks": ("SolidWorks",),
+    "PTC Creo Parametric": ("Creo",),
+    "Autodesk AutoCAD": ("AutoCAD",),
+    "Adobe Illustrator": ("Illustrator",),
+    "Corel CorelDraw Graphics Suite": ("CorelDRAW", "Corel Draw"),
+    "MICROS Systems OPERA Property Management System PMS": ("Opera PMS", "Oracle Opera", "OPERA Cloud"),
+}
+# Tools O*NET lacks (regional or newer products), with their O*NET categories and the names people write.
+EXTRA_TOOLS: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
+    "Tally": (
+        frozenset({"Accounting software"}),
+        ("Tally", "TallyPrime", "Tally Prime", "Tally ERP 9", "Tally.ERP 9", "Tally ERP"),
+    ),
+    "Zoho Books": (frozenset({"Accounting software"}), ("Zoho Books",)),
+    "Xero": (frozenset({"Accounting software"}), ("Xero",)),
+    "SAP SuccessFactors": (frozenset({"Human resources software"}), ("SuccessFactors",)),
+    "Darwinbox": (frozenset({"Human resources software"}), ("Darwinbox",)),
+    "BambooHR": (frozenset({"Human resources software"}), ("BambooHR",)),
+    "Greenhouse": (frozenset({"Applicant tracking software"}), ("Greenhouse",)),
+    "Lever": (frozenset({"Applicant tracking software"}), ("Lever",)),
+    "Workable": (frozenset({"Applicant tracking software"}), ("Workable",)),
+    "SmartRecruiters": (frozenset({"Applicant tracking software"}), ("SmartRecruiters",)),
+    "Fidelio": (frozenset({"Hotel property management software"}), ("Fidelio", "Micros Fidelio", "Fidelio Suite 8")),
+    "Allen-Bradley PLC": (
+        frozenset({"Industrial control software"}),
+        ("Allen-Bradley", "Allen Bradley", "Studio 5000", "ControlLogix", "CompactLogix"),
+    ),
+    "Siemens PLC": (
+        frozenset({"Industrial control software"}),
+        ("Siemens PLC", "Siemens S7", "SIMATIC S7", "TIA Portal", "S7-1200", "S7-1500", "S7-300"),
+    ),
+}
+# Categories O*NET leaves out, so tools that do the same job share a specific one: it files Workday only as ERP, the
+# applicant tracking systems only as HR software, and Illustrator and CorelDRAW only under generic graphics.
+EXTRA_CATEGORIES: dict[str, frozenset[str]] = {
+    "Workday software": frozenset({"Human resources software"}),
+    "ICIMS": frozenset({"Applicant tracking software"}),
+    "iCIMS Talent Cloud software": frozenset({"Applicant tracking software"}),
+    "Oracle Taleo": frozenset({"Applicant tracking software"}),
+    "Adobe Illustrator": frozenset({"Vector graphics software"}),
+    "Corel CorelDraw Graphics Suite": frozenset({"Vector graphics software"}),
+    "MICROS Systems OPERA Property Management System PMS": frozenset({"Hotel property management software"}),
+}
+# Words after which a product name that is also an English word is the ordinary word: "greenhouse gas", "lever arch".
+ORDINARY_AFTER = {
+    "Greenhouse": ("gas", "gases", "effect", "emissions"),
+    "Lever": ("arch",),
+    "Tally": ("sheet", "sheets", "marks", "counter"),
 }
 
 _WORD_ENDINGS = ("ed", "ing", "ion", "ment", "ness", "ity", "ies", "al")
@@ -158,6 +216,15 @@ def _english_words() -> set[str]:
     return {w.strip().lower() for w in source.read_text(encoding="utf-8", errors="ignore").splitlines()}
 
 
+def _plural(word: str, words: set[str]) -> bool:
+    """The plural of an English word ("accounts", "sales"): word lists hold singulars only."""
+    return word.endswith("s") and word[:-1] in words
+
+
+def _ordinary(word: str, words: set[str]) -> bool:
+    return word in words or word.endswith(_WORD_ENDINGS) or _plural(word, words)
+
+
 def _short_name(name: str) -> str | None:
     words = name.split()
     while len(words) > 1 and words[-1].lower() in SUFFIXES:
@@ -175,10 +242,10 @@ def _usable(spelling: str | None, kb_spellings: set[str], words: set[str]) -> bo
     if len(parts) == 1:
         if spelling in BRAND_WORDS:
             return True
-        return spelling.lower() not in words and not spelling.lower().endswith(_WORD_ENDINGS)
+        return not _ordinary(spelling.lower(), words)
     # "Scheduling software", "Microservices architecture": an ordinary word then lowercase words is a description.
     first = parts[0].lower()
-    ordinary_first = first in words or first.endswith(_WORD_ENDINGS)
+    ordinary_first = _ordinary(first, words)
     return not (ordinary_first and all(p.islower() for p in parts[1:]))
 
 
@@ -186,9 +253,17 @@ def _tool_spellings(tools: dict[str, set[str]]) -> dict[str, Tool]:
     kb_spellings = {s.lower() for term in TERMS for s in term.spellings}
     words = _english_words()
     spellings: dict[str, Tool] = {}
+    for name, (categories, names) in EXTRA_TOOLS.items():
+        tools.setdefault(name, set()).update(categories)
+        for spelling in names:
+            if spelling.lower() not in kb_spellings:
+                spellings.setdefault(spelling, Tool(name, frozenset(tools[name])))
     for name, categories in tools.items():
-        tool = Tool(name, frozenset(categories))
-        for spelling in (name, _short_name(name), COMMON_NAMES.get(name)):
+        tool = Tool(name, frozenset(categories | EXTRA_CATEGORIES.get(name, frozenset())))
+        for spelling in COMMON_NAMES.get(name, ()):
+            if spelling.lower() not in kb_spellings:
+                spellings.setdefault(spelling, tool)
+        for spelling in (name, _short_name(name)):
             if _usable(spelling, kb_spellings, words):
                 spellings.setdefault(spelling, tool)
 
@@ -204,6 +279,7 @@ def _tool_spellings(tools: dict[str, set[str]]) -> dict[str, Tool]:
             len(names) >= MIN_TOOLS_FOR_BRAND
             and len(categories) <= MAX_BRAND_CATEGORIES
             and brand.lower() not in words
+            and (brand in BRAND_WORDS or not _plural(brand.lower(), words))
             and brand.lower() not in kb_spellings
             and brand not in spellings
         ):
@@ -215,7 +291,9 @@ def _pattern(spelling: str, words: set[str]) -> re.Pattern[str]:
     # A one-word name that is also an English word is matched case-sensitively ("Slack" the tool, not "slack").
     sensitive = " " not in spelling and spelling.lower() in words
     flags = 0 if sensitive else re.IGNORECASE
-    return re.compile(rf"(?<![A-Za-z0-9+#]){re.escape(spelling)}(?![A-Za-z0-9+#])", flags)
+    ordinary = "|".join(ORDINARY_AFTER.get(spelling, ()))
+    not_ordinary = rf"(?!\s+(?i:{ordinary})\b)" if ordinary else ""
+    return re.compile(rf"(?<![A-Za-z0-9+#]){re.escape(spelling)}(?![A-Za-z0-9+#]){not_ordinary}", flags)
 
 
 @lru_cache(maxsize=1)

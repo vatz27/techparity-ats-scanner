@@ -1,0 +1,42 @@
+{
+  "source": "template:nimbus",
+  "layout": "single column, skill pills",
+  "name": "Arjun Venkataraman",
+  "email": "arjun.venkat@example.com",
+  "phone": "+44 20 7946 0958",
+  "roles": [
+    {
+      "title": "Senior Data Scientist",
+      "company": "Fabrikam Marketplace",
+      "start": "Sep 2020",
+      "end": "Present"
+    },
+    {
+      "title": "Data Scientist",
+      "company": "Litware Retail",
+      "start": "Feb 2016",
+      "end": "Aug 2020"
+    }
+  ],
+  "bullets": [
+    "Built a demand forecasting model in PyTorch and Spark for 2 million products, improving forecast accuracy by 18% over the previous baseline",
+    "Designed the A/B testing framework used by 9 product teams, with automated guardrail metrics in Snowflake",
+    "Scheduled nightly feature pipelines in Airflow that feed 14 production models",
+    "Built churn models in scikit-learn and pandas that cut customer churn by 6% through targeted retention offers",
+    "Published weekly Tableau dashboards on store performance for 40 regional managers"
+  ],
+  "skills": [
+    "Python",
+    "SQL",
+    "pandas",
+    "scikit-learn",
+    "PyTorch",
+    "Spark",
+    "Airflow",
+    "Tableau",
+    "Snowflake",
+    "A/B testing"
+  ],
+  "jd": "Senior Data Scientist\nRequirements\n- 5+ years of applied data science\n- Must have: Python, SQL, pandas and scikit-learn\n- Deep learning with PyTorch\n- Spark, Airflow and Snowflake\n- Tableau dashboards and A/B testing",
+  "fonts": "fallback fonts (web fonts unreachable)"
+}

@@ -12,9 +12,9 @@ import io
 import re
 import zipfile
 from collections import Counter
-from pathlib import Path
 
 from app.engine.semantic.parse import WORK_SECTIONS, parse_resume, resume_sections
+from app.parsing import TEXT_BOXES, column_gutter, file_kind
 
 # Similarity by local embeddings above which two titles are "close" (warn) rather than different (fail).
 TITLE_SIMILAR = 0.82
@@ -32,6 +32,8 @@ GUTTER_MIN_GAP = 0.06
 GUTTER_LINE_SHARE = 0.35
 GUTTER_MIN_LINES = 8
 EDGE_LINES = 2
+# A "table" this share of the page wide and tall is a coloured background (a sidebar or band printed edge to edge).
+BACKGROUND_TABLE_SHARE = 0.9
 
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 _PHONE = re.compile(r"(?<![\d-])\+?\(?\d[\d ().-]{7,}\d(?![\d-])")
@@ -216,6 +218,19 @@ def _pages_check(pages: int | None) -> list[dict]:
     return [check("pages", "parse", "Page count", "pass", f"{_plural(pages, 'page')}.")]
 
 
+def _tables_on(page) -> int:
+    """Tables of at least 2x2 cells, not counting page-sized backgrounds."""
+    return sum(
+        len(t.rows) >= 2
+        and len(t.rows[0].cells) >= 2
+        and not (
+            t.bbox[2] - t.bbox[0] >= BACKGROUND_TABLE_SHARE * page.width
+            and t.bbox[3] - t.bbox[1] >= BACKGROUND_TABLE_SHARE * page.height
+        )
+        for t in page.find_tables()
+    )
+
+
 def _inspect_pdf(data: bytes) -> dict:
     import pdfplumber
 
@@ -229,8 +244,9 @@ def _inspect_pdf(data: bytes) -> dict:
             words = page.extract_words(extra_attrs=["size"])
             words_total += len(words)
             sizes.extend((w["size"], len(w["text"])) for w in words)
-            multi = multi or gutter_columns(words, page.width)
-            tables += sum(len(t.rows) >= 2 and len(t.rows[0].cells) >= 2 for t in page.find_tables())
+            # Lines split by one wide gap, or a sidebar whose lines don't line up with the main column's.
+            multi = multi or gutter_columns(words, page.width) or column_gutter(words, page.width) is not None
+            tables += _tables_on(page)
             images += len(page.images)
             page_text = page.extract_text() or ""
             page_lines.append(page_text.splitlines())
@@ -298,7 +314,7 @@ def _inspect_docx(data: bytes) -> dict:
         images = sum(name.startswith("word/media/") for name in archive.namelist())
     doc = Document(io.BytesIO(data))
     text = "\n".join(p.text for p in doc.paragraphs)
-    text_boxes = body.count(b"<w:txbxContent")
+    text_boxes = len(TEXT_BOXES(doc.element))  # Word saves each box twice (shape and VML fallback): count it once
     multi = bool(re.search(rb'<w:cols [^>]*w:num="([2-9])"', body))
     checks = [
         _tables_check(len(doc.tables)),
@@ -315,10 +331,10 @@ def _inspect_docx(data: bytes) -> dict:
 
 def inspect_file(filename: str, data: bytes) -> dict | None:
     """Layout checks for an uploaded resume; None when the file can't be inspected. Text files have no layout."""
-    suffix = Path(filename).suffix.lower()
-    if suffix in (".txt", ".md"):
-        return {"kind": "txt", "pages": None, "checks": [_icon_check(data.decode("utf-8-sig", "replace"))]}
     try:
+        suffix = file_kind(filename, data)  # a renamed file is inspected as what it really is
+        if suffix in (".txt", ".md"):
+            return {"kind": "txt", "pages": None, "checks": [_icon_check(data.decode("utf-8-sig", "replace"))]}
         if suffix == ".pdf":
             return _inspect_pdf(data)
         if suffix == ".docx":

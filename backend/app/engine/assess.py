@@ -15,6 +15,7 @@ from statistics import mean
 
 from app.engine import ats
 from app.engine.categories import category_scores, row_category
+from app.engine.scan import NOT_A_SHORT_NAME, case_sensitive
 from app.engine.scan import seniority as seniority_signals
 
 CREDIT = {"met": 1.0, "equivalent": 0.8, "partial": 0.5, "missing": 0.0}
@@ -73,15 +74,17 @@ def quote_line(quote: str, resume_text: str) -> int | None:
 
 
 def keyword_pattern(keyword: str) -> re.Pattern[str]:
-    """The keyword as a whole word, case-sensitive up to 3 characters. A word-like keyword of 3+ characters ending in
-    a letter also matches its plural written in the keyword's own casing ("API" in "12 REST APIs", "Pipeline" in
-    "Pipelines", but not "Excel" in "excels"). Shorter or symbol-ending keywords (C, R, Go, C#, C++) never take a
-    plural, so "Go" is not found in "Gos"."""
-    flags = 0 if len(keyword) <= 3 else re.IGNORECASE
-    word = re.escape(keyword)
+    """The keyword as a whole word, any spacing between its words. Short all-letter keywords (Go, R, ML) are
+    case-sensitive and not the start of an everyday compound ("Go-to-market", "R&D"); "c#" or "k8s" match in any case.
+    A word-like keyword of 3+ characters ending in a letter also matches its plural written in the keyword's own casing
+    ("API" in "12 REST APIs", "Pipeline" in "Pipelines", but not "Excel" in "excels"). Shorter or symbol-ending
+    keywords (C, R, Go, C#, C++) never take a plural, so "Go" is not found in "Gos"."""
+    word = re.escape(keyword).replace(r"\ ", r"\s+")
     if len(keyword) >= 3 and keyword[-1].isalpha():
         word = rf"(?:{word}|(?-i:{word})e?s)"
-    return re.compile(rf"(?<![A-Za-z0-9+#]){word}(?![A-Za-z0-9+#])", flags)
+    if case_sensitive(keyword):
+        return re.compile(rf"(?<![A-Za-z0-9+#]){word}(?![A-Za-z0-9+#]){NOT_A_SHORT_NAME}")
+    return re.compile(rf"(?<![A-Za-z0-9+#]){word}(?![A-Za-z0-9+#])", re.IGNORECASE)
 
 
 def literal_hit(keywords: list[str], resume_text: str) -> str | None:

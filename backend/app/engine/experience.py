@@ -1,8 +1,11 @@
 """Years that count: total vs relevant vs required years, per-skill years and last used. No model calls.
 
-    total       union of dated job roles (overlaps merged); internships counted separately, projects never
-    relevant    union of job roles whose title is near the JD title or whose lines name a JD tech term (not negated)
-    required    the largest overall years need in the JD ("7+ years", "3-5 years" -> 3, "at least 4 years")
+    total       union of dated job roles (overlaps merged); internships counted separately, projects and career
+                breaks never
+    relevant    union of job roles whose title is near the JD title or whose lines name a JD tech term (not negated);
+                a years line that names a field ("2+ years as a paralegal or legal associate") also counts the roles
+                whose title shares a word with it, and one asking for software work counts roles that name code
+    required    the largest overall years need in the JD ("7+ years", "3-5 years" -> 3, "0-2 years" -> 0)
     per skill   a JD years line naming a term ("5+ years Java") is judged on the roles that name that term
 
 Gaps of six months or more are listed and never subtracted. With no dated roles a stated "8+ years of experience"
@@ -15,16 +18,17 @@ from datetime import date
 
 from app.engine.scan import PARITY, find_terms
 from app.engine.semantic.parse import (
-    _STATED_YEARS,
     JdRequirement,
     ParsedJd,
     ParsedResume,
     Role,
+    jd_terms,
     parse_jd,
     parse_resume,
+    stated_years,
     stems,
 )
-from app.engine.techkb import LEADERSHIP, TERMS_BY_ID
+from app.engine.techkb import BACKEND, FRONTEND, LANGUAGES, LEADERSHIP, TERMS_BY_ID, implied
 
 TOLERANCE = 0.25
 EXCEEDS_BY = 2
@@ -37,6 +41,20 @@ _GENERIC_TITLE = stems(
     "specialist consultant engineer engineering developer executive worker member team remote contract fulltime "
     "parttime level"
 )
+# Words of a years line that say nothing about the field: "5+ years of relevant experience in a similar role".
+_YEARS_FILLER = stems(
+    "years year experience experienced minimum least atleast relevant related similar proven preferably preferred "
+    "including hands-on professional industry field domain role roles environment total overall more than plus "
+    "freshers fresher apply good end-to-end full-cycle"
+)
+MIN_INITIALS = 3
+_LEVEL_WORDS = {"senior", "junior", "lead", "staff", "principal", "associate", "assistant", "head", "chief", "sr", "jr"}
+# Short field names in capitals ("HR", "QA", "SAP") or with a lower-case prefix ("iOS"), which stems drop.
+_SHORT_FIELD = re.compile(r"(?<![\w-])(?:[A-Z]{2,3}|[a-z][A-Z]{2})(?![\w-])")
+_NOT_A_FIELD = {"US", "UK", "USA", "EU", "AND", "OR", "THE", "FOR", "TO", "IT", "OK", "NA", "ID", "AN", "OF", "IN"}
+# A years line asking for software work, and the term categories that show a role wrote code.
+_SOFTWARE = re.compile(r"\b(?:software|programming|coding)\b", re.I)
+_CODE_CATEGORIES = {LANGUAGES, FRONTEND, BACKEND}
 
 
 def _round(years: float) -> float:
@@ -80,7 +98,8 @@ def verdict_for(need: float, have: float) -> tuple[str, float]:
 
 
 def role_terms(role: Role, lines: list[str]) -> set[str]:
-    """Tech dictionary terms the role's lines name, leaving out negated mentions ("no Kubernetes experience")."""
+    """Tech dictionary terms the role's lines name, leaving out negated mentions ("no Kubernetes experience"), plus
+    the terms they imply: a role on ASP.NET Core counts toward C# years, one on SAP FICO toward SAP years."""
     from app.engine.semantic.engine import _negated  # engine imports this module
 
     found: set[str] = set()
@@ -88,7 +107,7 @@ def role_terms(role: Role, lines: list[str]) -> set[str]:
         for term_id, hit in find_terms(text).items():
             if not _negated(text, hit.spelling):
                 found.add(term_id)
-    return found
+    return implied(found)
 
 
 def _mentioned(term_id: str, text: str) -> bool:
@@ -103,18 +122,61 @@ def _mentioned(term_id: str, text: str) -> bool:
 
 
 def _stated(text: str) -> int | None:
-    return max((int(n) for n in _STATED_YEARS.findall(text)), default=None)
+    return max(stated_years(text), default=None)
 
 
 def _needs(jd: ParsedJd) -> list[tuple[JdRequirement, str | None, int]]:
-    """(row, term id or None, years) for each JD years requirement; the term makes it a per-skill need."""
+    """(row, term id or None, years) for each JD years requirement; the term makes it a per-skill need. "0-2 years"
+    is a need of 0 that any resume meets."""
     out = []
     for req in jd.requirements:
-        if req.source != "line" or req.kind != "experience" or not req.years:
+        if req.source != "line" or req.kind != "experience" or req.years is None:
             continue
-        terms = [t for t, hit in find_terms(req.text).items() if hit.term.category != LEADERSHIP]
+        # The first term named, the longest at that spot: "React Native", not the "React" inside it.
+        hits = sorted(jd_terms(req.text).items(), key=lambda item: (item[1].position, -len(item[1].spelling)))
+        terms = [t for t, hit in hits if hit.term.category != LEADERSHIP]
         out.append((req, terms[0] if terms else None, req.years))
     return out
+
+
+def _field_words(text: str) -> set[str]:
+    """Stems of a title's or years line's words, plus the short names of fields that stems leave out: "HR", "iOS",
+    "QA", "UX", "SAP"."""
+    short = {w.lower() for w in _SHORT_FIELD.findall(text) if w.upper() not in _NOT_A_FIELD}
+    return stems(text) | short
+
+
+def _initialism(title: str) -> str:
+    """A title's initials, capitalised short words kept whole: "HR Business Partner" -> "HRBP", "Senior Software
+    Development Engineer" -> "SDE" (level words left out)."""
+    words = [
+        w for w in re.findall(r"[A-Za-z]+", title) if w.lower() not in _LEVEL_WORDS and w.lower() not in ("and", "of")
+    ]
+    return "".join(w if _SHORT_FIELD.fullmatch(w) else w[0] for w in words).upper()
+
+
+def _same_title(one: str, other: str) -> bool:
+    """One title is the other's initials: "HRBP" for "HR Business Partner", "SDE II" for "Software Development
+    Engineer"."""
+    for a, b in ((one, other), (other, one)):
+        initials = _initialism(a)
+        if len(initials) >= MIN_INITIALS and initials in re.findall(r"[A-Z]{2,}", b):
+            return True
+    return False
+
+
+def _line_relevance(text: str, named: dict[int, set[str]]):
+    """Extra relevance a years line gives a role: its title shares a field word with the line ("Legal Associate" for
+    "2+ years as a paralegal or legal associate"), or the line asks for software work and the role names code."""
+    field = _field_words(text) - _GENERIC_TITLE - _YEARS_FILLER
+    software = bool(_SOFTWARE.search(text))
+
+    def relevant(role: Role) -> bool:
+        if _field_words(role.title) & field:
+            return True
+        return software and any(TERMS_BY_ID[t].category in _CODE_CATEGORIES for t in named[role.line])
+
+    return relevant
 
 
 def experience_match(jd: ParsedJd, cv: ParsedResume, today: date | None = None) -> dict:
@@ -127,13 +189,24 @@ def experience_match(jd: ParsedJd, cv: ParsedResume, today: date | None = None) 
     interns = [(role, span) for role, span in dated if role.kind == "intern"]
 
     jd_terms = {t for t, hit in find_terms(jd.text).items() if hit.term.category != LEADERSHIP}
-    title_stems = stems(jd.title) - _GENERIC_TITLE
+    title_stems = _field_words(jd.title) - _GENERIC_TITLE
     named = {role.line: role_terms(role, lines) for role, _ in dated}
 
-    def relevant(role: Role) -> bool:
+    def near_jd(role: Role) -> bool:
         if not jd_terms and not title_stems:
             return True  # nothing to judge relevance by
-        return bool(named[role.line] & jd_terms or stems(role.title) & title_stems)
+        return bool(
+            named[role.line] & jd_terms or _field_words(role.title) & title_stems or _same_title(jd.title, role.title)
+        )
+
+    needs = _needs(jd)
+    overall_needs = [(req, need) for req, term_id, need in needs if term_id is None]
+    # Roles count as relevant by the JD as a whole, plus what the largest overall years line itself names.
+    governing = max(overall_needs, key=lambda item: item[1], default=None)
+    by_line = {req.id: _line_relevance(req.text, named) for req, _ in overall_needs}
+
+    def relevant(role: Role, req_id: str | None = governing[0].id if governing else None) -> bool:
+        return near_jd(role) or (req_id is not None and by_line[req_id](role))
 
     total = _years([s for _, s in jobs])
     relevant_years = _years([s for r, s in jobs if relevant(r)])
@@ -154,10 +227,10 @@ def experience_match(jd: ParsedJd, cv: ParsedResume, today: date | None = None) 
 
     out_lines = []
     overall: list[int] = []
-    for req, term_id, need in _needs(jd):
+    for req, term_id, need in needs:
         if term_id is None:
             overall.append(need)
-            have = _round(relevant_years)
+            have = _round(relevant_years if source != "dated" else _years([s for r, s in jobs if relevant(r, req.id)]))
             verdict, short_by = verdict_for(need, have)
             out_lines.append(
                 {
@@ -200,7 +273,7 @@ def experience_match(jd: ParsedJd, cv: ParsedResume, today: date | None = None) 
         )
 
     required = max(overall, default=None)
-    verdict, short_by = verdict_for(required, _round(relevant_years)) if required else (None, 0.0)
+    verdict, short_by = verdict_for(required, _round(relevant_years)) if required is not None else (None, 0.0)
     return {
         "total_years": _round(total),
         "relevant_years": _round(relevant_years),

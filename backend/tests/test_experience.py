@@ -249,3 +249,67 @@ def test_summary_falls_back_to_the_per_skill_line_when_no_overall_years():
     assert (s["required"], s["verdict"], s["short_by"], s["label"]) == (5, "short", 1.5, "5+ years Java")
     # The summarised skill's own years and name, so the Triage chip never pairs them with the overall 4.0.
     assert (s["have"], s["term"], s["relevant"]) == (3.5, "Java", 4.0)
+
+
+class TestRelevanceAndNeeds:
+    def test_a_years_line_naming_the_field_counts_roles_titled_for_it(self):
+        block = match(
+            "Paralegal - Corporate\nRequirements\n- 2+ years as a paralegal or legal associate in a law firm",
+            "EXPERIENCE\nLegal Associate, Kapoor & Lal (Jul 2023 - Present)\n- Drafted NDAs\n"
+            "Barista, Bean Cafe (Jan 2020 - Jun 2023)\n- Coffee\n",
+        )
+        assert block["relevant_years"] == pytest.approx(3.3)
+        assert [r["relevant"] for r in block["roles"]] == [True, False]
+        assert block["verdict"] == "meets"
+
+    def test_a_software_years_line_counts_roles_that_name_code(self):
+        block = match(
+            "Solutions Architect\nRequirements\n- 8+ years in software engineering or architecture\n- TOGAF",
+            "EXPERIENCE\nSolutions Architect, A (Apr 2019 - Present)\n- Pre-sales\n"
+            "Senior Developer, B (Jun 2014 - Mar 2019)\n- Java services and REST APIs\n",
+        )
+        assert block["relevant_years"] == pytest.approx(12.3)
+
+    def test_short_field_names_and_title_initials_count(self):
+        block = match(
+            "HR Business Partner\nRequirements\n- 10+ years of HR experience",
+            "EXPERIENCE\nHRBP, Acme (Jan 2018 - Present)\n- Partnered with leaders\n"
+            "Career Break (Jan 2016 - Dec 2017)\n- Family care\nHR Manager, Beta (Jan 2010 - Dec 2015)\n- Policies\n",
+        )
+        assert [r["kind"] for r in block["roles"]] == ["job", "break", "job"]
+        assert block["total_years"] == block["relevant_years"] == pytest.approx(14.8)
+        assert block["gaps"] == [{"from": "2015-12", "to": "2018-01", "months": 25}]
+
+    def test_zero_lower_bound_is_a_need_any_resume_meets(self):
+        block = match(
+            "Support Associate\nRequirements\n- 0-2 years of experience",
+            "EXPERIENCE\nSupport Associate, A (Feb 2025 - Present)\n- Calls",
+        )
+        (line,) = block["lines"]
+        assert (block["required_years"], line["required"], line["verdict"]) == (0, 0, "meets")
+        assert status_for(line) == "met"
+
+    def test_bare_stated_years_without_dated_roles(self):
+        block = match(
+            "Social Media Manager\nRequirements\n- 3+ years managing brand accounts on Instagram",
+            "Riya Patel\nSocial media executive, 3 years. Instagram, Canva, content calendars.",
+        )
+        assert (block["source"], block["relevant_years"], block["verdict"]) == ("stated", 3.0, "meets")
+
+    def test_skill_years_ignore_a_term_that_starts_a_longer_product(self):
+        block = match(
+            "Mobile Developer\nRequirements\n- 3+ years of React Native",
+            "EXPERIENCE\nWeb Developer, A (2018 - 2023)\n- React single-page apps\n",
+        )
+        assert all(line["term"] != "React" for line in block["lines"])
+
+
+class TestImpliedSkillYears:
+    def test_a_framework_role_counts_toward_its_language_years(self):
+        block = match(
+            "Backend Developer\nRequirements\n- 3+ years of C# development",
+            "EXPERIENCE\nSoftware Engineer, A (Jan 2021 - Dec 2024)\n- Built ASP.NET Core APIs for billing\n",
+        )
+        (line,) = block["lines"]
+        assert line["verdict"] == "meets"
+        assert (line["basis"], line["have"]) == ("skill", pytest.approx(3.9, abs=0.1))
