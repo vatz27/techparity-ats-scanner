@@ -109,8 +109,7 @@ def require_access(user: User) -> None:
         ended = f"ended on {user.expiry_date.strftime('%d %b %Y')}" if user.expiry_date else "has ended"
         raise HTTPException(
             status.HTTP_402_PAYMENT_REQUIRED,
-            detail=f"Your free trial {ended}. Choose a membership to keep using Skora; your saved work is "
-            "still here",
+            detail=f"Your free trial {ended}. Choose a membership to keep using Skora; your saved work is still here",
         )
 
 

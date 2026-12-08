@@ -2,10 +2,28 @@ import "@/styles/resume.css";
 
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
-import { isBlank, lines, range, stripTags } from "@/lib/resumeData";
+import { isBlank, lines, printablePhone, range, stripTags } from "@/lib/resumeData";
 import type { ResumeData } from "@/lib/resumeTypes";
 import { getTemplate } from "@/lib/templates";
 import { cn } from "@/lib/utils";
+
+/** The template fonts (Poppins, Space Grotesk, Lora, Playfair Display). Shared with the print window. */
+export const TEMPLATE_FONTS_URL =
+  "https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700;800&family=Space+Grotesk:wght@400;600;700&family=Lora:wght@400;600;700&family=Playfair+Display:wght@400;700&display=swap";
+
+/**
+ * Loads the template fonts once with a <link>, not a CSS @import: if Google Fonts can't be reached (offline, a blocked
+ * network), the page still renders in fallback fonts instead of the resume stylesheet failing to load.
+ */
+function loadTemplateFonts() {
+  if (typeof document === "undefined" || document.querySelector("link[data-template-fonts]")) return;
+  const link = document.createElement("link");
+  link.rel = "stylesheet";
+  link.href = TEMPLATE_FONTS_URL;
+  link.dataset.templateFonts = "";
+  document.head.appendChild(link);
+}
+loadTemplateFonts();
 
 /** Renders one of the 28 templates as an A4 page (794 x 1123 px). Ported from Profiletemplate's ResumeView. */
 
@@ -86,10 +104,10 @@ export function ResumeView({ data: d, templateId, accent, font }: ResumeProps) {
           {P.email}
         </span>
       )}
-      {P.phone && (
+      {printablePhone(P.phone) && (
         <span>
           <Ic n="phone" />
-          {P.phone}
+          {printablePhone(P.phone)}
         </span>
       )}
       {P.location && (
@@ -146,7 +164,7 @@ export function ResumeView({ data: d, templateId, accent, font }: ResumeProps) {
 
   const S = {
     summary: !isBlank(d.summary) ? (
-      <Sec title="Profile">
+      <Sec title="Summary">
         <div className="r-p">{stripTags(d.summary)}</div>
       </Sec>
     ) : null,

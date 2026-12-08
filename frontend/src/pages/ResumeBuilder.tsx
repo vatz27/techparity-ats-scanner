@@ -28,7 +28,7 @@ import { toast } from "sonner";
 import { EmptyState, PageHeader } from "@/components/Layout";
 import { useCanScan } from "@/components/resume/access";
 import { AiDiffDialog, useAiImprove } from "@/components/resume/AiDiffDialog";
-import { printResume } from "@/components/resume/print";
+import { usePdfDownload } from "@/components/resume/usePdfDownload";
 import { Thumb } from "@/components/resume/ResumeView";
 import { ScanDialog } from "@/components/resume/ScanDialog";
 import { TemplateCard, type TemplateChoice } from "@/components/resume/TemplateCard";
@@ -323,7 +323,8 @@ export default function ResumeBuilder() {
     setScan({ prefill });
   };
 
-  const pdf = () => printResume({ data, templateId: choice.templateId, accent: choice.accent, font: choice.font, title: `${data.personal.name || "Resume"} - Resume` });
+  const [downloadPdf, pdfDialog] = usePdfDownload();
+  const pdf = () => downloadPdf({ data, templateId: choice.templateId, accent: choice.accent, font: choice.font, title: `${data.personal.name || "Resume"} - Resume` });
 
   if (notFound)
     return (
@@ -663,6 +664,7 @@ export default function ResumeBuilder() {
   return (
     <>
       {head}
+      {pdfDialog}
       {editing && !replace ? (
         <div className={cn("mb-5 flex flex-col gap-3 rounded-lg border p-3 pl-4 text-sm sm:flex-row sm:items-center sm:justify-between", pastelCallout.lavender)}>
           <p className="flex items-start gap-2">

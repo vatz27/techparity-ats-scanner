@@ -4,6 +4,7 @@ import { Toaster } from "sonner";
 
 import { GuestOnly, RequireAdmin, RequireAuth, RequireRecruiter, RequireSeeker } from "@/components/guards";
 import { Layout } from "@/components/Layout";
+import { RouteError } from "@/components/RouteError";
 import { Skeleton } from "@/components/ui/primitives";
 import Home from "@/pages/Home";
 import Login from "@/pages/Login";
@@ -51,6 +52,7 @@ const ROUTER_FUTURE = {
 const router = createBrowserRouter([
   {
     element: <Layout />,
+    errorElement: <RouteError />,
     children: [
       { path: "/", element: <Home /> },
       { path: "/login", element: <GuestOnly><Login /></GuestOnly> },

@@ -233,6 +233,48 @@ export function sampleData(): ResumeData {
   });
 }
 
+/**
+ * A phone number worth printing: at least 7 digits and not a year range ("2014 - 2019"), which older imports could
+ * save as the phone.
+ */
+export function printablePhone(phone: string | null | undefined): string {
+  const p = (phone ?? "").trim();
+  if (/^(19|20)\d{2}\s*[-–]\s*((19|20)\d{2}|present|now)$/i.test(p)) return "";
+  return (p.match(/\d/g)?.length ?? 0) >= 7 ? p : "";
+}
+
+/** "[X%]", "[metric]", "[N users]": blanks the writing help leaves for the person's own numbers. */
+const PLACEHOLDER = /\[[^\]\n]{1,40}\]/g;
+
+/** How many [placeholders] are still in the text a recruiter reads (summary, job and project lines, achievements). */
+export function countPlaceholders(d: ResumeData): number {
+  const texts = [
+    stripTags(d.summary ?? ""),
+    ...d.experience.flatMap((e) => lines(e.bullets)),
+    ...d.projects.flatMap((x) => [stripTags(x.desc ?? ""), ...lines(x.responsibilities)]),
+    ...lines(d.achievements),
+  ];
+  return texts.reduce((n, t) => n + (t.match(PLACEHOLDER)?.length ?? 0), 0);
+}
+
+/**
+ * What a recruiter expects on a resume that this one is missing, in reading order. Checked before "Download PDF",
+ * so a resume isn't printed without a way to contact the person or a summary at the top.
+ */
+export function resumeGaps(d: ResumeData): string[] {
+  const out: string[] = [];
+  const P = d.personal;
+  const placeholders = countPlaceholders(d);
+  if (placeholders > 0)
+    out.push(`${placeholders} ${placeholders === 1 ? "placeholder" : "placeholders"} to fill in, such as [X%] or [metric]: replace each with your real number`);
+  if (!(P.email ?? "").trim() && !printablePhone(P.phone)) out.push("Contact details: an email or a phone number");
+  if (isBlank(d.summary)) out.push("A 2–3 line summary at the top");
+  if (!d.experience.some((e) => lines(e.bullets).length > 0)) out.push("Achievements under your jobs");
+  if (!d.education.some((e) => e.degree || e.school)) out.push("Education");
+  if (!lines(d.skills).length) out.push("Skills");
+  return out;
+}
+
 /** Default resume title: "Name – Headline" (or "– Resume"). */
 export function defaultTitle(d: ResumeData, fallbackName = ""): string {
   const name = d.personal.name.trim() || fallbackName.trim() || "My";

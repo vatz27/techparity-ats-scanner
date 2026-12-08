@@ -32,7 +32,7 @@ export interface Template {
 }
 
 export const TEMPLATES: Template[] = [
-  { id: "clarity", name: "Clarity ATS", tag: "Plain single column · 100% ATS-safe", layout: "single", hd: "hd-plain", hs: "hs-rule", skills: "inline", accent: "#111827", font: "Arial", ats: 100, domains: "all", levels: "all" },
+  { id: "clarity", name: "Clarity ATS", tag: "Clean single column · 100% ATS-safe", layout: "single", hd: "hd-plain", hs: "hs-rule", skills: "inline", accent: "#1F2A44", font: "Inter", ats: 100, domains: "all", levels: "all" },
   { id: "nimbus", name: "Nimbus", tag: "Clean modern · ATS-friendly", layout: "single", hd: "hd-plain", hs: "hs-line", skills: "pills", accent: "#4f46e5", font: "Inter", ats: 93, domains: ["Technology", "Engineering"], levels: ["Fresher", "Experienced"] },
   { id: "aurora", name: "Aurora", tag: "Gradient sidebar · modern tech", layout: "side", hd: "", hs: "hs-line", sb: "sb-night", skills: "pills", accent: "#7c6cff", font: "Inter", ats: 76, avatar: true, domains: ["Technology"], levels: ["Experienced", "Manager"] },
   { id: "quantum", name: "Quantum", tag: "Bold header band · two column", layout: "band", hd: "hd-gradient", hs: "hs-under", skills: "pills", accent: "#2563eb", font: "Space Grotesk", ats: 82, domains: ["Technology", "Engineering"], levels: ["Experienced"] },

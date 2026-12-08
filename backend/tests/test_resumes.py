@@ -12,7 +12,7 @@ from app.db import SessionLocal
 from app.models import Audit, User
 from app.seed import SAMPLE_JD
 from app.studio import importers
-from app.studio.rules import find_phone, parse_resume_text
+from app.studio.rules import find_phone, improve_bullet, parse_resume_text
 from app.studio.text import apply_line_edits, render_text
 from evals.cases import PLATFORM_RESUME
 from tests.conftest import headers_for
@@ -619,3 +619,24 @@ class TestExpiredTrial:
             assert response.status_code == 402, url
             detail = response.json()["detail"]
             assert "keep using Skora" in detail and "saved work is still here" in detail
+
+
+class TestImproveBulletVerbs:
+    def test_keeps_an_irregular_past_tense_opener(self):
+        out = improve_bullet("Ran containers on OpenShift with ARM templates")
+        assert out.startswith("Ran containers on OpenShift")
+        assert not out.startswith("Delivered")
+
+    def test_keeps_a_regular_past_tense_opener(self):
+        assert improve_bullet("Used Terraform for 12 environments").startswith("Used Terraform")
+
+    def test_still_adds_a_verb_to_a_noun_phrase(self):
+        assert improve_bullet("release automation for the payments team across regions").startswith(
+            "Led release automation"
+        )
+
+    def test_keeps_the_capital_of_a_technology_name(self):
+        assert improve_bullet("Jenkins pipelines for 40 services across 3 environments") == (
+            "Automated Jenkins pipelines for 40 services across 3 environments"
+        )
+        assert improve_bullet("Kubernetes clusters for 40 services").endswith("Kubernetes clusters for 40 services")

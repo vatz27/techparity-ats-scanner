@@ -6,6 +6,7 @@ It never invents facts or numbers: anything only the person knows becomes a [pla
 import copy
 import re
 
+from app.engine.techkb import TERMS
 from app.studio.catalog import SKILL_DICT, infer_level, match_roles, years_experience
 from app.studio.readiness import TYPOS, dicts, is_strong
 from app.studio.text import lines_of, plain
@@ -26,6 +27,65 @@ VERB_SWAPS = [
     (r"^assisted (in|with)?\s*", "Supported "),
 ]
 WORD = re.compile(r"\b[A-Za-z']+\b")
+# One-word product and technology names (Kubernetes, Jenkins, AWS). A line that starts with one keeps its capital when a
+# verb is added in front ("Automated Jenkins pipelines", not "Automated jenkins pipelines").
+PROPER_WORDS = {
+    name.lower()
+    for name in [*SKILL_DICT, *(t.name for t in TERMS), *(a for t in TERMS for a in t.aliases)]
+    if " " not in name
+}
+
+
+def lower_first(text: str) -> str:
+    """Lower-case the first letter for a mid-sentence position, unless the first word is a name or an acronym."""
+    first = text.split()[0] if text.split() else ""
+    word = first.strip(".,;:()")
+    if word.lower() in PROPER_WORDS or any(c.isupper() for c in word[1:]):
+        return text
+    return text[0].lower() + text[1:]
+
+
+# Past-tense verbs that don't end in "-ed". A line that already starts with one keeps it instead of gaining a second
+# verb in front ("Delivered ran containers ...").
+IRREGULAR_PAST = {
+    "ran",
+    "built",
+    "led",
+    "wrote",
+    "drove",
+    "won",
+    "grew",
+    "cut",
+    "set",
+    "kept",
+    "took",
+    "gave",
+    "brought",
+    "sold",
+    "taught",
+    "oversaw",
+    "spoke",
+    "began",
+    "rebuilt",
+    "rewrote",
+    "held",
+    "met",
+    "found",
+    "made",
+    "spun",
+    "shot",
+    "drew",
+    "chose",
+    "fought",
+    "sent",
+    "spent",
+    "split",
+    "struck",
+    "upheld",
+    "withdrew",
+    "undertook",
+    "overcame",
+}
 GERUNDS = {
     "developing": "Developed",
     "designing": "Designed",
@@ -225,9 +285,11 @@ def improve_bullet(bullet: str) -> str:
         t = t[0].upper() + t[1:]
     if not t:
         return t
-    if not is_strong(t) and not re.match(r"^(Partnered|Supported|Contributed)\b", t):
+    opener = t.split()[0].lower() if t.split() else ""
+    already_a_verb = opener in IRREGULAR_PAST or opener.endswith("ed")
+    if not is_strong(t) and not already_a_verb and not re.match(r"^(Partnered|Supported|Contributed)\b", t):
         verb = next((v for p, v in PREFIXES if re.search(p, t, re.I)), "Delivered")
-        t = f"{verb} {t[0].lower() + t[1:]}"
+        t = f"{verb} {lower_first(t)}"
     t = re.sub(r"^Led (team|group)\b", r"Led a \1", t)
     t = t[0].upper() + t[1:]
     if not re.search(r"\d", t) and not OUTCOME_RE.search(t) and len(t.split()) < 18:

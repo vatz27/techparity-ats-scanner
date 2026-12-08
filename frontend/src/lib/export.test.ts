@@ -271,7 +271,7 @@ describe("resume health in report exports", () => {
 
 describe("helpers", () => {
   it("builds a safe filename", () => {
-    expect(reportFilename(audit, version, "doc")).toBe("techparity-principal-architect-cloud-v1.2.doc");
+    expect(reportFilename(audit, version, "doc")).toBe("skora-principal-architect-cloud-v1.2.doc");
   });
 
   it("finds lines added between versions", () => {

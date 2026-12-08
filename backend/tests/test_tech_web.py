@@ -3,9 +3,11 @@
 import gzip
 import io
 import json
+import re
 import urllib.request
 from datetime import UTC, datetime, timedelta
 from email.message import Message
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import unquote, urlsplit
 
@@ -367,3 +369,27 @@ class TestLookup:
         assert client.get("/api/tech/lookup", params={"q": "x" * 61}, headers=auth).status_code == 422
         assert client.get("/api/tech/lookup", headers=auth).status_code == 422
         assert web.urls == []
+
+
+class TestDeployCsp:
+    # Wikipedia serves the thumbnails tech_web passes on from Wikimedia's image hosts. Browsers only show them if
+    # the deploy Content-Security-Policy's img-src allows those hosts; otherwise each Tech Search card logs a CSP error.
+    THUMBNAIL_HOSTS = ["upload.wikimedia.org", "thumb.wikimedia.org"]
+
+    @staticmethod
+    def img_sources() -> list[str]:
+        caddyfile = (Path(__file__).resolve().parents[2] / "deploy" / "Caddyfile").read_text()
+        policy = re.search(r'Content-Security-Policy "([^"]+)"', caddyfile).group(1)
+        return next(d.split()[1:] for d in policy.split(";") if d.split()[:1] == ["img-src"])
+
+    @staticmethod
+    def allows(source: str, host: str) -> bool:
+        if not source.startswith("https://"):
+            return False
+        pattern = source.removeprefix("https://")
+        return host == pattern or (pattern.startswith("*.") and host.endswith(pattern[1:]))
+
+    def test_img_src_allows_wikipedia_thumbnail_hosts(self):
+        sources = self.img_sources()
+        for host in self.THUMBNAIL_HOSTS:
+            assert any(self.allows(s, host) for s in sources), f"img-src {sources} blocks {host}"

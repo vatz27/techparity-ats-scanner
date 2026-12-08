@@ -4,10 +4,10 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import { EmptyState, PageHeader } from "@/components/Layout";
-import { printResume } from "@/components/resume/print";
 import { isReviewTab, ReviewTabs, type ReviewTab } from "@/components/resume/ReviewTabs";
 import { ScanDialog } from "@/components/resume/ScanDialog";
 import { TemplateGallery } from "@/components/resume/TemplateGallery";
+import { usePdfDownload } from "@/components/resume/usePdfDownload";
 import { useResumeAnalysis } from "@/components/resume/useResumeAnalysis";
 import { tone } from "@/components/resume/ui";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -22,6 +22,7 @@ import { atsPicks, getTemplate, hasTemplate, recommendTemplates } from "@/lib/te
 export default function ResumeReview() {
   const { id } = useParams();
   const resumeId = Number(id);
+  const [downloadPdf, pdfDialog] = usePdfDownload(`/resumes/${resumeId}/edit`);
   const [params, setParams] = useSearchParams();
   const tabParam = params.get("tab");
   const tab: ReviewTab = isReviewTab(tabParam) ? tabParam : "ai";
@@ -103,7 +104,7 @@ export default function ResumeReview() {
               <Pencil aria-hidden />
               Edit
             </Link>
-            <Button onClick={() => printResume({ data: resume.data, templateId: resume.template_id, accent: resume.accent, font: resume.font, title: resume.title })}>
+            <Button onClick={() => downloadPdf({ data: resume.data, templateId: resume.template_id, accent: resume.accent, font: resume.font, title: resume.title })}>
               <Download aria-hidden />
               Preview & download
             </Button>
@@ -181,6 +182,7 @@ export default function ResumeReview() {
           )
         }
       />
+      {pdfDialog}
     </>
   );
 }

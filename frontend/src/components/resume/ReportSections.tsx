@@ -10,9 +10,9 @@ import { resumeApi } from "@/lib/resumeApi";
 import type { ResumeOut, ResumePatch } from "@/lib/resumeTypes";
 import { recommendTemplates } from "@/lib/templates";
 
-import { printResume } from "./print";
 import { ReviewTabs, type ReviewTab } from "./ReviewTabs";
 import { TemplateSection } from "./TemplateCard";
+import { usePdfDownload } from "./usePdfDownload";
 import { useResumeAnalysis } from "./useResumeAnalysis";
 
 /** The PDF's title: it prints the saved builder resume, never a report version, so it is named as that. */
@@ -26,6 +26,7 @@ export function ReportResumeSections({ resumeId, jdText, jdTitle }: { resumeId: 
   const navigate = useNavigate();
   const [resume, setResume] = useState<ResumeOut | null>(null);
   const [tab, setTab] = useState<ReviewTab>("ai");
+  const [downloadPdf, pdfDialog] = usePdfDownload(`/resumes/${resumeId}/edit`);
 
   useEffect(() => {
     resumeApi.get(resumeId).then(
@@ -74,7 +75,7 @@ export function ReportResumeSections({ resumeId, jdText, jdTitle }: { resumeId: 
           </IconChip>
         }
         onPdf={() =>
-          printResume({
+          downloadPdf({
             data: resume.data,
             templateId: resume.template_id,
             accent: resume.accent,
@@ -83,6 +84,7 @@ export function ReportResumeSections({ resumeId, jdText, jdTitle }: { resumeId: 
           })
         }
       />
+      {pdfDialog}
     </>
   );
 }

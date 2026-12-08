@@ -4,7 +4,8 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { chromium } from "/Users/srivatsank/workingfile/playwright-automation/node_modules/playwright/index.mjs";
+// Playwright: a normal install, or point PLAYWRIGHT_MODULE at one elsewhere (its index.mjs).
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? "playwright");
 
 const WEB = process.env.E2E_WEB ?? "http://localhost:5174";
 const IDP = process.env.E2E_IDP ?? "http://127.0.0.1:9100";

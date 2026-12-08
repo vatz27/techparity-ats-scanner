@@ -9,7 +9,9 @@ import {
   completeness,
   localAts,
   normalize,
+  printablePhone,
   readApplied,
+  resumeGaps,
   sampleData,
   splitList,
   stepDone,
@@ -158,5 +160,42 @@ describe("applied jobs storage", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe("resumeGaps", () => {
+  it("finds nothing missing on a complete resume", () => {
+    expect(resumeGaps(sampleData())).toEqual([]);
+  });
+
+  it("lists what a recruiter expects first, in reading order", () => {
+    expect(resumeGaps(blankData())).toEqual([
+      "Contact details: an email or a phone number",
+      "A 2–3 line summary at the top",
+      "Achievements under your jobs",
+      "Education",
+      "Skills",
+    ]);
+  });
+
+  it("puts unfilled placeholders first", () => {
+    const d = sampleData();
+    d.experience = [{ ...d.experience[1]!, bullets: ["Ran containers on OpenShift, improving [metric] by [X%]"] }];
+    expect(resumeGaps(d)).toEqual(["2 placeholders to fill in, such as [X%] or [metric]: replace each with your real number"]);
+  });
+
+  it("accepts a phone number without an email", () => {
+    const d = sampleData();
+    d.personal.email = "";
+    expect(resumeGaps(d)).toEqual([]);
+  });
+});
+
+describe("printablePhone", () => {
+  it("keeps a real number and drops a year range or a too-short value", () => {
+    expect(printablePhone("+91 98765 43210")).toBe("+91 98765 43210");
+    expect(printablePhone("2014 - 2019")).toBe("");
+    expect(printablePhone("2020 – Present")).toBe("");
+    expect(printablePhone("12345")).toBe("");
   });
 });

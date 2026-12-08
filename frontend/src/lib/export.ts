@@ -240,7 +240,7 @@ function download(filename: string, content: BlobPart, type: string) {
 }
 
 export function reportFilename(audit: Audit, version: AuditVersion, ext: string): string {
-  return `techparity-${slugify(audit.title)}-${version.label}.${ext}`;
+  return `skora-${slugify(audit.title)}-${version.label}.${ext}`;
 }
 
 export function exportTxt(audit: Audit, version: AuditVersion) {
