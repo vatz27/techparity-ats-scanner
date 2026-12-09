@@ -99,6 +99,7 @@ export const api = {
   logout: () => request<void>("/api/auth/logout", json("POST")),
   me: () => request<User>("/api/auth/me"),
   updateMe: (data: ProfileInput) => request<User>("/api/auth/me", json("PUT", data)),
+  requestEmployerAccess: (company: string) => request<User>("/api/auth/me/employer-request", json("POST", { company })),
   plans: () => request<Plans>("/api/auth/plans"),
   askHelp: (question: string) => request<HelpReply>("/api/help/ask", json("POST", { question })),
 
@@ -121,6 +122,8 @@ export const api = {
   getUser: (id: number) => request<AdminUser>(`/api/admin/users/${id}`),
   createUser: (data: AdminUserCreate) => request<AdminUser>("/api/admin/users", json("POST", data)),
   updateUser: (id: number, data: AdminUserInput) => request<AdminUser>(`/api/admin/users/${id}`, json("PATCH", data)),
+  decideEmployerRequest: (id: number, decision: "approve" | "decline") =>
+    request<AdminUser>(`/api/admin/users/${id}/employer-request/${decision}`, json("POST")),
   deleteUser: (id: number) => request<void>(`/api/admin/users/${id}`, json("DELETE")),
   userAudits: (id: number) => request<AuditSummary[]>(`/api/admin/users/${id}/audits`),
   getSettings: () => request<AppSettings>("/api/admin/settings"),

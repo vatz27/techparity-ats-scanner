@@ -6,7 +6,7 @@ Admins have full access to every account and, through the audits routes, to ever
 from fastapi import APIRouter, HTTPException, Response, status
 from sqlalchemy import func, select
 
-from app import app_settings
+from app import app_settings, employer_access
 from app.db import DbSession
 from app.models import Audit, Role, User, find_user_by_email, has_identity, list_audits, list_users
 from app.schemas import AdminUserCreate, AdminUserIn, AdminUserOut, AuditSummary, SettingsIn
@@ -125,6 +125,8 @@ def update_user(user_id: int, body: AdminUserIn, admin: AdminUser, db: DbSession
         user.expiry_date = changes["expiry_date"]
     if changes.get("is_recruiter") is not None:
         user.recruiter_enabled = changes["is_recruiter"]
+        if user.recruiter_enabled:  # turning employer access on settles an open request
+            user.employer_requested_at = None
     if changes.get("is_job_seeker") is not None:
         user.job_seeker_enabled = changes["is_job_seeker"]
     if not user.is_admin and not user.job_seeker_enabled and not user.recruiter_enabled:
@@ -141,6 +143,22 @@ def update_user(user_id: int, body: AdminUserIn, admin: AdminUser, db: DbSession
     db.commit()
     if changes.get("is_active") is False:
         revoke_user_sessions(db, user.id)  # signed out everywhere, not just refused on the next request
+    return _with_audit_stats(db, [user])[0]
+
+
+@router.post("/users/{user_id}/employer-request/approve", response_model=AdminUserOut)
+def approve_employer(user_id: int, _: AdminUser, db: DbSession) -> AdminUserOut:
+    """Approves an open employer access request: the account gets the employer side, keeping its job-seeker side."""
+    user = _get_user(db, user_id)
+    employer_access.approve(db, user)
+    return _with_audit_stats(db, [user])[0]
+
+
+@router.post("/users/{user_id}/employer-request/decline", response_model=AdminUserOut)
+def decline_employer(user_id: int, _: AdminUser, db: DbSession) -> AdminUserOut:
+    """Declines an open employer access request. The account keeps what it had and may ask again."""
+    user = _get_user(db, user_id)
+    employer_access.decline(db, user)
     return _with_audit_stats(db, [user])[0]
 
 

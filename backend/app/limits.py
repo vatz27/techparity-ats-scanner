@@ -137,7 +137,7 @@ def _seconds_to_midnight_utc() -> int:
     return 86400 - (now.hour * 3600 + now.minute * 60 + now.second)
 
 
-def scan_quota(user: CurrentUser) -> User:
+def scan_quota(user: SeekerUser) -> User:
     """Counts one scan (new audit, rescan, Auto-Merge) for every engine, Claude included."""
     require_access(user)
     if not scans.take(user.id, settings.daily_scan_quota):
@@ -158,7 +158,7 @@ def upload_quota(user: CurrentUser) -> User:
     return user
 
 
-def triage_quota(user: CurrentUser) -> User:
+def triage_quota(user: SeekerUser) -> User:
     """Counts one triaged job description. Separate from the scan quota, since triage saves nothing."""
     require_access(user)
     if not triage_scans.take(user.id, settings.daily_triage_quota):

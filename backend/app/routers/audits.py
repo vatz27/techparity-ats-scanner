@@ -8,7 +8,7 @@ from app.engine.merge import NothingToMerge
 from app.limits import ScanUser, require_access, scan_quota
 from app.models import Resume, list_audits
 from app.schemas import AnswerIn, AuditIn, AuditOut, AuditSummary, CoverLetterOut, EditsIn, MergeOut
-from app.security import CurrentUser
+from app.security import SeekerUser
 from app.services import (
     adopt_resume,
     apply_resume_edits,
@@ -28,7 +28,7 @@ router = APIRouter(prefix="/api/audits", tags=["audits"])
 
 
 @router.get("", response_model=list[AuditSummary])
-def index(user: CurrentUser, db: DbSession) -> list[AuditSummary]:
+def index(user: SeekerUser, db: DbSession) -> list[AuditSummary]:
     # Your own audits. Admins see another user's through /api/admin/users/{id}/audits.
     return [audit_summary(audit) for audit in list_audits(db, user.id)]
 
@@ -51,7 +51,7 @@ def create(body: AuditIn, user: ScanUser, db: DbSession) -> AuditOut:
 
 
 @router.get("/{audit_id}", response_model=AuditOut)
-def show(audit_id: int, user: CurrentUser, db: DbSession) -> AuditOut:
+def show(audit_id: int, user: SeekerUser, db: DbSession) -> AuditOut:
     return audit_out(get_visible_audit(db, user, audit_id))
 
 
@@ -78,7 +78,7 @@ def edit_resume(audit_id: int, body: EditsIn, user: ScanUser, db: DbSession) -> 
 def answer(
     audit_id: int,
     body: Annotated[list[AnswerIn], Body(min_length=1, max_length=MAX_EDITS)],
-    user: CurrentUser,
+    user: SeekerUser,
     db: DbSession,
 ) -> AuditOut:
     """Skill Check-in answers ("Have you done this?"). No scan and no new version, so no scan quota."""
@@ -88,7 +88,7 @@ def answer(
 
 
 @router.get("/{audit_id}/versions/{label}/cover-letter", response_model=CoverLetterOut)
-def cover_letter_draft(audit_id: int, label: str, user: CurrentUser, db: DbSession) -> CoverLetterOut:
+def cover_letter_draft(audit_id: int, label: str, user: SeekerUser, db: DbSession) -> CoverLetterOut:
     """A cover letter draft from one version's saved scan and the Check-in answers. Reads saved data only: no scan,
     so no scan quota."""
     audit = get_visible_audit(db, user, audit_id)
@@ -99,7 +99,7 @@ def cover_letter_draft(audit_id: int, label: str, user: CurrentUser, db: DbSessi
 
 
 @router.post("/{audit_id}/rescan", response_model=AuditOut)
-def rescan_latest(audit_id: int, user: CurrentUser, db: DbSession) -> AuditOut:
+def rescan_latest(audit_id: int, user: SeekerUser, db: DbSession) -> AuditOut:
     """Scans the latest text again. When text, job description and engine are all unchanged it returns the audit with
     a notice instead, and uses no scan quota."""
     require_access(user)
@@ -113,7 +113,7 @@ def rescan_latest(audit_id: int, user: CurrentUser, db: DbSession) -> AuditOut:
 
 
 @router.delete("/{audit_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete(audit_id: int, user: CurrentUser, db: DbSession) -> Response:
+def delete(audit_id: int, user: SeekerUser, db: DbSession) -> Response:
     db.delete(get_visible_audit(db, user, audit_id))
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

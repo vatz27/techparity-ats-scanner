@@ -120,7 +120,7 @@ export interface SuggestedProfile {
 export interface ProfilesOut {
   profiles: SuggestedProfile[];
   /** "log": SMTP isn't set up on the server, so outreach email is only written to the server log */
-  email_mode: "smtp" | "log";
+  email_mode: "resend" | "smtp" | "log";
 }
 
 export interface EmailInput {
@@ -135,6 +135,6 @@ export interface EmailInput {
 
 export interface EmailOut {
   sent: boolean;
-  mode: "smtp" | "log";
+  mode: "resend" | "smtp" | "log";
   pool_id: number;
 }

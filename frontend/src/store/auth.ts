@@ -23,6 +23,7 @@ interface AuthState {
   /** Forgets the account here without calling the API (the session already ended there). */
   clearSession: () => void;
   updateMe: (data: ProfileInput) => Promise<User>;
+  requestEmployerAccess: (company: string) => Promise<User>;
   loadUsers: () => Promise<void>;
   createUser: (data: AdminUserCreate) => Promise<AdminUser>;
   updateUser: (id: number, data: AdminUserInput) => Promise<AdminUser>;
@@ -104,6 +105,12 @@ export const useAuth = create<AuthState>()((set, get) => ({
 
   updateMe: async (data) => {
     const user = await api.updateMe(data);
+    set({ user });
+    return user;
+  },
+
+  requestEmployerAccess: async (company) => {
+    const user = await api.requestEmployerAccess(company);
     set({ user });
     return user;
   },

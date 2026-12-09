@@ -92,6 +92,11 @@ class Settings:
     smtp_from: str = os.getenv("SMTP_FROM", "no-reply@techparity.local")
     # "true" (default): STARTTLS on the plain port. Set false only for a local relay such as MailHog.
     smtp_starttls: bool = os.getenv("SMTP_STARTTLS", "true").lower() == "true"
+    # Email over Resend's HTTPS API (resend.com), used instead of SMTP when set: Render's free plan blocks the SMTP
+    # ports. Without a verified domain Resend only delivers to the Resend account's own address, which is enough for
+    # the admin notices; RESEND_FROM then has to stay on onboarding@resend.dev.
+    resend_api_key: str = os.getenv("RESEND_API_KEY", "").strip()
+    resend_from: str = os.getenv("RESEND_FROM", "Skora <onboarding@resend.dev>").strip()
 
     @property
     def is_production(self) -> bool:

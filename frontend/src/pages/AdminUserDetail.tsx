@@ -1,4 +1,4 @@
-import { ArrowLeft, Briefcase, CalendarClock, FileSearch, Gauge, History, ScanSearch, UserX } from "lucide-react";
+import { ArrowLeft, Briefcase, CalendarClock, Check, FileSearch, Gauge, History, ScanSearch, UserX, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -48,6 +48,7 @@ export default function AdminUserDetail() {
   const [audits, setAudits] = useState<AuditSummary[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [savingRecruiter, setSavingRecruiter] = useState(false);
+  const [deciding, setDeciding] = useState<"approve" | "decline" | null>(null);
   const updateUser = useAuth((s) => s.updateUser);
 
   useEffect(() => {
@@ -75,6 +76,18 @@ export default function AdminUserDetail() {
       toast.error(errorMessage(error));
     } finally {
       setSavingRecruiter(false);
+    }
+  };
+  const decide = async (decision: "approve" | "decline") => {
+    setDeciding(decision);
+    try {
+      const saved = await api.decideEmployerRequest(user.id, decision);
+      setUser(saved);
+      toast.success(decision === "approve" ? `Employer access approved for ${saved.name}` : `Employer access request declined for ${saved.name}`);
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setDeciding(null);
     }
   };
   const avg = audits.length ? Math.round(audits.reduce((n, a) => n + a.latest.overall, 0) / audits.length) : null;
@@ -109,6 +122,34 @@ export default function AdminUserDetail() {
           </div>
         }
       />
+      {user.employer_request_pending && (
+        <Card className="border-warning/40">
+          <CardHeader
+            actions={
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" loading={deciding === "approve"} disabled={deciding !== null} onClick={() => decide("approve")}>
+                  <Check aria-hidden />
+                  Approve
+                </Button>
+                <Button variant="secondary" size="sm" loading={deciding === "decline"} disabled={deciding !== null} onClick={() => decide("decline")}>
+                  <X aria-hidden />
+                  Decline
+                </Button>
+              </div>
+            }
+          >
+            <CardTitle className="flex items-center gap-2">
+              <Briefcase className="size-4" aria-hidden />
+              Employer access request
+            </CardTitle>
+            <CardDescription>
+              {user.name} asked on {user.employer_requested_at ? formatDate(user.employer_requested_at) : "–"} to hire for{" "}
+              <span className="font-semibold text-fg">{user.employer_company || "a company they didn't name"}</span>. Approving adds the
+              employer side (Hiring dashboard, Talent Match, candidate pool) and keeps their job-seeker side.
+            </CardDescription>
+          </CardHeader>
+        </Card>
+      )}
       <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         <StatCard label="Audits" value={audits.length} pastel="lavender" icon={<ScanSearch />} />
         <StatCard label="Avg overall match" value={avg === null ? "–" : `${avg}%`} valueTone={avgTone} pastel="mint" icon={<Gauge />} />

@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Avatar } from "@/components/Avatar";
 import { PageHeader } from "@/components/Layout";
 import { MembershipPlans } from "@/components/MembershipPlans";
+import { REQUEST_SENT_MESSAGE, companyProblem } from "@/components/EmployerRequest";
 import { CountryCodeSelect } from "@/components/PhoneFields";
 import { Button } from "@/components/ui/button";
 import { pastelChip } from "@/components/ui/pastel";
@@ -97,19 +98,57 @@ function EmailField({ id, email }: { id: string; email: string }) {
 export interface WelcomeCardProps {
   user: User;
   saving: boolean;
-  onSave: (form: ProfileForm) => void;
+  /** `company` is set when the user picked "Hire people": an employer access request goes with the save. */
+  onSave: (form: ProfileForm, company: string | null) => void;
   onSkip: () => void;
+}
+
+type Purpose = "seeker" | "employer";
+
+/** Find a job | Hire people, on the welcome card. */
+function PurposeToggle({ value, onChange }: { value: Purpose; onChange: (p: Purpose) => void }) {
+  const options: { id: Purpose; label: string }[] = [
+    { id: "seeker", label: "Find a job" },
+    { id: "employer", label: "Hire people" },
+  ];
+  return (
+    <div className="space-y-1.5 sm:col-span-2">
+      <p id="w-purpose" className="text-sm font-medium text-fg">
+        How will you use Skora?
+      </p>
+      <div role="radiogroup" aria-labelledby="w-purpose" className="inline-flex gap-1 rounded-lg border border-line bg-subtle p-1 text-sm font-semibold">
+        {options.map((o) => (
+          <button
+            key={o.id}
+            type="button"
+            role="radio"
+            aria-checked={value === o.id}
+            onClick={() => onChange(o.id)}
+            className={cn(
+              "rounded-md px-3 py-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+              value === o.id ? "bg-surface text-fg shadow-card" : "text-muted hover:text-fg",
+            )}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 /** First sign-in (/profile?welcome=1): the name comes from Google; ask for the target role and, optionally, a phone. */
 export function WelcomeCard({ user, saving, onSave, onSkip }: WelcomeCardProps) {
   const [form, setForm] = useState<ProfileForm>(() => profileForm(user, "+91"));
+  const [purpose, setPurpose] = useState<Purpose>("seeker");
+  const [company, setCompany] = useState("");
   const set = (patch: Partial<ProfileForm>) => setForm((f) => ({ ...f, ...patch }));
   const firstName = user.name.trim().split(/\s+/)[0] || "there";
+  const hiring = purpose === "employer";
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    onSave(form);
+    onSave(form, hiring ? company : null);
   };
 
   return (
@@ -129,21 +168,43 @@ export function WelcomeCard({ user, saving, onSave, onSkip }: WelcomeCardProps) 
       </CardHeader>
       <CardContent className="border-t border-line p-6 sm:p-8">
         <form className="grid gap-4 sm:grid-cols-2" onSubmit={submit}>
+          <PurposeToggle value={purpose} onChange={setPurpose} />
           <div className="space-y-1.5">
             <Label htmlFor="w-name">Full name</Label>
             <Input id="w-name" required minLength={2} maxLength={120} autoComplete="name" value={form.name} onChange={(e) => set({ name: e.target.value })} />
           </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="w-role">Target role</Label>
-            <Input
-              id="w-role"
-              maxLength={160}
-              placeholder="e.g. Senior Platform Engineer"
-              autoFocus
-              value={form.target_role}
-              onChange={(e) => set({ target_role: e.target.value })}
-            />
-          </div>
+          {hiring ? (
+            <div className="space-y-1.5">
+              <Label htmlFor="w-company">Company you hire for</Label>
+              <Input
+                id="w-company"
+                required
+                minLength={2}
+                maxLength={160}
+                autoComplete="organization"
+                placeholder="e.g. Contoso Pvt Ltd"
+                value={company}
+                onChange={(e) => setCompany(e.target.value)}
+              />
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              <Label htmlFor="w-role">Target role</Label>
+              <Input
+                id="w-role"
+                maxLength={160}
+                placeholder="e.g. Senior Platform Engineer"
+                autoFocus
+                value={form.target_role}
+                onChange={(e) => set({ target_role: e.target.value })}
+              />
+            </div>
+          )}
+          {hiring && (
+            <p className="text-sm text-muted sm:col-span-2">
+              An administrator approves employer access. Until then you can use the job-seeker tools.
+            </p>
+          )}
           <PhoneField id="w-phone" form={form} current={user.phone_country_code} onChange={set} />
           <EmailField id="w-email" email={user.email} />
           <div className="flex flex-wrap items-center justify-end gap-3 sm:col-span-2">
@@ -151,7 +212,7 @@ export function WelcomeCard({ user, saving, onSave, onSkip }: WelcomeCardProps) 
               Skip for now
             </Button>
             <Button type="submit" loading={saving}>
-              Save and continue
+              {hiring ? "Request employer access" : "Save and continue"}
             </Button>
           </div>
         </form>
@@ -168,14 +229,15 @@ export function welcomeNext(search: string, home: string): string {
 
 function Welcome({ user }: { user: User }) {
   const updateMe = useAuth((s) => s.updateMe);
+  const requestEmployerAccess = useAuth((s) => s.requestEmployerAccess);
   const mode = useMode((s) => s.mode);
   const navigate = useNavigate();
   const location = useLocation();
   const target = welcomeNext(location.search, homeFor(user, mode));
   const [saving, setSaving] = useState(false);
 
-  const save = async (form: ProfileForm) => {
-    const problem = profileProblem(form);
+  const save = async (form: ProfileForm, company: string | null) => {
+    const problem = profileProblem(form) ?? (company === null ? null : companyProblem(company));
     if (problem) {
       toast.error(problem);
       return;
@@ -183,8 +245,15 @@ function Welcome({ user }: { user: User }) {
     setSaving(true);
     try {
       await updateMe(profilePayload(form));
-      toast.success("Profile saved");
-      navigate(target, { replace: true });
+      if (company === null) {
+        toast.success("Profile saved");
+        navigate(target, { replace: true });
+        return;
+      }
+      await requestEmployerAccess(company.trim());
+      toast.success(REQUEST_SENT_MESSAGE);
+      // The Hiring dashboard shows the request's status until an administrator approves it.
+      navigate("/hiring", { replace: true });
     } catch (error) {
       toast.error(errorMessage(error));
       setSaving(false);

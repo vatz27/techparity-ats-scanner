@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { toast } from "sonner";
 
+import { EmployerRequestForm, EmployerRequestPending } from "@/components/EmployerRequest";
 import { Button, focusRing } from "@/components/ui/button";
 import { pastelChip } from "@/components/ui/pastel";
 import { Badge, Card, Skeleton } from "@/components/ui/primitives";
@@ -90,7 +91,8 @@ function AudienceToggle({ value, onChange }: { value: Audience; onChange: (a: Au
   );
 }
 
-/** Talent Match for employers. There is no payment flow: an administrator turns on employer access. */
+/** Talent Match for employers. There is no payment flow: a signed-in user requests employer access and an
+ * administrator approves it. */
 function EmployerPlan({ contact }: { contact: string | null | undefined }) {
   const user = useAuth((s) => s.user);
   const [asked, setAsked] = useState(false);
@@ -114,9 +116,19 @@ function EmployerPlan({ contact }: { contact: string | null | undefined }) {
           ))}
         </ul>
         <p className="text-xs text-muted">Scores are advisory. A person makes every hiring decision.</p>
-        <Button variant="secondary" disabled={hasAccess} onClick={() => setAsked(true)}>
-          {hasAccess ? "Employer access is on" : "Contact admin to enable"}
-        </Button>
+        {hasAccess ? (
+          <Button variant="secondary" disabled>
+            Employer access is on
+          </Button>
+        ) : user?.employer_request_pending ? (
+          <EmployerRequestPending user={user} />
+        ) : user ? (
+          <EmployerRequestForm />
+        ) : (
+          <Button variant="secondary" onClick={() => setAsked(true)}>
+            Contact admin to enable
+          </Button>
+        )}
       </Card>
       {asked && (
         <p role="status" className="rounded-lg border border-info/25 bg-info-soft p-3 text-sm text-info-fg">

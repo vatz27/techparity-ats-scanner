@@ -26,6 +26,11 @@ export interface User {
   can_scan: boolean;
   /** The Google profile photo; null for an invited account that hasn't signed in yet, and for dev logins. */
   avatar_url: string | null;
+  /** Asked for employer access; an admin hasn't approved or declined it yet. */
+  employer_request_pending?: boolean;
+  employer_requested_at?: string | null;
+  /** The company given with the employer access request. */
+  employer_company?: string | null;
 }
 
 /** A sign-in provider from GET /api/auth/providers. Signing in is a full-page navigation to login_url. */

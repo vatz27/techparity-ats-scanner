@@ -2,11 +2,11 @@
 
 from fastapi import APIRouter, Request, Response, status
 
-from app import app_settings
+from app import app_settings, employer_access
 from app.config import settings
 from app.db import DbSession
 from app.models import User
-from app.schemas import PlansOut, ProfileIn, UserOut
+from app.schemas import EmployerRequestIn, PlansOut, ProfileIn, UserOut
 from app.security import CurrentUser
 from app.sessions import end_session
 
@@ -27,6 +27,13 @@ def update_me(body: ProfileIn, user: CurrentUser, db: DbSession) -> User:
     user.phone_country_code = body.phone_country_code if body.phone else None
     db.commit()
     return user
+
+
+@router.post("/me/employer-request", response_model=UserOut)
+def request_employer_access(body: EmployerRequestIn, user: CurrentUser, db: DbSession) -> User:
+    """Asks an administrator for the employer side. The admins in ADMIN_EMAILS are emailed; an admin approves or
+    declines it in User management. Asking again while a request is open only updates the company."""
+    return employer_access.request_access(db, user, body.company)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)

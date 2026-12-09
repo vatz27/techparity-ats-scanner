@@ -60,6 +60,10 @@ class UserOut(BaseModel):
     can_scan: bool
     # The Google profile picture, set when the user signs in with Google.
     avatar_url: str | None = None
+    # Asked for employer access and waiting for an admin (see User.employer_request_pending).
+    employer_request_pending: bool = False
+    employer_requested_at: UtcDatetime | None = None
+    employer_company: str | None = None
 
 
 class AdminUserOut(UserOut):
@@ -80,6 +84,12 @@ class ProfileIn(BaseModel):
     def _check_phone(self) -> "ProfileIn":
         _phone_needs_code(self.phone, self.phone_country_code)
         return self
+
+
+class EmployerRequestIn(BaseModel):
+    """A user's request for employer access: the company they hire for, shown to the admin who decides."""
+
+    company: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=160)]
 
 
 class AdminUserIn(BaseModel):

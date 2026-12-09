@@ -3,6 +3,7 @@ import { useEffect, type ReactNode } from "react";
 import { Link, Navigate, useLocation } from "react-router-dom";
 import { toast } from "sonner";
 
+import { EmployerRequestForm, EmployerRequestPending } from "@/components/EmployerRequest";
 import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/primitives";
 import { safeNext } from "@/lib/api";
@@ -109,9 +110,16 @@ export function RecruiterUpsell() {
         Talent Match. Every score links to the resume line behind it, Talent Match hides names by default, and nobody
         is rejected automatically.
       </p>
-      <p className="text-sm text-muted">Ask the administrator to turn on employer access for your account.</p>
+      {user?.employer_request_pending ? (
+        <EmployerRequestPending user={user} />
+      ) : (
+        <>
+          <p className="text-sm text-muted">Tell us the company you hire for. An administrator approves employer access.</p>
+          <EmployerRequestForm />
+        </>
+      )}
       <div className="flex flex-wrap justify-center gap-2">
-        <Link to="/profile?plans=employer#membership" className={buttonVariants({ size: "sm" })}>
+        <Link to="/profile?plans=employer#membership" className={buttonVariants({ variant: "secondary", size: "sm" })}>
           See the employer plan
         </Link>
         <Link to={homeFor(user, mode)} className={buttonVariants({ variant: "ghost", size: "sm" })}>

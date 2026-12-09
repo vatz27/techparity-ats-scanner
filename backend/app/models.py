@@ -70,6 +70,11 @@ class User(Base):
     recruiter_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # Job-seeker side (Application Hub, Resume builder). Admins are job seekers whatever this says (is_job_seeker).
     job_seeker_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    # When the user asked for employer access (sign-up's "I'm hiring", or the employer page). Cleared when an admin
+    # approves or declines it. None: no open request.
+    employer_requested_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    # The company they said they hire for, shown to the admin who decides. Kept after the decision.
+    employer_company: Mapped[str | None] = mapped_column(String(160), nullable=True)
 
     audits: Mapped[list["Audit"]] = relationship(back_populates="owner", cascade="all, delete-orphan")
     sessions: Mapped[list["UserSession"]] = relationship(back_populates="user", cascade="all, delete-orphan")
@@ -89,6 +94,11 @@ class User(Base):
     @property
     def is_job_seeker(self) -> bool:
         return self.is_admin or self.job_seeker_enabled
+
+    @property
+    def employer_request_pending(self) -> bool:
+        """Asked for employer access and an admin hasn't decided yet."""
+        return self.employer_requested_at is not None and not self.is_recruiter
 
     @property
     def access(self) -> str:

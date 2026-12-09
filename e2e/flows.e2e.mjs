@@ -605,9 +605,55 @@ const scenarios = {
     const flashed = await page.evaluate(() => sessionStorage.getItem("e2e-error-screen"));
     check(!flashed, `an error screen showed during the recovery: ${flashed}`);
   },
+
+  // Employer sign-up and RBAC: a new account picks "Hire people", waits for approval (employer and admin pages stay
+  // shut, in the UI and the API), the admin approves it from User management, then the employer pages open.
+  async n(log) {
+    const hirer = { email: `hirer-${RUN}@example.com`, name: "Hari Recruiter" };
+    const page = await signIn(hirer);
+    await page.waitForURL(/\/profile\?welcome=1/);
+    await main(page).getByRole("radio", { name: "Hire people" }).click();
+    await main(page).getByLabel("Company you hire for").fill("Contoso Pvt Ltd");
+    await main(page).getByRole("button", { name: "Request employer access" }).click();
+    await toast(page, "Request sent");
+    await page.waitForURL((u) => u.pathname === "/hiring");
+    await main(page).getByText("Employer access is waiting for approval").waitFor();
+    await fitsPhone(page, "Employer request pending");
+    for (const [url, want] of [["/api/hiring/jobs", 403], ["/api/talent/pool", 403], ["/api/admin/users", 403], ["/api/resumes", 200]]) {
+      const status = (await page.request.get(new URL(url, BASE).href)).status();
+      check(status === want, `pending employer: GET ${url} answered ${status}, want ${want}`);
+    }
+    await page.goto(new URL("/admin/users", BASE).href);
+    await toast(page, "That page is for administrators only");
+    check(!page.url().includes("/admin"), `pending employer stayed on an admin page: ${page.url()}`);
+
+    const seeker = await signIn(SEEKER);
+    await visit(seeker, "/hire");
+    await main(seeker).getByRole("button", { name: "Request employer access" }).waitFor();
+    const seekerApi = (await seeker.request.get(new URL("/api/hiring/jobs", BASE).href)).status();
+    check(seekerApi === 403, `job seeker: GET /api/hiring/jobs answered ${seekerApi}, want 403`);
+
+    const admin = await signIn(ADMIN);
+    await visit(admin, "/admin/users");
+    const table = main(admin).getByRole("table", { name: "Accounts" });
+    await table.getByText(hirer.email).waitFor();
+    // This run's account: other accounts may have open requests too.
+    await table.getByRole("row").filter({ hasText: hirer.email }).getByRole("link").filter({ hasText: "Employer request" }).click();
+    await admin.waitForURL(/\/admin\/users\/\d+$/);
+    await main(admin).getByText("Contoso Pvt Ltd").waitFor();
+    await main(admin).getByRole("button", { name: "Approve" }).click();
+    await toast(admin, `Employer access approved for ${hirer.name}`);
+    await clean(admin, "user detail after approving");
+
+    await visit(page, "/hiring");
+    await seeHeading(page, "Hiring dashboard");
+    const after = (await page.request.get(new URL("/api/hiring/jobs", BASE).href)).status();
+    check(after === 200, `approved employer: GET /api/hiring/jobs answered ${after}, want 200`);
+    log.notes.push(`${hirer.email}: pending -> approved; seeker and admin pages checked`);
+  },
 };
 
-const ORDER = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m"];
+const ORDER = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n"];
 const TITLES = {
   a: "public pages: Home, How we score, Login, 404, favicon; Home/How we score/Login fit 390px",
   b: "seeker: New audit (Load sample) -> scan -> Report sections, rail links, exports, cover letter, check-in",
@@ -622,6 +668,7 @@ const TITLES = {
   k: "admin: User management, user detail, Settings, SRS",
   l: "theme toggle, collapsed sidebar, phone menu, sign out",
   m: "stale release: a missing Report chunk reloads once and the page renders",
+  n: "employer sign-up: Hire people -> pending (UI + API shut) -> admin approves -> Hiring dashboard; seeker 403s",
 };
 
 browser = await chromium.launch({ headless: process.env.E2E_HEADED !== "1" });

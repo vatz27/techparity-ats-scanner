@@ -125,7 +125,7 @@ export default function JobReview() {
   const [J, setJ] = useState<HiringJob | null>(null);
   const [review, setReview] = useState<HiringReview | null>(null);
   const [profiles, setProfiles] = useState<SuggestedProfile[]>([]);
-  const [emailMode, setEmailMode] = useState<"smtp" | "log" | null>(null);
+  const [emailMode, setEmailMode] = useState<"resend" | "smtp" | "log" | null>(null);
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [tailored, setTailored] = useState("");
   const [threshold, setThreshold] = useState<(typeof THRESHOLDS)[number]>(0);

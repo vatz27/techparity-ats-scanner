@@ -1,10 +1,11 @@
 import { AlertTriangle, Eye, Pencil, Trash2, UserPlus } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/Layout";
 import { CountryCodeSelect } from "@/components/PhoneFields";
-import { Button } from "@/components/ui/button";
+import { Button, focusRing } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { IconAction } from "@/components/ui/icon-action";
 import { FilterBar, Pagination } from "@/components/ui/page";
@@ -14,7 +15,7 @@ import { ACCESS_LABEL, ACCESS_TONE, dateInputValue, endOfDayIso, phoneText } fro
 import { ApiError, errorMessage } from "@/lib/api";
 import { SIDE_LABEL, SIDES_REQUIRED_MESSAGE, sidesError, userSides } from "@/lib/sides";
 import type { AdminUser, AdminUserCreate, AdminUserInput } from "@/lib/types";
-import { formatDate } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { useAuth } from "@/store/auth";
 
 interface UserForm {
@@ -123,7 +124,13 @@ export function filterUsers(users: AdminUser[], accessFilter: string, query: str
   return users.filter((u) => (!accessFilter || u.access === accessFilter) && (!q || `${u.name} ${u.email}`.toLowerCase().includes(q)));
 }
 
-function SideBadges({ u }: { u: Parameters<typeof userSides>[0] }) {
+/** " · 2 employer requests" when any are waiting, else "". */
+export function pendingText(users: AdminUser[]): string {
+  const n = users.filter((u) => u.employer_request_pending).length;
+  return n ? ` · ${n} employer ${n === 1 ? "request" : "requests"} waiting` : "";
+}
+
+function SideBadges({ u }: { u: AdminUser }) {
   return (
     <div className="flex flex-wrap gap-1">
       {userSides(u).map((s) => (
@@ -131,6 +138,11 @@ function SideBadges({ u }: { u: Parameters<typeof userSides>[0] }) {
           {SIDE_LABEL[s]}
         </Badge>
       ))}
+      {u.employer_request_pending && (
+        <Link to={`/admin/users/${u.id}`} className={cn("rounded-full", focusRing)}>
+          <Badge tone="butter">Employer request</Badge>
+        </Link>
+      )}
     </div>
   );
 }
@@ -333,7 +345,7 @@ export default function AdminUsers() {
     <>
       <PageHeader
         title="User management"
-        description={`${users.length} accounts · ${users.filter((u) => u.is_admin).length} admin · ${nonAdmin.filter((u) => userSides(u).includes("seeker")).length} job seekers · ${nonAdmin.filter((u) => userSides(u).includes("employer")).length} employers`}
+        description={`${users.length} accounts · ${users.filter((u) => u.is_admin).length} admin · ${nonAdmin.filter((u) => userSides(u).includes("seeker")).length} job seekers · ${nonAdmin.filter((u) => userSides(u).includes("employer")).length} employers${pendingText(users)}`}
       />
 
       <FilterBar

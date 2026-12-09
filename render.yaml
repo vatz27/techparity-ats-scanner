@@ -40,7 +40,12 @@ services:
         sync: false
       - key: GOOGLE_CLIENT_SECRET
         sync: false
+      # Made admins on first sign-in, and emailed when someone asks for employer access.
       - key: ADMIN_EMAILS
+        sync: false
+      # Resend (resend.com) API key: Render's free plan blocks SMTP, so email goes over HTTPS. Without a verified
+      # domain Resend only delivers to the Resend account's own address: sign up to Resend with the ADMIN_EMAILS one.
+      - key: RESEND_API_KEY
         sync: false
 
   - type: web
