@@ -13,6 +13,11 @@ import numpy as np
 MODEL_NAME = "BAAI/bge-small-en-v1.5"
 CACHE_DIR = Path(__file__).resolve().parents[3] / ".cache" / "models"
 _MAX_CACHED_TEXTS = 20_000
+# One text per ONNX run on one thread. A batch is padded to its longest text and ONNX keeps its peak allocation, so
+# fastembed's default (256 texts, a thread per core) took a long resume from 275 MB to 6.3 GB and got the API killed on
+# a 512 MB instance. One at a time stays within +25 MB and is faster too, as short lines are no longer padded.
+_BATCH_SIZE = 1
+_THREADS = 1
 
 _lock = threading.Lock()
 _vectors: dict[str, np.ndarray] = {}
@@ -22,7 +27,7 @@ _vectors: dict[str, np.ndarray] = {}
 def _model():
     from fastembed import TextEmbedding  # imported lazily: loading onnxruntime takes a moment
 
-    return TextEmbedding(MODEL_NAME, cache_dir=str(CACHE_DIR))
+    return TextEmbedding(MODEL_NAME, cache_dir=str(CACHE_DIR), threads=_THREADS)
 
 
 def embed(texts: list[str]) -> np.ndarray:
@@ -37,7 +42,7 @@ def embed(texts: list[str]) -> np.ndarray:
         found = {t: _vectors[t] for t in texts if t in _vectors}
     missing = list(dict.fromkeys(t for t in texts if t not in found))
     if missing:
-        for text, vector in zip(missing, _model().embed(missing), strict=True):
+        for text, vector in zip(missing, _model().embed(missing, batch_size=_BATCH_SIZE), strict=True):
             vector = np.asarray(vector, dtype=np.float32)
             found[text] = vector / (np.linalg.norm(vector) or 1.0)
         with _lock:
