@@ -13,7 +13,7 @@ import { pastelChip } from "@/components/ui/pastel";
 import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Label, StatusChip } from "@/components/ui/primitives";
 import { ACCESS_LABEL, ACCESS_TONE, daysLeft, phoneText } from "@/lib/account";
 import { errorMessage, safeNext } from "@/lib/api";
-import { homeFor } from "@/lib/sides";
+import { homeFor, takeSignUpSide } from "@/lib/sides";
 import type { ProfileInput, User } from "@/lib/types";
 import { cn, formatDate } from "@/lib/utils";
 import { useAuth } from "@/store/auth";
@@ -101,9 +101,11 @@ export interface WelcomeCardProps {
   /** `company` is set when the user picked "Hire people": an employer access request goes with the save. */
   onSave: (form: ProfileForm, company: string | null) => void;
   onSkip: () => void;
+  /** The side picked on the sign-in page; the card starts there. */
+  initialPurpose?: Purpose;
 }
 
-type Purpose = "seeker" | "employer";
+export type Purpose = "seeker" | "employer";
 
 /** Find a job | Hire people, on the welcome card. */
 function PurposeToggle({ value, onChange }: { value: Purpose; onChange: (p: Purpose) => void }) {
@@ -138,9 +140,9 @@ function PurposeToggle({ value, onChange }: { value: Purpose; onChange: (p: Purp
 }
 
 /** First sign-in (/profile?welcome=1): the name comes from Google; ask for the target role and, optionally, a phone. */
-export function WelcomeCard({ user, saving, onSave, onSkip }: WelcomeCardProps) {
+export function WelcomeCard({ user, saving, onSave, onSkip, initialPurpose = "seeker" }: WelcomeCardProps) {
   const [form, setForm] = useState<ProfileForm>(() => profileForm(user, "+91"));
-  const [purpose, setPurpose] = useState<Purpose>("seeker");
+  const [purpose, setPurpose] = useState<Purpose>(initialPurpose);
   const [company, setCompany] = useState("");
   const set = (patch: Partial<ProfileForm>) => setForm((f) => ({ ...f, ...patch }));
   const firstName = user.name.trim().split(/\s+/)[0] || "there";
@@ -162,7 +164,9 @@ export function WelcomeCard({ user, saving, onSave, onSkip }: WelcomeCardProps) 
           </Badge>
           <h1 className="text-balance text-2xl font-semibold tracking-tight text-fg">Welcome, {firstName}</h1>
           <CardDescription className="max-w-md">
-            Your account is ready, with a free trial. Tell us the role you're aiming for and every audit is read against it.
+            {hiring
+              ? "Your account is ready. Tell us the company you hire for and an administrator opens the employer pages."
+              : "Your account is ready, with a free trial. Tell us the role you're aiming for and every audit is read against it."}
           </CardDescription>
         </div>
       </CardHeader>
@@ -202,7 +206,8 @@ export function WelcomeCard({ user, saving, onSave, onSkip }: WelcomeCardProps) 
           )}
           {hiring && (
             <p className="text-sm text-muted sm:col-span-2">
-              An administrator approves employer access. Until then you can use the job-seeker tools.
+              An administrator approves employer access, and the employer pages open once it's approved. Job seekers and
+              employers use separate accounts, so this one becomes an employer account.
             </p>
           )}
           <PhoneField id="w-phone" form={form} current={user.phone_country_code} onChange={set} />
@@ -235,6 +240,7 @@ function Welcome({ user }: { user: User }) {
   const location = useLocation();
   const target = welcomeNext(location.search, homeFor(user, mode));
   const [saving, setSaving] = useState(false);
+  const [initialPurpose] = useState<Purpose>(() => takeSignUpSide() ?? "seeker");
 
   const save = async (form: ProfileForm, company: string | null) => {
     const problem = profileProblem(form) ?? (company === null ? null : companyProblem(company));
@@ -262,7 +268,13 @@ function Welcome({ user }: { user: User }) {
 
   return (
     <div className="py-4">
-      <WelcomeCard user={user} saving={saving} onSave={save} onSkip={() => navigate(target, { replace: true })} />
+      <WelcomeCard
+        user={user}
+        saving={saving}
+        onSave={save}
+        onSkip={() => navigate(target, { replace: true })}
+        initialPurpose={initialPurpose}
+      />
     </div>
   );
 }

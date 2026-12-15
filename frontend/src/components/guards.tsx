@@ -114,7 +114,10 @@ export function RecruiterUpsell() {
         <EmployerRequestPending user={user} />
       ) : (
         <>
-          <p className="text-sm text-muted">Tell us the company you hire for. An administrator approves employer access.</p>
+          <p className="text-sm text-muted">
+            Tell us the company you hire for. An administrator approves employer access. Job seekers and employers use
+            separate accounts, so asking turns this account into an employer account.
+          </p>
           <EmployerRequestForm />
         </>
       )}
@@ -122,9 +125,11 @@ export function RecruiterUpsell() {
         <Link to="/profile?plans=employer#membership" className={buttonVariants({ variant: "secondary", size: "sm" })}>
           See the employer plan
         </Link>
-        <Link to={homeFor(user, mode)} className={buttonVariants({ variant: "ghost", size: "sm" })}>
-          Back to my dashboard
-        </Link>
+        {hasSide(user, "seeker") && (
+          <Link to={homeFor(user, mode)} className={buttonVariants({ variant: "ghost", size: "sm" })}>
+            Back to my dashboard
+          </Link>
+        )}
       </div>
     </section>
   );

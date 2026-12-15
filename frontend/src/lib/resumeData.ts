@@ -18,6 +18,21 @@ export const DOMAINS = [
 ] as const;
 export const LEVELS = ["Fresher", "Experienced", "Manager", "Director & Executive"] as const;
 
+/** Career levels are stored as one string, "Experienced, Manager" when several are picked. */
+export const levelsOf = (level: string | null | undefined): string[] =>
+  (level ?? "")
+    .split(",")
+    .map((x) => x.trim())
+    .filter((x): x is string => (LEVELS as readonly string[]).includes(x));
+
+/** The most senior picked level ("" when none): what matching and template picks use. */
+export const primaryLevel = (level: string | null | undefined): string => {
+  const picked = levelsOf(level);
+  return [...LEVELS].reverse().find((l) => picked.includes(l)) ?? "";
+};
+
+export const isFresher = (d: { level: string }) => levelsOf(d.level).includes("Fresher");
+
 export const BUILDER_STEPS = [
   "Personal info",
   "Summary",
@@ -47,6 +62,54 @@ export function stripTags(html: string | null | undefined): string {
 }
 
 export const isBlank = (text: string | null | undefined) => !stripTags(text ?? "").trim();
+
+const INLINE_TAG = /<\/?(b|strong|i|em|u)>/gi;
+/** Tags removed and entities decoded, spacing kept (stripTags trims, which would glue "<b>X</b> by" together). */
+const untag = (s: string) =>
+  s
+    .replace(/<[^>]*>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, "&");
+const escapeText = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c);
+
+/**
+ * A line from the editor as safe HTML: bold, italic and underline kept (balanced), everything else as text. Works
+ * without a DOM, so the print view (rendered to a string) shows the same as the screen.
+ */
+export function inlineHtml(text: string | null | undefined): string {
+  const src = String(text ?? "").replace(/<\s*(br|\/li|\/p|\/div)\s*\/?>/gi, " ");
+  const open: string[] = [];
+  let out = "";
+  let at = 0;
+  for (const m of src.matchAll(INLINE_TAG)) {
+    out += escapeText(untag(src.slice(at, m.index)));
+    at = m.index + m[0].length;
+    const tag = m[1]!.toLowerCase();
+    if (!m[0].startsWith("</")) {
+      open.push(tag);
+      out += `<${tag}>`;
+    } else if (open.includes(tag)) {
+      while (open.length) {
+        const top = open.pop()!;
+        out += `</${top}>`;
+        if (top === tag) break;
+      }
+    }
+  }
+  out += escapeText(untag(src.slice(at)));
+  while (open.length) out += `</${open.pop()}>`;
+  return out.replace(/\s{2,}/g, " ").trim();
+}
+
+/** A list field as its stored lines, formatting kept: non-empty by their text. */
+export const richLines = (value: unknown): string[] =>
+  (Array.isArray(value) ? value : typeof value === "string" ? value.split("\n") : [])
+    .map((x) => String(x ?? "").trim())
+    .filter((x) => stripTags(x).trim());
 
 /** A list (or newline-separated string) as trimmed, non-empty plain lines. */
 export const lines = (value: unknown): string[] =>
@@ -90,6 +153,7 @@ export const blankExperience = (): Experience => ({ role: "", company: "", locat
 export const blankEducation = () => ({ degree: "", school: "", start: "", end: "", score: "" });
 export const blankProject = (): Project => ({
   name: "",
+  org: "",
   link: "",
   desc: "",
   role: "",
@@ -149,7 +213,7 @@ export function normalize(input: Partial<ResumeData> | null | undefined): Resume
       start: str(e.start),
       end: str(e.end),
       current: !!e.current,
-      bullets: lines(e.bullets),
+      bullets: richLines(e.bullets),
     })),
     education: arr<Partial<ReturnType<typeof blankEducation>>>(d.education).map((e) => ({
       degree: str(e.degree),
@@ -162,13 +226,14 @@ export function normalize(input: Partial<ResumeData> | null | undefined): Resume
     projects: arr<Partial<Project>>(d.projects).map((x) => ({
       ...blankProject(),
       name: str(x.name),
+      org: str(x.org),
       link: str(x.link),
       desc: str(x.desc),
       role: str(x.role),
       start: str(x.start),
       end: str(x.end),
       current: !!x.current,
-      responsibilities: lines(x.responsibilities),
+      responsibilities: richLines(x.responsibilities),
       skills: lines(x.skills),
     })),
     certifications: arr<Partial<ReturnType<typeof blankCertification>>>(d.certifications).map((c) => ({
@@ -177,7 +242,7 @@ export function normalize(input: Partial<ResumeData> | null | undefined): Resume
       year: str(c.year),
     })),
     languages: lines(d.languages),
-    achievements: lines(d.achievements),
+    achievements: richLines(d.achievements),
     skillRatings: d.skillRatings && typeof d.skillRatings === "object" ? d.skillRatings : {},
     showSkillRatings: !!d.showSkillRatings,
   };
@@ -316,7 +381,7 @@ export function toPlainText(d: ResumeData): string {
   section(
     "EDUCATION",
     edu.map((e) => {
-      const years = [e.start, e.end].filter(Boolean).join(" - ");
+      const years = [ym(e.start), ym(e.end)].filter(Boolean).join(" - ");
       return [e.degree.trim(), e.school.trim()].filter(Boolean).join(", ") + (years ? ` (${years})` : "") + (e.score ? ` · ${e.score}` : "");
     }),
   );
@@ -331,7 +396,9 @@ export function toPlainText(d: ResumeData): string {
   section(
     "PROJECTS",
     projects.flatMap((x) => [
-      [x.name.trim(), x.role.trim()].filter(Boolean).join(" – ") + (x.link ? ` (${x.link})` : ""),
+      [x.name.trim(), (x.org ?? "").trim(), x.role.trim()].filter(Boolean).join(" – ") +
+        (x.link ? ` (${x.link})` : "") +
+        (range(x) ? ` (${range(x).replace(" – ", " - ")})` : ""),
       ...(isBlank(x.desc) ? [] : [stripTags(x.desc)]),
       ...lines(x.responsibilities).map((b) => `• ${b}`),
       ...(lines(x.skills).length ? [`Skills used: ${lines(x.skills).join(", ")}`] : []),
@@ -361,7 +428,7 @@ export function completeness(d: ResumeData): number {
     p.phone.trim(),
     p.headline.trim(),
     stripTags(d.summary).trim(),
-    d.experience.length || (d.level === "Fresher" && d.projects.length),
+    d.experience.length || (isFresher(d) && d.projects.length),
     d.education.length,
     lines(d.skills).length >= 5,
     d.projects.length || d.certifications.length,
@@ -432,6 +499,20 @@ const STRONG_VERBS = new Set(
 
 const firstWord = (text: string) => (text.match(/[A-Za-z']+/)?.[0] ?? "").toLowerCase();
 
+// Mirrors backend/app/studio/readiness.py: weak -ed openers, irregular action verbs, label lines and [placeholders].
+const WEAK_PAST = new Set(["worked", "helped", "involved", "tasked", "participated", "assisted", "needed", "required"]);
+const STRONG_IRREGULAR = new Set("built led ran drove grew won wrote cut set sold taught brought troubleshot".split(" "));
+const LABEL_LINE = /^(client|project( name)?|domain|environment|tech(nologies| stack)?|tools|team size|role|duration)\s*:|:\s*$|\s\|\s/i;
+
+/** Starts with an action verb: a listed one, an irregular past tense, or any -ed verb that isn't a weak one. */
+export function isStrong(bullet: string): boolean {
+  const w = firstWord(bullet);
+  return STRONG_VERBS.has(w) || STRONG_IRREGULAR.has(w) || (w.length >= 5 && w.endsWith("ed") && !WEAK_PAST.has(w));
+}
+
+/** A role's bullets without label lines such as "Client: Acme". */
+export const achievementLines = (e: Experience): string[] => lines(e.bullets).filter((b) => !LABEL_LINE.test(b));
+
 /** Words in the resume's prose that are common misspellings. */
 export function typos(d: ResumeData): string[] {
   const texts = [
@@ -449,20 +530,22 @@ export function typos(d: ResumeData): string[] {
  */
 export function localAts(d: ResumeData): AtsReport {
   const p = d.personal;
-  const bullets = d.experience.flatMap((e) => lines(e.bullets));
-  const quantified = bullets.filter((b) => /\d/.test(b));
-  const strong = bullets.filter((b) => STRONG_VERBS.has(firstWord(b)));
+  const bullets = d.experience.flatMap(achievementLines);
+  const quantified = bullets.filter((b) => /\d/.test(b) || /\[[^\]\n]{1,40}\]/.test(b));
+  const blanks = bullets.reduce((n, b) => n + (b.match(PLACEHOLDER)?.length ?? 0), 0);
+  const toFill = blanks ? `: fill in the ${blanks} [placeholder${blanks === 1 ? "" : "s"}] with your real numbers` : "";
+  const strong = bullets.filter(isStrong);
   const words = wordCount(d.summary);
   const skills = lines(d.skills);
   const found = typos(d);
-  const fresher = d.level === "Fresher";
+  const fresher = isFresher(d);
   const checks: [string, boolean, number, string][] = [
     ["contact", [p.name, p.email, p.phone, p.location].every((x) => x.trim()), 10, "Contact details complete (name, email, phone, location)"],
     ["linkedin", !!p.linkedin.trim(), 5, "LinkedIn URL included"],
     ["summary", words >= 35 && words <= 110, 12, `Summary is 35–110 words (now ${words})`],
     ["experience", d.experience.length > 0 || (fresher && d.projects.length > 0), 12, "At least one work experience (or projects for freshers)"],
-    ["bullets_count", d.experience.length > 0 && d.experience.every((e) => lines(e.bullets).length >= 3), 10, "Every role has 3+ bullet points"],
-    ["quantified", bullets.length > 0 && quantified.length / bullets.length >= 0.6, 14, `60%+ bullets show measurable impact (${quantified.length}/${bullets.length})`],
+    ["bullets_count", d.experience.length > 0 && d.experience.every((e) => achievementLines(e).length >= 3), 10, "Every role has 3+ bullet points"],
+    ["quantified", bullets.length > 0 && quantified.length / bullets.length >= 0.6, 14, `60%+ bullets show measurable impact (${quantified.length}/${bullets.length})${toFill}`],
     ["verbs", bullets.length > 0 && strong.length === bullets.length, 12, `Bullets start with strong action verbs (${strong.length}/${bullets.length})`],
     ["spelling", found.length === 0, 10, found.length ? `${found.length} spelling issue${found.length === 1 ? "" : "s"} found` : "No spelling issues found"],
     ["skills", skills.length >= 8, 8, `8+ relevant skills listed (now ${skills.length})`],
@@ -537,7 +620,7 @@ export function applyImprove(kind: ImproveKind, data: ResumeData, out: ImproveOu
   const before = [...(isBlank(data.summary) ? [] : [stripTags(data.summary)]), ...allBullets(data)];
   const after = [...(isBlank(next.summary) ? [] : [stripTags(next.summary)]), ...allBullets(next)];
   if (before.join("\n") === after.join("\n")) return null;
-  return { title: "Fix spelling & rewrite bullets", before, after, next };
+  return { title: "Fix the flagged items", before, after, next };
 }
 
 // ---------------------------------------------------------------- saved resume text into the builder, locally
@@ -578,7 +661,11 @@ function bodyInto(d: ResumeData, section: string, text: string, bullet: boolean)
   else if (section === "Experience" && lastRole && !lastRole.bullets.length && !lastRole.location) lastRole.location = text;
   else if (section === "Experience") d.experience.push(bullet ? { ...blankExperience(), bullets: [text] } : roleOf(text));
   else if (section === "Projects" && bullet && lastProject) lastProject.responsibilities.push(text);
-  else if (section === "Projects") d.projects.push({ ...blankProject(), name: text });
+  else if (section === "Projects") {
+    // "Name · Org" as the scan text writes a project for a client.
+    const [name = "", org = ""] = text.split(/\s+·\s+/);
+    d.projects.push({ ...blankProject(), name, org });
+  }
   else if (section === "Education") {
     const [degree = "", ...school] = text.replace(DATES, "").split(/,\s+/);
     d.education.push({ ...blankEducation(), degree, school: school.join(", ") });

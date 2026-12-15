@@ -1,10 +1,14 @@
 """Resume builder (/api/resumes): saved resumes, imports, readiness, writing help and scans."""
 
 import copy
+import io
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from docx import Document
+from docx.opc.constants import RELATIONSHIP_TYPE
+from docx.oxml.shared import OxmlElement, qn
 from sqlalchemy import select
 
 from app.config import settings
@@ -186,6 +190,28 @@ Python, Kafka, PostgreSQL
         response = client.post("/api/resumes/import/upload", files=files, headers=user_headers)
         assert response.status_code == 200, response.text
         assert response.json()["data"]["personal"]["email"] == "pat@example.com"
+
+    def test_upload_reads_a_linkedin_link_behind_its_label(self, client, user_headers):
+        """Bug: a "LinkedIn" label linked to the profile left the LinkedIn field empty: the URL isn't in the text."""
+        doc = Document()
+        for line in self.TEXT.strip().splitlines():
+            doc.add_paragraph(line)
+        para = doc.paragraphs[2]
+        link = OxmlElement("w:hyperlink")
+        link.set(
+            qn("r:id"), para.part.relate_to("https://www.linkedin.com/in/pat-lee/", RELATIONSHIP_TYPE.HYPERLINK, True)
+        )
+        run, label = OxmlElement("w:r"), OxmlElement("w:t")
+        label.text = " | LinkedIn"
+        run.append(label)
+        link.append(run)
+        para._p.append(link)
+        out = io.BytesIO()
+        doc.save(out)
+        files = {"file": ("resume.docx", out.getvalue(), "application/octet-stream")}
+        response = client.post("/api/resumes/import/upload", files=files, headers=user_headers)
+        assert response.status_code == 200, response.text
+        assert response.json()["data"]["personal"]["linkedin"] == "linkedin.com/in/pat-lee"
 
     def test_upload_wrong_type_and_missing_file(self, client, user_headers):
         files = {"file": ("resume.exe", b"MZ" * 40, "application/octet-stream")}
@@ -558,6 +584,170 @@ class TestParsing:
             "Senior Platform Engineer",
             "Platform Engineer",
         ]
+
+    @staticmethod
+    def jobs(text: str) -> list[tuple]:
+        return [(e["role"], e["company"], e["location"], e["start"]) for e in parse_resume_text(text)["experience"]]
+
+    def test_company_is_filled_in_every_common_layout(self):
+        """Bug: an imported role came through with no company, or with the company in the title."""
+        text = (
+            "Ravi Kumar\nWORK EXPERIENCE\n"
+            "Tata Consultancy Services | Senior Software Engineer | Jan 2020 – Present\n• Built APIs\n"
+            "Data Engineer\nAccenture Solutions Pvt Ltd\nJune 2018 - Dec 2019\n- Built pipelines\n"
+            "CAPGEMINI INDIA\nConsultant\nApr 2016 - May 2018\n• Migrated services\n"
+            "Zoho Corporation, Chennai\nSoftware Developer | Jun 2014 - Mar 2016\n• Built CRM features\n"
+            "Backend Engineer Jan 2012 – May 2014\nContoso Health · Seattle, WA\nBuilt a GraphQL API in Python\n"
+            "Developer at Wipro Technologies\n(Jan 2010 - Dec 2011)\n• Wrote reports"
+        )
+        assert self.jobs(text) == [
+            ("Senior Software Engineer", "Tata Consultancy Services", "", "2020-01"),
+            ("Data Engineer", "Accenture Solutions Pvt Ltd", "", "2018-06"),
+            ("Consultant", "CAPGEMINI INDIA", "", "2016-04"),
+            ("Software Developer", "Zoho Corporation", "Chennai", "2014-06"),
+            ("Backend Engineer", "Contoso Health", "Seattle, WA", "2012-01"),
+            ("Developer", "Wipro Technologies", "", "2010-01"),
+        ]
+
+    def test_company_labels_and_bullets_stay_with_their_role(self):
+        text = (
+            "Ravi Kumar\nEXPERIENCE\nCompany: Infosys Limited\nDesignation: Test Engineer\n"
+            "Duration: Jan 2019 - Present\nResponsibilities:\n• Wrote test plans\n"
+            "Test Lead, Mphasis\n2016 - 2018\n• Led a team of 4"
+        )
+        roles = [(e["role"], e["company"], e["start"], e["bullets"]) for e in parse_resume_text(text)["experience"]]
+        assert roles == [
+            ("Test Engineer", "Infosys Limited", "2019-01", ["Wrote test plans"]),
+            ("Test Lead", "Mphasis", "2016", ["Led a team of 4"]),
+        ]
+
+    def test_projects_section_is_read(self):
+        """Bug: projects were never read from an imported resume."""
+        text = (
+            "Ravi Kumar\nKEY PROJECTS\n"
+            "Project: Customer Onboarding Portal\nClient: HDFC Bank\nRole: Backend Developer\n"
+            "Duration: Mar 2021 – Present\nTechnologies: Java, Spring Boot, Kafka\n"
+            "• Designed KYC verification APIs\n• Reduced onboarding time by 40%\n"
+            "Project: Claims System | Client: Aetna\nEnvironment: Java, MySQL\n• Wrote validation rules\n"
+            "Retail Analytics — Walmart Labs\n- Built a data lake on S3\n"
+            "Budget Tracker | React Native, Firebase | github.com/ravi/budget\n• Tracks spending for 500 users\n"
+            "EDUCATION\nB.E., Anna University, 2016"
+        )
+        projects = parse_resume_text(text)["projects"]
+        assert [(x["name"], x["org"]) for x in projects] == [
+            ("Customer Onboarding Portal", "HDFC Bank"),
+            ("Claims System", "Aetna"),
+            ("Retail Analytics", "Walmart Labs"),
+            ("Budget Tracker", ""),
+        ]
+        first = projects[0]
+        assert (first["role"], first["start"], first["current"]) == ("Backend Developer", "2021-03", True)
+        assert first["skills"] == ["Java", "Spring Boot", "Kafka"]
+        assert first["responsibilities"] == ["Designed KYC verification APIs", "Reduced onboarding time by 40%"]
+        assert projects[3]["link"] == "github.com/ravi/budget"
+        assert projects[3]["skills"] == ["React Native", "Firebase"]
+
+    def test_projects_listed_under_a_job_become_projects(self):
+        text = (
+            "Ravi Kumar\nPROFESSIONAL EXPERIENCE\nTech Mahindra – QA Engineer\nJan 2020 – Till Date\n"
+            "Project #1: Telecom Billing Automation\nClient: Vodafone UK\nDuration: Jan 2020 – Dec 2021\n"
+            "Environment: Selenium, Java\n• Automated 300 regression tests\n"
+            "L&T Infotech, Mumbai\nTest Engineer\n08/2017 - 12/2019\n• Ran manual tests\n"
+            "Project Details\nProject #1: Inventory App\nOrganization: Reliance Retail\n"
+            "Responsibilities:\nBuilt stock APIs\nIntegrated the payment gateway"
+        )
+        data = parse_resume_text(text)
+        assert [(e["role"], e["company"], e["location"]) for e in data["experience"]] == [
+            ("QA Engineer", "Tech Mahindra", ""),
+            ("Test Engineer", "L&T Infotech", "Mumbai"),
+        ]
+        assert data["experience"][1]["bullets"] == ["Ran manual tests"]
+        projects = {x["name"]: x for x in data["projects"]}
+        assert projects["Telecom Billing Automation"]["org"] == "Vodafone UK"
+        assert projects["Telecom Billing Automation"]["end"] == "2021-12"
+        assert projects["Telecom Billing Automation"]["responsibilities"] == ["Automated 300 regression tests"]
+        assert projects["Inventory App"]["org"] == "Reliance Retail"
+        assert projects["Inventory App"]["responsibilities"] == ["Built stock APIs", "Integrated the payment gateway"]
+
+    @pytest.mark.parametrize(
+        ("header", "location", "linkedin"),
+        [
+            (
+                "Chennai, Tamil Nadu | +91 98765 43210 | ravi@gmail.com | linkedin.com/in/ravik",
+                "Chennai, Tamil Nadu",
+                "linkedin.com/in/ravik",
+            ),
+            (
+                "ravi@gmail.com\nLinkedIn: https://www.linkedin.com/in/ravi-kumar-12/\nLocation: Bengaluru, India",
+                "Bengaluru, India",
+                "linkedin.com/in/ravi-kumar-12",
+            ),
+            (
+                "Bengaluru, Karnataka, India • ravi@gmail.com • +91 99000 11223 • in.linkedin.com/in/ravik",
+                "Bengaluru, Karnataka, India",
+                "linkedin.com/in/ravik",
+            ),
+            ("Mobile: 9845012345\nAddress: 12, 3rd Cross, Jayanagar, Bangalore - 560041", "Jayanagar, Bangalore", ""),
+            ("ravi@gmail.com | Hyderabad\nLinkedIn: ravi-kumar-dev", "Hyderabad", "linkedin.com/in/ravi-kumar-dev"),
+            # A side-rail contact block lands after the experience, its URL wrapped onto the next line.
+            ("", "Portland, OR", "linkedin.com/in/ravi-kumar-example"),
+        ],
+    )
+    def test_location_and_linkedin_are_filled_in(self, header, location, linkedin):
+        """Bug: the location and LinkedIn URL stayed empty though the resume had them."""
+        rail = (
+            ""
+            if header
+            else "ravi@example.com\n+1 (415) 555-0142\nPortland, OR\nlinkedin.com/in/ravi-kumar-examp\nle\n"
+        )
+        text = (
+            f"Ravi Kumar\nBackend Engineer\n{header}\nEXPERIENCE\nEngineer, Acme (2019 - Present)\n- Built APIs\n{rail}"
+        )
+        personal = parse_resume_text(text)["personal"]
+        assert (personal["location"], personal["linkedin"]) == (location, linkedin)
+        assert personal["headline"] == "Backend Engineer"
+
+    def test_a_projects_org_is_in_the_scan_text(self):
+        data = {**DATA, "projects": [{"name": "Billing Portal", "org": "Acme Bank", "role": "Lead"}]}
+        assert "Billing Portal · Acme Bank, Lead" in render_text(data)
+
+    def test_claude_extraction_keeps_project_org_dates_and_link(self, monkeypatch):
+        from app.studio import ai
+
+        project = {
+            "name": "Billing Portal",
+            "org": "Acme Bank",
+            "link": "github.com/x/billing",
+            "role": "Lead",
+            "start": "2021-01",
+            "end": "",
+            "current": True,
+            "desc": "",
+            "responsibilities": ["Built invoice APIs"],
+            "skills": ["Go"],
+        }
+        personal = dict.fromkeys(
+            ("name", "headline", "email", "phone", "location", "website", "linkedin", "github"), ""
+        )
+        out = ai._Resume.model_validate(
+            {
+                "domain": "Technology",
+                "level": "Experienced",
+                "personal": personal,
+                "summary": "",
+                "experience": [],
+                "education": [],
+                "skills": [],
+                "projects": [project],
+                "certifications": [],
+                "languages": [],
+                "achievements": [],
+            }
+        )
+        monkeypatch.setattr(ai, "_call", lambda *args: out)
+        data, mode = ai.extract_resume("resume text")
+        assert mode == "claude"
+        assert data["projects"] == [project]
 
 
 class TestOneCoverLetter:

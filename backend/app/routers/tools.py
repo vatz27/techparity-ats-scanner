@@ -12,6 +12,7 @@ from app.engine.health import inspect_file
 from app.limits import TechInsightsUser, TechLookupUser, UploadUser
 from app.parsing import UnreadableFile, UnsupportedFile, extract_text
 from app.schemas import FileTextOut, UtcDatetime
+from app.security import CurrentUser
 
 router = APIRouter(prefix="/api", tags=["tools"])
 
@@ -49,6 +50,18 @@ class TechInsightsOut(BaseModel):
     resume_source: ResumeSourceOut | None
     technologies: list[TechInsightOut]
     fetched_at: UtcDatetime
+
+
+class ResumeTechnologiesOut(BaseModel):
+    resume_source: ResumeSourceOut | None
+    technologies: list[str]
+
+
+@router.get("/tech/mine", response_model=ResumeTechnologiesOut)
+def tech_mine(user: CurrentUser, db: DbSession) -> dict:
+    """The technology names Tech Search finds in the user's latest resume, without live facts: no outbound call, so
+    no daily quota. A plain def: finding them is CPU work for the threadpool."""
+    return tech_web.mine(db, user.id)
 
 
 @router.get("/tech/insights", response_model=TechInsightsOut)

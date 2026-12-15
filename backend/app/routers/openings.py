@@ -13,7 +13,7 @@ from datetime import date, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, status
-from sqlalchemy import ColumnElement, Select, and_, or_, select
+from sqlalchemy import ColumnElement, Select, and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -30,6 +30,7 @@ from app.studio.text import plain, render_text
 router = APIRouter(prefix="/api/openings", tags=["openings"])
 
 MAX_OPENINGS = 50
+MAX_TERMS = 8
 SNIPPET_CHARS = 220
 CONFIDENTIAL = "Confidential company"
 APPLICANT_ORIGIN = "Applicant"
@@ -149,25 +150,58 @@ def _application_out(
 # ---------------------------------------------------------------- seeker routes
 
 
+def search_terms(q: str) -> list[str]:
+    """What a search looks for: the comma-separated phrases ("Spring Boot, Kafka"), or else each word ("java
+    developer"). Lower-cased, deduplicated, at most MAX_TERMS."""
+    parts = q.split(",") if "," in q else q.split()
+    terms = [" ".join(part.split()).lower() for part in parts]
+    return list(dict.fromkeys(t for t in terms if t))[:MAX_TERMS]
+
+
+def _term_filter(term: str) -> ColumnElement[bool]:
+    return or_(
+        HiringJob.role.icontains(term, autoescape=True),
+        HiringJob.skills.icontains(term, autoescape=True),
+        HiringJob.jd_text.icontains(term, autoescape=True),
+        # A hidden company name is never searchable.
+        and_(HiringJob.show_company.is_(True), HiringJob.client.icontains(term, autoescape=True)),
+    )
+
+
+def _hits(job: HiringJob, terms: list[str]) -> int:
+    """How well a job matches the search: a term in the role or skills counts more than one only in the JD."""
+    role, skills, jd = job.role.lower(), (job.skills or "").lower(), job.jd_text.lower()
+    client = (job.client or "").lower() if job.show_company else ""
+    return sum(3 if t in role or t in skills else 1 if t in jd or t in client else 0 for t in terms)
+
+
 @router.get("", response_model=list[OpeningOut])
-def openings(user: SeekerUser, db: DbSession, q: Term = "", location: Term = "") -> list[OpeningOut]:
-    """A plain def: scoring is CPU work for the threadpool. The newest MAX_OPENINGS matches, each scored."""
+def openings(
+    user: SeekerUser, db: DbSession, q: Term = "", location: Term = "", country: Term = ""
+) -> list[OpeningOut]:
+    """A plain def: scoring is CPU work for the threadpool. Jobs matching any search term, the best matches first
+    (then the newest), at most MAX_OPENINGS, each scored. `location` matches the city or country, any of several
+    comma-separated places; `country` is the job's country exactly."""
     query = _openings(user, _today())
-    if term := q.strip():
+    terms = search_terms(q)
+    if terms:
+        query = query.where(or_(*(_term_filter(t) for t in terms)))
+    places = [p.strip() for p in location.split(",") if p.strip()]
+    if places:
         query = query.where(
             or_(
-                HiringJob.role.icontains(term, autoescape=True),
-                HiringJob.skills.icontains(term, autoescape=True),
-                HiringJob.jd_text.icontains(term, autoescape=True),
-                # A hidden company name is never searchable.
-                and_(HiringJob.show_company.is_(True), HiringJob.client.icontains(term, autoescape=True)),
+                *(
+                    or_(HiringJob.city.icontains(p, autoescape=True), HiringJob.country.icontains(p, autoescape=True))
+                    for p in places
+                )
             )
         )
-    if place := location.strip():
-        query = query.where(
-            or_(HiringJob.city.icontains(place, autoescape=True), HiringJob.country.icontains(place, autoescape=True))
-        )
-    rows = db.execute(query.order_by(HiringJob.updated_at.desc(), HiringJob.id.desc()).limit(MAX_OPENINGS)).all()
+    if country.strip():
+        query = query.where(func.lower(HiringJob.country) == country.strip().lower())
+    newest_first = query.order_by(HiringJob.updated_at.desc(), HiringJob.id.desc())
+    rows = db.execute(newest_first.limit(MAX_OPENINGS * 4 if terms else MAX_OPENINGS)).all()
+    if terms:  # a stable sort keeps the newest first among equal matches
+        rows = sorted(rows, key=lambda row: _hits(row[0], terms), reverse=True)[:MAX_OPENINGS]
     applied = _applied_job_ids(db, user)
     resume_text = _latest_resume_text(db, user)
     return [OpeningOut(**_fields(job, name, job.id in applied, _match(job, resume_text))) for job, name in rows]

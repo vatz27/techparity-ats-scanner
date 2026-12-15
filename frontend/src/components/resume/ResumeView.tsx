@@ -2,7 +2,7 @@ import "@/styles/resume.css";
 
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
-import { isBlank, lines, printablePhone, range, stripTags } from "@/lib/resumeData";
+import { inlineHtml, isBlank, lines, printablePhone, range, richLines, stripTags } from "@/lib/resumeData";
 import type { ResumeData } from "@/lib/resumeTypes";
 import { getTemplate } from "@/lib/templates";
 import { cn } from "@/lib/utils";
@@ -62,6 +62,11 @@ const Ic = ({ n }: { n: string }) => (
     {ICON[n]}
   </svg>
 );
+
+/** Text from the builder's rich editor: bold, italic and underline only (inlineHtml escapes the rest). */
+function Rich({ html, as: Tag = "div", className }: { html: string; as?: "div" | "li"; className?: string }) {
+  return <Tag className={className} dangerouslySetInnerHTML={{ __html: inlineHtml(html) }} />;
+}
 
 function Sec({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -165,13 +170,13 @@ export function ResumeView({ data: d, templateId, accent, font }: ResumeProps) {
   const S = {
     summary: !isBlank(d.summary) ? (
       <Sec title="Summary">
-        <div className="r-p">{stripTags(d.summary)}</div>
+        <Rich className="r-p" html={d.summary} />
       </Sec>
     ) : null,
     exp: exp.length ? (
       <Sec title="Experience">
         {exp.map((e, i) => {
-          const bullets = lines(e.bullets);
+          const bullets = richLines(e.bullets);
           return (
             <div className="r-item" key={i}>
               <div className="r-row">
@@ -187,7 +192,7 @@ export function ResumeView({ data: d, templateId, accent, font }: ResumeProps) {
               {bullets.length > 0 && (
                 <ul className="r-ul">
                   {bullets.map((b, j) => (
-                    <li key={j}>{b}</li>
+                    <Rich as="li" key={j} html={b} />
                   ))}
                 </ul>
               )}
@@ -220,7 +225,7 @@ export function ResumeView({ data: d, templateId, accent, font }: ResumeProps) {
         {d.projects
           .filter((x) => x.name)
           .map((x, i) => {
-            const resp = lines(x.responsibilities);
+            const resp = richLines(x.responsibilities);
             const tech = lines(x.skills);
             return (
               <div className="r-item" key={i}>
@@ -235,7 +240,7 @@ export function ResumeView({ data: d, templateId, accent, font }: ResumeProps) {
                         </span>
                       )}
                     </div>
-                    {x.role && <div className="r-co">{x.role}</div>}
+                    {(x.org || x.role) && <div className="r-co">{[x.org, x.role].filter(Boolean).join(" · ")}</div>}
                   </div>
                   {(x.start || x.end || x.current) && <div className="r-date">{range(x)}</div>}
                 </div>
@@ -243,7 +248,7 @@ export function ResumeView({ data: d, templateId, accent, font }: ResumeProps) {
                 {resp.length > 0 && (
                   <ul className="r-ul">
                     {resp.map((b, j) => (
-                      <li key={j}>{b}</li>
+                      <Rich as="li" key={j} html={b} />
                     ))}
                   </ul>
                 )}
@@ -280,11 +285,11 @@ export function ResumeView({ data: d, templateId, accent, font }: ResumeProps) {
         </ul>
       </Sec>
     ) : null,
-    ach: lines(d.achievements).length ? (
+    ach: richLines(d.achievements).length ? (
       <Sec title="Achievements">
         <ul className="r-ul">
-          {lines(d.achievements).map((x, i) => (
-            <li key={i}>{x}</li>
+          {richLines(d.achievements).map((x, i) => (
+            <Rich as="li" key={i} html={x} />
           ))}
         </ul>
       </Sec>

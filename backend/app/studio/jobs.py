@@ -300,6 +300,16 @@ def _level_ok(job: dict, level: str) -> bool:
     return bool(hit)
 
 
+def levels(value: str) -> list[str]:
+    """The known experience levels in a comma-separated list ("Fresher,Experienced"); unknown names are dropped."""
+    return [part.strip() for part in value.split(",") if part.strip() in LEVEL_WORDS]
+
+
+def _levels_ok(job: dict, wanted: list[str]) -> bool:
+    """No level chosen means every level; otherwise the job fits at least one of the chosen ones."""
+    return not wanted or any(_level_ok(job, level) for level in wanted)
+
+
 def search_links(role: str, country: str, tech: str) -> list[dict]:
     q = " ".join(x for x in [role, tech] if x).strip()
     loc = "" if country in ("", "Anywhere", "Remote") else country
@@ -354,8 +364,10 @@ def search(
     limit: int = 60,
     profile: dict | None = None,
 ) -> dict:
-    """{jobs, total, sources: [{name, ok, count}], links}. Each job gets a `fit` when a resume is given."""
+    """{jobs, total, sources: [{name, ok, count}], links}. Each job gets a `fit` when a resume is given. `level` is
+    one experience level or several, comma-separated; a job matching any of them is kept."""
     role, tech = role.strip()[:80], tech.strip()[:80]
+    wanted = levels(level)
     q = role or tech
     if not q:
         raise ValueError("Enter a role or a technology to search for")
@@ -384,7 +396,7 @@ def search(
             continue
         if tech_t and not any(t in title or t in rest for t in tech_t):
             continue
-        if not _country_ok(j, country, include_remote) or not _level_ok(j, level):
+        if not _country_ok(j, country, include_remote) or not _levels_ok(j, wanted):
             continue
         seen.add(key)
         j["match"] = score

@@ -132,9 +132,11 @@ async function fitsPhone(page, label) {
   await page.setViewportSize(before);
 }
 
-async function signIn(user, options) {
+async function signIn(user, options, side) {
   const page = await newPage(options);
   await visit(page, "/login");
+  // The sign-in page asks "I'm looking for a job" | "I'm hiring" before the provider (job seeker by default).
+  if (side) await page.getByRole("radio", { name: side }).click();
   await page.getByLabel("Email").fill(user.email);
   await page.getByLabel("Name").fill(user.name);
   await page.getByRole("button", { name: "Dev sign in" }).click();
@@ -606,20 +608,22 @@ const scenarios = {
     check(!flashed, `an error screen showed during the recovery: ${flashed}`);
   },
 
-  // Employer sign-up and RBAC: a new account picks "Hire people", waits for approval (employer and admin pages stay
-  // shut, in the UI and the API), the admin approves it from User management, then the employer pages open.
+  // Employer sign-up and RBAC: a new account picks "I'm hiring" on the sign-in page, so the welcome step starts on
+  // "Hire people"; it waits for approval (employer, job-seeker and admin pages stay shut, in the UI and the API), the
+  // admin approves it from User management, then the employer pages open and the job-seeker ones stay shut.
   async n(log) {
     const hirer = { email: `hirer-${RUN}@example.com`, name: "Hari Recruiter" };
-    const page = await signIn(hirer);
+    const page = await signIn(hirer, undefined, "I'm hiring");
     await page.waitForURL(/\/profile\?welcome=1/);
-    await main(page).getByRole("radio", { name: "Hire people" }).click();
+    const hire = main(page).getByRole("radio", { name: "Hire people" });
+    check((await hire.getAttribute("aria-checked")) === "true", "welcome step didn't start on Hire people after I'm hiring");
     await main(page).getByLabel("Company you hire for").fill("Contoso Pvt Ltd");
     await main(page).getByRole("button", { name: "Request employer access" }).click();
     await toast(page, "Request sent");
     await page.waitForURL((u) => u.pathname === "/hiring");
     await main(page).getByText("Employer access is waiting for approval").waitFor();
     await fitsPhone(page, "Employer request pending");
-    for (const [url, want] of [["/api/hiring/jobs", 403], ["/api/talent/pool", 403], ["/api/admin/users", 403], ["/api/resumes", 200]]) {
+    for (const [url, want] of [["/api/hiring/jobs", 403], ["/api/talent/pool", 403], ["/api/admin/users", 403], ["/api/resumes", 403]]) {
       const status = (await page.request.get(new URL(url, BASE).href)).status();
       check(status === want, `pending employer: GET ${url} answered ${status}, want ${want}`);
     }
@@ -649,7 +653,11 @@ const scenarios = {
     await seeHeading(page, "Hiring dashboard");
     const after = (await page.request.get(new URL("/api/hiring/jobs", BASE).href)).status();
     check(after === 200, `approved employer: GET /api/hiring/jobs answered ${after}, want 200`);
-    log.notes.push(`${hirer.email}: pending -> approved; seeker and admin pages checked`);
+    const seekerSide = (await page.request.get(new URL("/api/resumes", BASE).href)).status();
+    check(seekerSide === 403, `approved employer: GET /api/resumes answered ${seekerSide}, want 403 (employer only)`);
+    const nav = page.getByRole("navigation", { name: /main|sidebar/i }).first();
+    check((await nav.getByText("Application Hub").count()) === 0, "approved employer still sees the Job seeker pages");
+    log.notes.push(`${hirer.email}: I'm hiring -> pending -> approved, employer only; seeker and admin pages checked`);
   },
 };
 
@@ -668,7 +676,7 @@ const TITLES = {
   k: "admin: User management, user detail, Settings, SRS",
   l: "theme toggle, collapsed sidebar, phone menu, sign out",
   m: "stale release: a missing Report chunk reloads once and the page renders",
-  n: "employer sign-up: Hire people -> pending (UI + API shut) -> admin approves -> Hiring dashboard; seeker 403s",
+  n: "employer sign-up: I'm hiring -> pending (UI + API shut) -> admin approves -> employer-only Hiring dashboard",
 };
 
 browser = await chromium.launch({ headless: process.env.E2E_HEADED !== "1" });

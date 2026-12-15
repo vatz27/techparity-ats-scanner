@@ -701,6 +701,31 @@ class TestOpeningsVisibility:
         assert elixir["id"] in pune and hooli["id"] not in pune
         assert opening_ids(client, user_headers, q="%") == set()  # no wildcards
 
+    def test_search_words_match_any_field_best_match_first(self, client, admin_headers, user_headers):
+        java = posted_job(client, admin_headers, role="Backend Engineer", skills="Java, Spring Boot, Kafka")
+        kafka = posted_job(client, admin_headers, role="Data Engineer", skills="Kafka, Spark")
+        other = posted_job(client, admin_headers, role="Office Manager", skills="Excel")
+        # "java developer" isn't one phrase anywhere: each word is a term. Every JD says "developer", so every job
+        # matches, but the Java one (a skill, not just a JD word) comes first.
+        found = [o["id"] for o in opening_list(client, user_headers, q="java developer")]
+        assert found[0] == java["id"] and other["id"] in found
+        # Comma-separated phrases (Tech Search's names): a job matching more of them ranks higher.
+        found = [o["id"] for o in opening_list(client, user_headers, q="Spring Boot, Kafka")]
+        assert found.index(java["id"]) < found.index(kafka["id"]) and other["id"] not in found
+        assert opening_ids(client, user_headers, q="spark,  ") == {kafka["id"]}
+
+    def test_country_and_several_places(self, client, admin_headers, user_headers):
+        pune = posted_job(client, admin_headers, city="Pune", country="India")
+        london = posted_job(client, admin_headers, city="London", country="United Kingdom")
+        assert {pune["id"], london["id"]} <= opening_ids(client, user_headers)
+        india = opening_ids(client, user_headers, country="india")
+        assert pune["id"] in india and london["id"] not in india
+        assert opening_ids(client, user_headers, country="United Kingdom") >= {london["id"]}
+        assert pune["id"] not in opening_ids(client, user_headers, country="United Kingdom")
+        assert opening_ids(client, user_headers, country="Ind") & {pune["id"]} == set()  # the country exactly
+        both = opening_ids(client, user_headers, location="Pune, London")
+        assert {pune["id"], london["id"]} <= both
+
 
 class TestOpeningsPrivacy:
     def test_company_name_or_confidential(self, client, admin_headers, user_headers):

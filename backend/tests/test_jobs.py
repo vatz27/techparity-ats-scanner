@@ -130,6 +130,19 @@ class TestSearch:
         search(client, user_headers, role="Python")
         assert len(boards) == count + 1  # only the failed source is asked again
 
+    def test_several_experience_levels_keep_a_job_matching_any(self, client, user_headers, boards):
+        def titles(level: str) -> set[str]:
+            response = search(client, user_headers, role="Python", level=level)
+            assert response.status_code == 200, response.text
+            return {j["title"] for j in response.json()["jobs"]}
+
+        both = {"Senior Backend Engineer (Python)", "Python Data Engineer"}
+        assert titles("Fresher") == set()
+        assert titles("Fresher,Experienced") == both
+        assert titles("Fresher, Experienced ,Manager") == both  # spaces around the commas are fine
+        assert titles("Manager,Director & Executive") == set()
+        assert titles("Someone,Else") == both  # unknown levels are ignored, not an empty search
+
     def test_needs_a_role_or_technology(self, client, user_headers, boards):
         response = search(client, user_headers)
         assert response.status_code == 422 and "role or a technology" in response.json()["detail"]

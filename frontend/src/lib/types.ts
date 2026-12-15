@@ -479,7 +479,8 @@ export interface CoverLetter {
   ramping: string | null;
 }
 
-/** One live source behind a technology insight; ok is false when it failed or had nothing usable. */
+/** One live source behind a technology insight. ok is false only when it failed (timed out, throttled); a source
+ * that answered with nothing about the technology is ok with a null url. */
 export interface TechSource {
   name: string;
   url: string | null;
@@ -508,6 +509,13 @@ export interface TechInsights {
   technologies: TechInsight[];
   /** When the oldest fact shown was fetched (answers are cached for a day). */
   fetched_at: string;
+}
+
+/** GET /api/tech/mine: the technologies Tech Search finds in the user's latest resume, names only (no live facts). */
+export interface ResumeTechnologies {
+  resume_source: TechInsights["resume_source"];
+  /** Most prominent first. */
+  technologies: string[];
 }
 
 export interface FileText {

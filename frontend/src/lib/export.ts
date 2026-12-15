@@ -230,7 +230,7 @@ export function buildReportHtml(audit: Audit, version: AuditVersion): string {
 </body></html>`;
 }
 
-function download(filename: string, content: BlobPart, type: string) {
+export function download(filename: string, content: BlobPart, type: string) {
   const url = URL.createObjectURL(new Blob([content], { type }));
   const link = Object.assign(document.createElement("a"), { href: url, download: filename });
   document.body.appendChild(link);

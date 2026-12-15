@@ -32,6 +32,8 @@ export interface Education {
 
 export interface Project {
   name: string;
+  /** The organisation or client the project was for. */
+  org: string;
   link: string;
   desc: string;
   role: string;

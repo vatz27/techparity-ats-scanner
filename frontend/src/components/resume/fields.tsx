@@ -1,0 +1,143 @@
+import { Plus, X } from "lucide-react";
+import { useState } from "react";
+
+import { RichTextEditor } from "@/components/RichTextEditor";
+import { focusRing } from "@/components/ui/button";
+import { Checkbox, Input } from "@/components/ui/primitives";
+import { inlineHtml, richLines, splitList } from "@/lib/resumeData";
+import { cn } from "@/lib/utils";
+
+/* ---------- a bulleted rich-text list (achievements, responsibilities) ---------- */
+
+const listHtml = (items: string[]) => (items.length ? `<ul>${items.map((x) => `<li>${inlineHtml(x)}</li>`).join("")}</ul>` : "");
+
+/** The editor's HTML as list items (bold, italic and underline kept). Lines typed outside a bullet count too. */
+export function listItems(html: string): string[] {
+  const items = [...html.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)].map((m) => m[1]!);
+  const parts = items.length ? items : html.split(/<\/(?:p|div)>|<br\s*\/?>/i);
+  return richLines(parts.map(inlineHtml));
+}
+
+/** One bullet per line, in a rich-text box with B / I / U. */
+export function RichList({ value, onChange, label, placeholder }: { value: string[]; onChange: (v: string[]) => void; label: string; placeholder?: string }) {
+  const [html, setHtml] = useState(() => listHtml(value));
+  // Only an outside change (AI, import) rewrites the box; typing keeps the editor's own HTML, so the caret stays.
+  const [seen, setSeen] = useState(value);
+  if (seen !== value) {
+    setSeen(value);
+    if (listItems(html).join("\n") !== value.join("\n")) setHtml(listHtml(value));
+  }
+  return (
+    <RichTextEditor
+      list
+      size="sm"
+      label={label}
+      placeholder={placeholder ?? "One achievement per line"}
+      value={html}
+      onChange={(h) => {
+        setHtml(h);
+        onChange(listItems(h));
+      }}
+    />
+  );
+}
+
+/* ---------- tags (skills) ---------- */
+
+/** Skills as removable tags: type and press Enter or a comma; pasting "a, b, c" adds each. */
+export function TagInput({ id, value, onChange, label, placeholder }: { id?: string; value: string[]; onChange: (v: string[]) => void; label: string; placeholder?: string }) {
+  const [text, setText] = useState("");
+  const add = (raw: string) => {
+    const extra = splitList(raw).filter((x) => !value.some((v) => v.toLowerCase() === x.toLowerCase()));
+    if (extra.length) onChange([...value, ...extra]);
+    setText("");
+  };
+  return (
+    <div
+      className={cn(
+        "flex min-h-10 flex-wrap items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-2 py-1.5 transition-colors",
+        "focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/25",
+      )}
+    >
+      {value.map((tag) => (
+        <span key={tag} className="inline-flex items-center gap-1 rounded-full bg-primary-soft py-0.5 pl-2.5 pr-1 text-xs font-medium text-primary-soft-fg">
+          {tag}
+          <button
+            type="button"
+            aria-label={`Remove ${tag}`}
+            className={cn("rounded-full p-0.5 hover:bg-primary/15", focusRing)}
+            onClick={() => onChange(value.filter((v) => v !== tag))}
+          >
+            <X className="size-3" aria-hidden />
+          </button>
+        </span>
+      ))}
+      <input
+        id={id}
+        aria-label={label}
+        className="min-w-[8rem] flex-1 bg-transparent px-1 py-0.5 text-sm text-fg outline-none placeholder:text-faint"
+        value={text}
+        placeholder={value.length ? "Add another…" : placeholder}
+        onChange={(e) => {
+          if (/[,;\n]/.test(e.target.value)) add(e.target.value);
+          else setText(e.target.value);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            add(text);
+          } else if (e.key === "Backspace" && !text && value.length) onChange(value.slice(0, -1));
+        }}
+        onBlur={() => text.trim() && add(text)}
+      />
+    </div>
+  );
+}
+
+/** Suggested tags to add with one click; nothing renders when there are none. */
+export function TagSuggestions({ items, onAdd, title }: { items: string[]; onAdd: (tag: string) => void; title: string }) {
+  if (!items.length) return null;
+  return (
+    <div className="mt-3">
+      <p className="mb-1.5 text-xs font-medium text-muted">{title}</p>
+      <div className="flex flex-wrap gap-1.5">
+        {items.map((s) => (
+          <button
+            key={s}
+            type="button"
+            onClick={() => onAdd(s)}
+            className={cn("inline-flex items-center gap-1 rounded-full border border-dashed border-line-strong px-2.5 py-0.5 text-xs text-body hover:border-primary hover:text-fg", focusRing)}
+          >
+            <Plus className="size-3" aria-hidden />
+            {s}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ---------- dates ---------- */
+
+/** "2020" (a year only, from an import) shows as January of that year in the month picker. */
+const asMonth = (v: string) => (/^\d{4}$/.test(v.trim()) ? `${v.trim()}-01` : /^\d{4}-\d{2}$/.test(v.trim()) ? v.trim() : "");
+
+/** A month and year picked from the browser's calendar; "YYYY-MM" is stored. */
+export function MonthInput({ id, value, onChange, disabled, label }: { id: string; value: string; onChange: (v: string) => void; disabled?: boolean; label?: string }) {
+  return (
+    <Input
+      id={id}
+      type="month"
+      aria-label={label}
+      value={disabled ? "" : asMonth(value)}
+      disabled={disabled}
+      max="2100-12"
+      onChange={(e) => onChange(e.target.value)}
+    />
+  );
+}
+
+/** "I currently work here": checking it clears and disables the end date. */
+export function CurrentBox({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
+  return <Checkbox className="mt-1.5" checked={checked} onChange={(e) => onChange(e.target.checked)} label={label} />;
+}

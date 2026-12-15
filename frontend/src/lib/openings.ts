@@ -6,13 +6,26 @@ export const CONFIDENTIAL_COMPANY = "Confidential company";
 
 export const isConfidential = (o: Pick<Opening, "company">) => o.company === CONFIDENTIAL_COMPANY;
 
-/** "?q=…&location=…" with the blank filters left out. */
-export function openingsQuery(q: string, location: string): string {
+/** "?q=…&location=…&country=…" with the blank filters left out. */
+export function openingsQuery(q: string, location: string, country = ""): string {
   const params = new URLSearchParams();
   if (q.trim()) params.set("q", q.trim());
   if (location.trim()) params.set("location", location.trim());
+  if (country.trim()) params.set("country", country.trim());
   const query = params.toString();
   return query ? `?${query}` : "";
+}
+
+/** The search Job openings starts with: the resume's top technologies (as Tech Search finds them), comma-separated,
+ * so each is its own term. At most `max` of them and within the search box's 80 characters. */
+export function techQuery(technologies: string[], max = 5, maxChars = 80): string {
+  let q = "";
+  for (const name of technologies.slice(0, max)) {
+    const next = q ? `${q}, ${name}` : name;
+    if (next.length > maxChars) break;
+    q = next;
+  }
+  return q;
 }
 
 /** "Chennai, India", or the country alone. */

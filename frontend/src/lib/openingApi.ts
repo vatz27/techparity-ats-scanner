@@ -5,7 +5,7 @@ import { openingsQuery } from "./openings";
 import type { Application, Opening, OpeningDetail } from "./openingTypes";
 
 export const openingApi = {
-  list: (q = "", location = "") => request<Opening[]>(`/api/openings${openingsQuery(q, location)}`),
+  list: (q = "", location = "", country = "") => request<Opening[]>(`/api/openings${openingsQuery(q, location, country)}`),
   get: (id: number) => request<OpeningDetail>(`/api/openings/${id}`),
   apply: (id: number, resumeId: number) => request<Application>(`/api/openings/${id}/apply`, json("POST", { resume_id: resumeId })),
   applications: () => request<Application[]>("/api/openings/applications"),

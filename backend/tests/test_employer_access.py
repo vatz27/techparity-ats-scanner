@@ -54,6 +54,12 @@ class TestRequest:
         assert client.get("/api/hiring/jobs", headers=headers_for(SEEKER)).status_code == 403
         assert client.get("/api/talent/pool", headers=headers_for(SEEKER)).status_code == 403
 
+    def test_asking_switches_the_account_off_the_job_seeker_side(self, client, sent):
+        me = ask(client).json()
+        assert me["is_job_seeker"] is False
+        assert client.get("/api/audits", headers=headers_for(SEEKER)).status_code == 403
+        assert client.get("/api/openings", headers=headers_for(SEEKER)).status_code == 403
+
     def test_asking_again_updates_company_without_a_second_email(self, client, sent):
         ask(client)
         response = ask(client, company="Fabrikam")
@@ -83,12 +89,12 @@ class TestRequest:
 
 
 class TestDecision:
-    def test_approve_gives_the_employer_side_and_keeps_the_seeker_side(self, client, sent, admin_headers):
+    def test_approve_makes_an_employer_only_account(self, client, sent, admin_headers):
         ask(client)
         response = decide(client, admin_headers, "approve")
         assert response.status_code == 200, response.text
         user = response.json()
-        assert user["is_recruiter"] is True and user["is_job_seeker"] is True
+        assert user["is_recruiter"] is True and user["is_job_seeker"] is False
         assert user["employer_request_pending"] is False and user["employer_requested_at"] is None
         assert client.get("/api/hiring/jobs", headers=headers_for(SEEKER)).status_code == 200
 
@@ -97,7 +103,9 @@ class TestDecision:
         response = decide(client, admin_headers, "decline")
         assert response.status_code == 200
         assert response.json()["is_recruiter"] is False and response.json()["employer_request_pending"] is False
+        assert response.json()["is_job_seeker"] is True
         assert client.get("/api/hiring/jobs", headers=headers_for(SEEKER)).status_code == 403
+        assert client.get("/api/audits", headers=headers_for(SEEKER)).status_code == 200
         assert ask(client).json()["employer_request_pending"] is True
 
     def test_deciding_without_a_request_is_409(self, client, admin_headers):
@@ -115,6 +123,13 @@ class TestDecision:
         body = {"is_recruiter": True}
         response = client.patch(f"/api/admin/users/{user_id(SEEKER)}", json=body, headers=admin_headers)
         assert response.json()["employer_request_pending"] is False and response.json()["employer_requested_at"] is None
+
+    def test_an_admin_can_edit_a_pending_account(self, client, sent, admin_headers):
+        ask(client)
+        body = {"name": "Sarah Lee"}
+        response = client.patch(f"/api/admin/users/{user_id(SEEKER)}", json=body, headers=admin_headers)
+        assert response.status_code == 200, response.text
+        assert response.json()["employer_request_pending"] is True
 
 
 class TestResendMailer:

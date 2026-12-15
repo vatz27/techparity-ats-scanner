@@ -5,6 +5,7 @@ the rule engine otherwise or whenever Claude fails. Results are suggestions: not
 import copy
 import json
 import logging
+import re
 
 from pydantic import BaseModel
 
@@ -12,22 +13,32 @@ from app.ai.claude import AIUnavailable, structured_call
 from app.config import settings
 from app.studio import rules
 from app.studio.catalog import infer_level
-from app.studio.readiness import dicts
+from app.studio.readiness import achievement_lines, dicts
 from app.studio.text import lines_of, plain, plain_data
 
 log = logging.getLogger(__name__)
 
 SYSTEM = (
-    "You are the resume writing assistant inside Skora. Write clear, professional English suited to recruiters "
-    "and applicant tracking systems. Never invent facts, employers, dates, numbers or skills the person has not given, "
-    "and keep every number they wrote. Where a figure would make a line stronger but none was given, write a "
-    "[placeholder] such as [X%] or [N users] for the person to fill in. Start experience bullets with a strong "
-    "past-tense action verb, keep each bullet under 30 words, and fix spelling and grammar."
+    "You are the resume writing assistant inside Skora, writing like a senior recruiter and professional resume "
+    "writer. Write polished, confident, concise professional English that reads naturally to recruiters and parses "
+    "cleanly in applicant tracking systems: no buzzword padding, no clichés such as 'results-driven' or 'go-getter', "
+    "no first person ('I', 'my'), no emojis. Never invent facts, employers, dates, numbers or skills the person has "
+    "not given, and keep every number they wrote. Where a figure would make a line stronger but none was given, "
+    "write a [placeholder] such as [X%] or [N users] for the person to fill in. Start every experience bullet with "
+    "a strong past-tense action verb (Led, Built, Automated, Reduced…), say what was done, how, and the result, keep "
+    "each bullet to one sentence under 30 words, and fix spelling and grammar."
+)
+SUMMARY_PROMPT = (
+    "Write the professional summary for this resume as ONE polished paragraph of 50–90 words (3–4 sentences), in "
+    "implied first person (no 'I'). Open with the title and years of experience, then the core expertise and "
+    "technologies, then one or two concrete achievements taken from the resume (keep their numbers), and close with "
+    "the value they bring to the next role. If the current summary has good facts, keep them. Career level: {level}."
 )
 
 
 def claude_enabled() -> bool:
-    return settings.scan_engine == "claude" and settings.anthropic_key_set
+    """Writing help uses Claude whenever an API key is set, even when scans use the free semantic engine."""
+    return settings.anthropic_key_set
 
 
 def _call[T: BaseModel](system: str, user: str, schema: type[T]) -> T | None:
@@ -74,14 +85,8 @@ class _Letter(BaseModel):
 def improve(kind: str, data: dict, index: int | None) -> dict:
     """{before, after, mode}. Raises ValueError for a bad experience index."""
     if kind == "summary":
-        out = _call(
-            SYSTEM,
-            f"Rewrite the professional summary (35–90 words, 2–4 sentences) for this resume. Career "
-            f"level: {infer_level(data)}.\n\nResume JSON:\n{_resume_json(data)}",
-            _Summary,
-        )
-        after = out.summary if out else rules.improve_summary(data)
-        return {"before": plain(data.get("summary")), "after": after, "mode": "claude" if out else "rules"}
+        after, mode = _summary(data)
+        return {"before": plain(data.get("summary")), "after": after, "mode": mode}
 
     if kind == "bullets":
         exp = dicts(data.get("experience"))
@@ -106,21 +111,36 @@ def improve(kind: str, data: dict, index: int | None) -> dict:
         have = {s.lower() for s in lines_of(data.get("skills"))}
         out = _call(
             SYSTEM,
-            "Suggest up to 8 additional skills this person very likely has, judging only from their "
-            "experience, projects and education. Do not repeat existing skills.\n\nResume JSON:\n" + _resume_json(data),
+            "Suggest up to 12 skills to add to the skills list: first the tools, technologies and methods the resume "
+            "already mentions in its experience, projects or certifications but doesn't list, then ones this person "
+            "very likely has judging only from that work. Use their standard names. Do not repeat listed skills."
+            "\n\nResume JSON:\n" + _resume_json(data),
             _Skills,
         )
         suggested = out.skills if out else rules.suggest_skills(data)
-        after = [s for s in dict.fromkeys(plain(x).strip() for x in suggested) if s and s.lower() not in have][:8]
+        after = [s for s in dict.fromkeys(plain(x).strip() for x in suggested) if s and s.lower() not in have][:12]
         return {"before": lines_of(data.get("skills")), "after": after, "mode": "claude" if out else "rules"}
 
     if kind == "fix_all":
         fixed = rules.fix_data(copy.deepcopy(data))
+        modes = set()
+        words = len(plain(fixed.get("summary")).split())
+        if not rules.SUMMARY_MIN <= words <= rules.SUMMARY_MAX:
+            fixed["summary"], summary_mode = _summary(fixed)
+            modes.add(summary_mode)
+        if len(lines_of(fixed.get("skills"))) < 8:
+            # Only skills the resume itself names: never ones the person may not have.
+            fixed["skills"] = lines_of(fixed.get("skills")) + rules.mentioned_skills(fixed)[:8]
         exps = dicts(fixed.get("experience"))
+        for e in exps:
+            # A role with fewer than 3 achievements: a bullet holding several sentences becomes one bullet each.
+            if len(achievement_lines(e)) < 3:
+                e["bullets"] = [part for b in lines_of(e.get("bullets")) for part in _sentences(b)]
         payload = [{"role": plain(e.get("role")), "bullets": lines_of(e.get("bullets"))} for e in exps]
         prompt = (
             "Improve every experience bullet in this resume. Keep the same number of experiences and the same number "
-            "of bullets in each, in order.\n\n" + json.dumps(payload, ensure_ascii=False)
+            "of bullets in each, in order. Lines that are labels (such as 'Client: Acme' or 'Environment: AWS') stay "
+            "exactly as written.\n\n" + json.dumps(payload, ensure_ascii=False)
         )
         out = _call(SYSTEM, prompt, _AllBullets) if exps else None
         ok = (
@@ -131,8 +151,25 @@ def improve(kind: str, data: dict, index: int | None) -> dict:
         for i, e in enumerate(exps):
             bullets = payload[i]["bullets"]
             e["bullets"] = out.experiences[i].bullets if ok else [rules.improve_bullet(b) for b in bullets]
-        return {"before": data, "after": fixed, "mode": "claude" if ok else "rules"}
+        if exps:
+            modes.add("claude" if ok else "rules")
+        return {"before": data, "after": fixed, "mode": "claude" if modes == {"claude"} else "rules"}
     raise ValueError("Unknown improvement")
+
+
+def _summary(data: dict) -> tuple[str, str]:
+    """(summary, mode): Claude's paragraph, or the rule writer's when Claude isn't configured or fails."""
+    prompt = SUMMARY_PROMPT.format(level=infer_level(data)) + "\n\nResume JSON:\n" + _resume_json(data)
+    out = _call(SYSTEM, prompt, _Summary)
+    if out is not None and out.summary.strip():
+        return out.summary.strip(), "claude"
+    return rules.improve_summary(data), "rules"
+
+
+def _sentences(bullet: str) -> list[str]:
+    """ "Built X. Cut Y by 20%." as two bullets; a single sentence stays as it is."""
+    parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+(?=[A-Z])", plain(bullet).strip()) if p.strip()]
+    return parts if len(parts) > 1 and all(len(p.split()) >= 3 for p in parts) else [plain(bullet).strip()]
 
 
 class _Personal(BaseModel):
@@ -166,7 +203,12 @@ class _Education(BaseModel):
 
 class _Project(BaseModel):
     name: str
+    org: str
+    link: str
     role: str
+    start: str
+    end: str
+    current: bool
     desc: str
     responsibilities: list[str]
     skills: list[str]
@@ -192,25 +234,28 @@ class _Resume(BaseModel):
     achievements: list[str]
 
 
-def extract_resume(text: str) -> tuple[dict, str]:
-    """Structured resume data from resume text: (data, "claude" | "rules")."""
+def extract_resume(text: str, links: list[str] | None = None) -> tuple[dict, str]:
+    """Structured resume data from resume text: (data, "claude" | "rules"). links are the URLs the file carries behind
+    its text; a LinkedIn or GitHub one fills that contact field when the text doesn't show it."""
     out = _call(
         "You convert resumes into structured JSON accurately. Dates are YYYY-MM or YYYY, empty if unknown.",
         "Extract this resume into the JSON structure. Copy the person's own wording; do not add anything "
-        "that is not in the text. Use empty strings or empty lists for missing fields.\n\n<resume>\n"
-        + text[:60000]
-        + "\n</resume>",
+        "that is not in the text. Use empty strings or empty lists for missing fields. A project's org is the client "
+        'or organisation it was done for; projects listed under a job ("Project #1: ...", "Client: ...") go in '
+        "projects too. personal.location is the person's city or region and personal.linkedin their LinkedIn URL."
+        "\n\n<resume>\n" + text[:60000] + "\n</resume>",
         _Resume,
     )
     if out is not None:
         data = rules.blank_data()
         data.update(out.model_dump())
-        for project in data["projects"]:
-            project.update({"link": "", "start": "", "end": "", "current": False})
         if data["level"] not in ("Fresher", "Experienced", "Manager", "Director & Executive"):
             data["level"] = infer_level(data)
+        rules.links_into(data["personal"], links or [])
         return data, "claude"
-    return rules.parse_resume_text(text), "rules"
+    data = rules.parse_resume_text(text)
+    rules.links_into(data["personal"], links or [])
+    return data, "rules"
 
 
 def cover_letter(data: dict, company: str, role: str) -> dict:

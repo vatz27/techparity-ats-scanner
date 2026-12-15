@@ -187,7 +187,8 @@ def render_text(data: dict) -> str:
     for p in data.get("projects") or []:
         if not isinstance(p, dict):
             continue
-        head = _joined(p.get("name"), p.get("role"))
+        name = " · ".join(x for x in (plain(p.get("name")).strip(), plain(p.get("org")).strip()) if x)
+        head = _joined(name, p.get("role"))
         when = _when(p.get("start"), p.get("end"), p.get("current"))
         if head or when:
             projects.append(f"{head} ({when})" if head and when else head or when)

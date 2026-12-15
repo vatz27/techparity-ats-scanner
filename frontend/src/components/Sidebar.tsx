@@ -28,7 +28,7 @@ import { Link, useLocation } from "react-router-dom";
 
 import { focusRing } from "@/components/ui/button";
 import { pastelChip, pastelStrip, type Pastel } from "@/components/ui/pastel";
-import { userSides } from "@/lib/sides";
+import { isPendingEmployer, userSides } from "@/lib/sides";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/store/auth";
 import { useShell } from "@/store/shell";
@@ -101,7 +101,7 @@ export function sidebarSections(user: Parameters<typeof userSides>[0] & { role?:
   const sides = userSides(user);
   const out: SideSection[] = [];
   if (sides.includes("seeker")) out.push(SEEKER);
-  if (sides.includes("employer")) out.push(EMPLOYER);
+  if (sides.includes("employer") || isPendingEmployer(user)) out.push(EMPLOYER);
   if (sides.length > 0) out.push(TOOLS);
   if (user?.is_admin || user?.role === "admin") out.push(ADMIN);
   return out;

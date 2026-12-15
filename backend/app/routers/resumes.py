@@ -16,7 +16,7 @@ from app.db import DbSession
 from app.engine.cover_letter import cover_letter as evidence_letter
 from app.limits import require_access, scan_quota, upload_quota
 from app.models import Audit, Resume, User, utcnow
-from app.parsing import UnreadableFile, UnsupportedFile, extract_text
+from app.parsing import UnreadableFile, UnsupportedFile, extract_links, extract_text
 from app.resume_schemas import (
     AnalyzeIn,
     CoverIn,
@@ -140,7 +140,7 @@ def import_upload(user: SeekerUser, file: Annotated[UploadFile, File()]) -> Impo
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="We couldn't find enough text in this file. Upload a text-based PDF or DOCX",
         )
-    parsed, mode = ai.extract_resume(text)
+    parsed, mode = ai.extract_resume(text, extract_links(file.filename or "resume", data))
     return ImportOut(data=parsed, mode=mode)
 
 

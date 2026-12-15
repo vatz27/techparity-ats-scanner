@@ -10,7 +10,8 @@ Each technology is described from two free, keyless public APIs:
 Only technology names leave the server, never resume text. Answers are cached in process memory for 24 hours (a
 failure for a few minutes), because keyless Stack Exchange allows about 300 requests a day per IP. A source that
 answers 429 or 503, or sends a Stack Exchange backoff, is paused for the time it asks before it is called again.
-A source that fails marks only that technology's source as ok: false; the call as a whole still succeeds.
+A source that fails marks only that technology's source as ok: false; the call as a whole still succeeds. A source
+that answers but has nothing about the technology (no article, no tag) is ok: true with no url: nothing failed.
 """
 
 import gzip
@@ -61,7 +62,9 @@ DEFAULT_PAUSE_SECONDS = 300
 MAX_CACHE_ENTRIES = 2000
 STACK_THROTTLE_ERROR_ID = 502  # Stack Exchange's throttle_violation
 
-# Tech KB id -> Wikipedia article in its programming sense. Terms not listed try "<name>", then "<name> (software)".
+# Tech KB id -> Wikipedia article in its programming sense. Terms not listed try "<name> (software)", then
+# "<name> (programming language)", then "<name>": Wikipedia qualifies a title exactly when the plain one means something
+# else ("Selenium" is the element, "Cypress" the tree), so the qualified titles go first.
 WIKI_TITLES = {
     "python": "Python (programming language)",
     "java": "Java (programming language)",
@@ -118,6 +121,20 @@ WIKI_TITLES = {
     "powerplatform": "Microsoft Power Platform",
     "dynamics": "Microsoft Dynamics 365",
     "sap": "SAP ERP",
+    "buildscripts": "Build automation",
+    "scala": "Scala (programming language)",
+    "rest": "REST",
+    "ec2": "Amazon Elastic Compute Cloud",
+    "s3": "Amazon S3",
+    "rds": "Amazon Relational Database Service",
+    "redshift": "Amazon Redshift",
+    "azuresql": "Microsoft Azure SQL Database",
+    "dbt": "Data build tool",
+    "zephyr": "Zephyr (operating system)",
+    "freshdesk": "Freshworks",
+    # No article in the programming sense (Locust is the insect, DMLT a networking term): nothing is asked.
+    "locust": "",
+    "dmlt": "",
 }
 
 # Tech KB id -> Stack Overflow tag, where it isn't the lower-cased name. "" means no meaningful tag.
@@ -162,6 +179,31 @@ STACK_TAGS = {
     "logicapps": "azure-logic-apps",
     "dynamics": "dynamics-365",
     "sap": "sap-erp",
+    "selenium": "selenium-webdriver",
+    "powerbi": "powerbi",
+    "tableau": "tableau-api",
+    "qlik": "qliksense",
+    "ec2": "amazon-ec2",
+    "s3": "amazon-s3",
+    "rds": "amazon-rds",
+    "redshift": "amazon-redshift",
+    "bigquery": "google-bigquery",
+    "cloudsql": "google-cloud-sql",
+    "gce": "google-compute-engine",
+    "azuresql": "azure-sql-database",
+    "azurevm": "azure-virtual-machine",
+    "jetpackcompose": "android-jetpack-compose",
+    "tokio": "rust-tokio",
+    "nexus": "nexus",
+    "newrelic": "newrelic",
+    "burpsuite": "burp",
+    "owaspzap": "zap",
+    "llamaindex": "llama-index",
+    "metaflow": "netflix-metaflow",
+    "abtesting": "ab-testing",
+    "armcortex": "cortex-m",
+    "ble": "bluetooth-lowenergy",
+    "bmcremedy": "remedy",
     "onprem": "",
     "buildscripts": "",
     "cloudarchitecture": "",
@@ -170,6 +212,16 @@ STACK_TAGS = {
     "zerotrust": "",
     "compliance": "",
     "sre": "",
+    # Not programming topics: a same-named Stack Overflow tag would be about something else (ppc is PowerPC).
+    "ppc": "",
+    "gst": "",
+    "bbs": "",
+    "leveyjennings": "",
+    "iqc": "",
+    "cpa": "",
+    "acca": "",
+    "dmlt": "",
+    "bscmlt": "",
 }
 
 _TAG_INVALID = re.compile(r"[^a-z0-9+#.]+")
@@ -250,10 +302,46 @@ def resume_technologies(text: str) -> list[Technology]:
     return found
 
 
-def resolve(query: str, in_resume: list[Technology]) -> Technology:
-    """A searched name as a Technology: the Tech KB term it spells, if any, with its resume line count."""
+def _key(text: str) -> str:
+    return re.sub(r"[^a-z0-9+#]+", "", text.lower())
+
+
+def _abbreviations(text: str) -> set[str]:
+    """ "ml" for "Machine learning" (initials), "pbi" for "Power BI" (capitals)."""
+    initials = "".join(word[0] for word in re.findall(r"[A-Za-z0-9]+", text))
+    capitals = "".join(ch for ch in text if ch.isupper())
+    return {initials.lower(), capitals.lower()} - {""}
+
+
+def same_thing(spelling: str, name: str) -> bool:
+    """Whether a Tech KB alias names the term itself (K8s, JS, Golang, Postgres, Amazon Web Services) rather than one
+    product the term groups (PyTorch and TensorFlow under Machine learning, Grafana under Observability)."""
+    s, n = _key(spelling), _key(name)
+    if not s or not n:
+        return False
+    numeronym = re.fullmatch(r"([a-z])(\d+)([a-z])", s)  # K8s: K, 8 letters, s
+    if numeronym and n[0] == numeronym[1] and n[-1] == numeronym[3] and len(n) - 2 == int(numeronym[2]):
+        return True
+    return s in n or n in s or s in _abbreviations(name) or n in _abbreviations(spelling)
+
+
+def _lines_mentioning(text: str, name: str) -> int:
+    pattern = re.compile(r"(?<![\w.+#])" + re.escape(name) + r"(?![\w+#])", re.IGNORECASE)
+    return sum(1 for line in text.splitlines() if pattern.search(line))
+
+
+def resolve(query: str, in_resume: list[Technology], text: str = "") -> Technology:
+    """A searched name as a Technology: the Tech KB term it spells, with its resume line count. An alias that names
+    one product of a broader term (PyTorch) is looked up as itself, in the term's category, and counted in the resume
+    text by its own name."""
     q = query.strip()
-    term = next((t for t in TERMS if q.lower() in {s.lower() for s in t.spellings}), None)
+    spelled = [t for t in TERMS if q.lower() in {s.lower() for s in t.spellings}]
+    term = next((t for t in spelled if t.name.lower() == q.lower()), spelled[0] if spelled else None)
+    if term and not same_thing(q, term.name):
+        spelling = next(s for s in term.spellings if s.lower() == q.lower())
+        mine = next((t for t in in_resume if t.name.lower() == spelling.lower()), None)
+        lines = mine.lines if mine else _lines_mentioning(text, spelling)
+        return Technology(spelling, term.category, lines, 0)
     name, term_id = (term.name, term.id) if term else (q, None)
     mine = next((t for t in in_resume if (term_id and t.term_id == term_id) or t.name.lower() == name.lower()), None)
     category = term.category if term else (mine.category if mine else "Other")
@@ -333,8 +421,8 @@ def _https(value: object) -> str | None:
 
 def _wiki_titles(tech: Technology) -> list[str]:
     if tech.term_id in WIKI_TITLES:
-        return [WIKI_TITLES[tech.term_id]]
-    return [tech.name, f"{tech.name} (software)"]
+        return [WIKI_TITLES[tech.term_id]] if WIKI_TITLES[tech.term_id] else []
+    return [f"{tech.name} (software)", f"{tech.name} (programming language)", tech.name]
 
 
 def _load_wikipedia(titles: list[str]) -> dict:
@@ -360,12 +448,14 @@ def _load_wikipedia(titles: list[str]) -> dict:
             "url": _https(desktop.get("page")),
             "thumbnail": _https((page.get("thumbnail") or {}).get("source")),
         }
-    return {"ok": False}  # no article in a programming sense: kept for a day like any answer
+    return {"ok": True}  # Wikipedia answered but has no article in a programming sense: kept for a day
 
 
 def wikipedia(tech: Technology) -> dict:
     titles = _wiki_titles(tech)
-    return _cached(f"wikipedia:{titles[0].lower()}", lambda: _load_wikipedia(titles))
+    if not titles:
+        return {"ok": True}  # no article to ask for: nothing to show, nothing failed
+    return _cached(f"wikipedia:{titles[-1].lower()}", lambda: _load_wikipedia(titles))
 
 
 def stack_tag(tech: Technology) -> str:
@@ -391,9 +481,11 @@ def _stack_get(tag: str, method: str, **params: str | int) -> dict:
 
 def _load_stack_overflow(tag: str) -> dict:
     items = _stack_get(tag, "info").get("items") or []
-    info = next((item for item in items if item.get("name") == tag), None)
-    if info is None:
-        return {"ok": False}  # not a Stack Overflow tag
+    # A tag synonym ("k8s", "selenium") answers with its main tag ("kubernetes", "selenium-webdriver"): use that one.
+    info = next((item for item in items if item.get("name") == tag), items[0] if len(items) == 1 else None)
+    if info is None or not info.get("name"):
+        return {"ok": True}  # Stack Overflow answered: there is no such tag
+    tag = str(info["name"])
     related = _stack_get(tag, "related", pagesize=MAX_RELATED + 2).get("items") or []
     return {
         "ok": True,
@@ -406,7 +498,7 @@ def _load_stack_overflow(tag: str) -> dict:
 def stack_overflow(tech: Technology) -> dict:
     tag = stack_tag(tech)
     if not tag:
-        return {"ok": False}
+        return {"ok": True}  # no meaningful tag for it: nothing to ask, nothing failed
     return _cached(f"stackoverflow:{tag}", lambda: _load_stack_overflow(tag))
 
 
@@ -426,7 +518,7 @@ def resume_keys(techs: list[Technology]) -> set[str]:
 
 
 def _item(tech: Technology, wiki: dict, stack: dict, mine: set[str]) -> dict:
-    related = stack.get("related", []) if stack["ok"] else []
+    related = stack.get("related", [])
     return {
         "name": tech.name,
         "category": tech.category,
@@ -434,7 +526,7 @@ def _item(tech: Technology, wiki: dict, stack: dict, mine: set[str]) -> dict:
         "summary": wiki.get("summary"),
         "url": wiki.get("url"),
         "thumbnail": wiki.get("thumbnail"),
-        "popularity": {"questions": stack["questions"]} if stack["ok"] else None,
+        "popularity": {"questions": stack["questions"]} if "questions" in stack else None,
         "related": related,
         "related_in_resume": [name for name in related if name in mine],
         "sources": [
@@ -456,7 +548,7 @@ def describe(techs: list[Technology], mine: set[str]) -> tuple[list[dict], datet
     wait([*wiki, *stack], timeout=DEADLINE_SECONDS)
     pool.shutdown(wait=False, cancel_futures=True)
     answers = [(_answer(w), _answer(s)) for w, s in zip(wiki, stack, strict=True)]
-    times = [a["fetched_at"] for pair in answers for a in pair if a["ok"]]
+    times = [a["fetched_at"] for pair in answers for a in pair if a["ok"] and "fetched_at" in a]
     fetched = datetime.fromtimestamp(min(times), UTC) if times else datetime.now(UTC)
     items = [_item(tech, w, s, mine) for tech, (w, s) in zip(techs, answers, strict=True)]
     return items, fetched
@@ -475,9 +567,18 @@ def insights(db: Session, owner_id: int) -> dict:
     return _response(source, items, fetched)
 
 
+def mine(db: Session, owner_id: int) -> dict:
+    """GET /api/tech/mine: the names of the technologies in the user's latest resume, most prominent first, without
+    the live facts (no outbound call). Job openings searches with them when it opens."""
+    source = latest_resume(db, owner_id)
+    techs = resume_technologies(source.text) if source else []
+    resume = {"kind": source.kind, "title": source.title, "updated_at": source.updated_at} if source else None
+    return {"resume_source": resume, "technologies": [t.name for t in techs[:MAX_TECHNOLOGIES]]}
+
+
 def lookup(db: Session, owner_id: int, query: str) -> dict:
     """GET /api/tech/lookup: live web facts for any one technology, marked against the user's resume."""
     source = latest_resume(db, owner_id)
     techs = resume_technologies(source.text) if source else []
-    items, fetched = describe([resolve(query, techs)], resume_keys(techs))
+    items, fetched = describe([resolve(query, techs, source.text if source else "")], resume_keys(techs))
     return _response(source, items, fetched)

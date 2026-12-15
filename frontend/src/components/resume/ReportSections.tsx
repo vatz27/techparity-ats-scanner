@@ -5,7 +5,7 @@ import { toast } from "sonner";
 
 import { IconChip } from "@/components/ReportCard";
 import { errorMessage } from "@/lib/api";
-import { normalize } from "@/lib/resumeData";
+import { normalize, primaryLevel } from "@/lib/resumeData";
 import { resumeApi } from "@/lib/resumeApi";
 import type { ResumeOut, ResumePatch } from "@/lib/resumeTypes";
 import { recommendTemplates } from "@/lib/templates";
@@ -61,7 +61,7 @@ export function ReportResumeSections({ resumeId, jdText, jdTitle }: { resumeId: 
         choice={{ templateId: resume.template_id, accent: resume.accent, font: resume.font }}
         recs={recs}
         readiness={analysis?.ats.score ?? resume.ats_score}
-        level={resume.data.level || analysis?.level || ""}
+        level={primaryLevel(resume.data.level) || analysis?.level || ""}
         onChange={(p) =>
           save(p).then(
             () => toast.success(p.template_id ? "Template applied to your saved resume" : "Saved"),

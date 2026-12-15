@@ -15,6 +15,7 @@ import type {
   Plans,
   ProfileInput,
   ResumeEdit,
+  ResumeTechnologies,
   SkillAnswer,
   TechInsights,
   TriageInput,
@@ -130,6 +131,8 @@ export const api = {
   saveSettings: (data: AppSettings) => request<AppSettings>("/api/admin/settings", json("PUT", data)),
 
   techInsights: () => request<TechInsights>("/api/tech/insights"),
+  /** Names only, no live facts and no daily quota: Job openings searches with them when it opens. */
+  techMine: () => request<ResumeTechnologies>("/api/tech/mine"),
   techLookup: (q: string) => request<TechInsights>(`/api/tech/lookup?${new URLSearchParams({ q })}`),
   fileText: (file: File) => {
     const form = new FormData();

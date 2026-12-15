@@ -1,4 +1,4 @@
-import { AlertTriangle, KeyRound, Loader2, LockKeyhole, RefreshCw } from "lucide-react";
+import { AlertTriangle, Briefcase, KeyRound, Loader2, LockKeyhole, RefreshCw, Search } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
@@ -9,7 +9,8 @@ import { Card, Input, Label, Skeleton } from "@/components/ui/primitives";
 import { errorMessage, safeNext, signInUrl } from "@/lib/api";
 import { DEMO } from "@/lib/demo";
 import type { AuthProvider } from "@/lib/types";
-import { homeFor } from "@/lib/sides";
+import { homeFor, rememberSignUpSide, SIDE_HOME, sideOfPath, type Side } from "@/lib/sides";
+import { cn } from "@/lib/utils";
 import { useProviders, type ProvidersState } from "@/lib/useDemoLogin";
 import { useAuth } from "@/store/auth";
 import { useMode } from "@/store/mode";
@@ -44,13 +45,15 @@ function GoogleMark() {
 }
 
 /** "Continue with <provider>": a full-page navigation to the API, which sends the browser on to the provider. */
-function ProviderButton({ provider, next }: { provider: AuthProvider; next: string }) {
+function ProviderButton({ provider, next, side }: { provider: AuthProvider; next: string; side: Side }) {
   const [leaving, setLeaving] = useState(false);
   const google = provider.id === "google";
   const go = () => {
     setLeaving(true);
-    // No next: the API picks the landing from the account's side (employer-only accounts go to /hiring).
-    window.location.assign(next ? signInUrl(provider, next) : provider.login_url);
+    rememberSignUpSide(side);
+    const target = landingFor(side, next);
+    // No target: the API picks the landing from the account's side (employer-only accounts go to /hiring).
+    window.location.assign(target ? signInUrl(provider, target) : provider.login_url);
   };
   return (
     <button
@@ -144,7 +147,7 @@ function DevLoginForm({ onSignIn }: { onSignIn: (email: string, name: string) =>
   );
 }
 
-function Providers({ state, next, onRetry }: { state: ProvidersState; next: string; onRetry: () => void }) {
+function Providers({ state, next, side, onRetry }: { state: ProvidersState; next: string; side: Side; onRetry: () => void }) {
   if (state.status === "loading") return <Skeleton className="h-12 w-full" aria-label="Loading sign-in options" />;
   if (state.status === "error")
     return (
@@ -169,8 +172,55 @@ function Providers({ state, next, onRetry }: { state: ProvidersState; next: stri
   return (
     <div className="space-y-3">
       {state.data.providers.map((provider) => (
-        <ProviderButton key={provider.id} provider={provider} next={next} />
+        <ProviderButton key={provider.id} provider={provider} next={next} side={side} />
       ))}
+    </div>
+  );
+}
+
+const SIDE_CHOICES: { side: Side; label: string; hint: string; icon: typeof Search }[] = [
+  { side: "seeker", label: "I'm looking for a job", hint: "Scan your resume, find openings", icon: Search },
+  { side: "employer", label: "I'm hiring", hint: "Post jobs, rank applicants", icon: Briefcase },
+];
+
+/** The side a sign-in starts on: the side of the page the visitor was heading to, else job seeker. */
+export function initialSide(next: string): Side {
+  return sideOfPath(next.split("?")[0] ?? "") ?? "seeker";
+}
+
+/** Where a sign-in should land: the page asked for, unless it belongs to the other side; else, for "I'm hiring", the
+ * Hiring pages (they show a job seeker how to switch). "" lets the API pick the account's own home. */
+export function landingFor(side: Side, next: string): string {
+  const nextSide = sideOfPath(next.split("?")[0] ?? "");
+  if (next && (nextSide === null || nextSide === side)) return next;
+  return side === "employer" ? SIDE_HOME.employer : "";
+}
+
+/** Job seeker | employer, asked before the provider: they use separate accounts. */
+function SidePicker({ value, onChange }: { value: Side; onChange: (side: Side) => void }) {
+  return (
+    <div role="radiogroup" aria-label="How will you use Skora?" className="grid grid-cols-2 gap-2">
+      {SIDE_CHOICES.map(({ side, label, hint, icon: Icon }) => {
+        const on = value === side;
+        return (
+          <button
+            key={side}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            onClick={() => onChange(side)}
+            className={cn(
+              "flex flex-col items-center gap-1 rounded-lg border p-3 text-center transition-colors",
+              focusRing,
+              on ? "border-primary bg-primary-soft text-primary-soft-fg" : "border-line bg-surface text-body hover:bg-subtle",
+            )}
+          >
+            <Icon className="size-5" aria-hidden />
+            <span className="text-sm font-semibold">{label}</span>
+            <span className="text-xs text-muted">{hint}</span>
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -194,11 +244,13 @@ export interface LoginViewProps {
   /** Where to land after signing in; empty when nothing was asked for (the account's home then). */
   next: string;
   onRetry: () => void;
-  onDevSignIn: (email: string, name: string) => Promise<void>;
+  /** `landing` is where to go after signing in ("" for the account's home), as for the provider buttons. */
+  onDevSignIn: (email: string, name: string, landing: string) => Promise<void>;
 }
 
 export function LoginView({ providers, error, next, onRetry, onDevSignIn }: LoginViewProps) {
   const message = signInErrorMessage(error);
+  const [side, setSide] = useState<Side>(() => initialSide(next));
   return (
     <div className="mx-auto max-w-md py-6 sm:py-12">
       <Card className="relative space-y-6 overflow-hidden p-6 shadow-pop sm:p-8">
@@ -207,7 +259,10 @@ export function LoginView({ providers, error, next, onRetry, onDevSignIn }: Logi
           <SkoraMark size={52} />
           <div className="space-y-1">
             <h1 className="text-2xl font-semibold tracking-tight text-fg">Sign in to Skora</h1>
-            <p className="text-sm text-muted">New here? Continuing creates your account, with a free trial to start.</p>
+            <p className="text-sm text-muted">
+              New here? Continuing creates your account, with a free trial to start. Job seekers and employers use separate
+              accounts.
+            </p>
           </div>
         </div>
         {message && (
@@ -216,12 +271,20 @@ export function LoginView({ providers, error, next, onRetry, onDevSignIn }: Logi
             {message}
           </p>
         )}
-        <Providers state={providers} next={next} onRetry={onRetry} />
+        <SidePicker value={side} onChange={setSide} />
+        <Providers state={providers} next={next} side={side} onRetry={onRetry} />
         <p className="flex items-center justify-center gap-1.5 text-center text-xs text-muted">
           <LockKeyhole className="size-3.5 shrink-0" aria-hidden />
           We only read your name, email address and profile photo.
         </p>
-        {providers.status === "ready" && providers.data.dev_login && <DevLoginForm onSignIn={onDevSignIn} />}
+        {providers.status === "ready" && providers.data.dev_login && (
+          <DevLoginForm
+            onSignIn={(email, name) => {
+              rememberSignUpSide(side);
+              return onDevSignIn(email, name, landingFor(side, next));
+            }}
+          />
+        )}
       </Card>
     </div>
   );
@@ -235,10 +298,10 @@ export default function Login() {
   const params = new URLSearchParams(location.search);
   const next = requestedNext((location.state as { from?: string } | null)?.from ?? params.get("next"));
 
-  const onDevSignIn = async (email: string, name: string) => {
+  const onDevSignIn = async (email: string, name: string, landing: string) => {
     const { user, created } = await devLogin(email, name);
     toast.success(`Signed in as ${user.name}`);
-    navigate(devLanding(created, next, homeFor(user, useMode.getState().mode)), { replace: true });
+    navigate(devLanding(created, landing, homeFor(user, useMode.getState().mode)), { replace: true });
   };
 
   return <LoginView providers={state} error={params.get("error")} next={next} onRetry={retry} onDevSignIn={onDevSignIn} />;

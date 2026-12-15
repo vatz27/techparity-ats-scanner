@@ -50,9 +50,16 @@ def years_experience(data: dict) -> int:
     return max(0, (date.today() - min(starts)).days // 365)
 
 
+def picked_levels(data: dict) -> list[str]:
+    """The career levels picked in the builder: one, or several stored as "Experienced, Manager"."""
+    return [x for x in (p.strip() for p in str(data.get("level") or "").split(",")) if x in LEVELS]
+
+
 def infer_level(data: dict) -> str:
-    if data.get("level") in LEVELS:
-        return data["level"]
+    """The picked level (the most senior when several are picked), else one read from titles and years."""
+    picked = picked_levels(data)
+    if picked:
+        return max(picked, key=LEVELS.index)
     personal = data.get("personal") if isinstance(data.get("personal"), dict) else {}
     titles = " ".join(
         [plain(personal.get("headline"))] + [plain(e.get("role")) for e in dicts(data.get("experience"))[:2]]
@@ -143,7 +150,7 @@ def completeness(data: dict) -> int:
         plain(personal.get("phone")).strip(),
         plain(personal.get("headline")).strip(),
         plain(data.get("summary")).strip(),
-        dicts(data.get("experience")) or (data.get("level") == "Fresher" and dicts(data.get("projects"))),
+        dicts(data.get("experience")) or ("Fresher" in picked_levels(data) and dicts(data.get("projects"))),
         dicts(data.get("education")),
         len(lines_of(data.get("skills"))) >= 5,
         dicts(data.get("projects")) or dicts(data.get("certifications")),

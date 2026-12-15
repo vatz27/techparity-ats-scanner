@@ -36,6 +36,8 @@ import { TemplateGallery } from "@/components/resume/TemplateGallery";
 import { Chip, FitRing, insetBox } from "@/components/resume/ui";
 import { useResumeAnalysis } from "@/components/resume/useResumeAnalysis";
 import { Button, buttonVariants, focusRing } from "@/components/ui/button";
+import { CurrentBox, MonthInput, RichList, TagInput, TagSuggestions } from "@/components/resume/fields";
+import { RichTextEditor } from "@/components/RichTextEditor";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Label, Select, Skeleton, Switch, Textarea } from "@/components/ui/primitives";
 import { api, ApiError, errorMessage } from "@/lib/api";
 import {
@@ -48,11 +50,10 @@ import {
   defaultTitle,
   DOMAINS,
   LEVELS,
-  lines,
+  levelsOf,
   normalize,
   readinessGrade,
   sampleData,
-  splitList,
   stepDone,
   textToResumeData,
   toPlainText,
@@ -60,6 +61,7 @@ import {
   wordCount,
 } from "@/lib/resumeData";
 import { RESUME_UPLOAD_ACCEPT, RESUME_UPLOAD_MAX_BYTES, resumeApi } from "@/lib/resumeApi";
+import { downloadResumeDocx } from "@/lib/resumeExport";
 import type { AuditPrefill, LastAudit, ResumeData, ResumePatch, ResumeSource, ResumeSummary } from "@/lib/resumeTypes";
 import type { AuditSummary } from "@/lib/types";
 import { pastelCallout, pastelChip } from "@/lib/reportTone";
@@ -76,6 +78,19 @@ const SRCS: [Src, string, ReactNode][] = [
   ["saved", "Saved resume", <FolderOpen key="saved" aria-hidden />],
 ];
 const LAST = BUILDER_STEPS.length - 1;
+const SKILLS_STEP = BUILDER_STEPS.indexOf("Skills");
+/** Review & done: the builder step where a failed readiness check is fixed. */
+const CHECK_STEP: Record<string, number> = {
+  contact: 0,
+  linkedin: 0,
+  summary: 1,
+  experience: 2,
+  bullets_count: 2,
+  quantified: 2,
+  verbs: 2,
+  education: 3,
+  skills: 4,
+};
 
 /* ---------- field helpers ---------- */
 
@@ -112,52 +127,6 @@ function StepHead({ title, description, action }: { title: string; description?:
 
 const grid2 = "grid grid-cols-1 gap-4 sm:grid-cols-2";
 
-/** A list edited as comma-separated text; keeps what's typed while the stored list stays clean. */
-function ListInput({ id, value, onChange, placeholder, label }: { id?: string; value: string[]; onChange: (v: string[]) => void; placeholder?: string; label?: string }) {
-  const [text, setText] = useState(value.join(", "));
-  // Only an outside change (AI, import) resets the text: adjusted while rendering, when the list changes.
-  const [seen, setSeen] = useState(value);
-  if (seen !== value) {
-    setSeen(value);
-    if (splitList(text).join("\n") !== value.join("\n")) setText(value.join(", "));
-  }
-  return (
-    <Input
-      id={id}
-      aria-label={label}
-      value={text}
-      placeholder={placeholder}
-      onChange={(e) => {
-        setText(e.target.value);
-        onChange(splitList(e.target.value));
-      }}
-    />
-  );
-}
-
-/** One item per line (bullets, responsibilities). */
-function LinesArea({ id, value, onChange, rows = 4, label }: { id: string; value: string[]; onChange: (v: string[]) => void; rows?: number; label: string }) {
-  const [text, setText] = useState(value.join("\n"));
-  const [seen, setSeen] = useState(value);
-  if (seen !== value) {
-    setSeen(value);
-    if (lines(text).join("\n") !== lines(value).join("\n")) setText(value.join("\n"));
-  }
-  return (
-    <Textarea
-      className="min-h-0 font-sans text-sm"
-      id={id}
-      aria-label={label}
-      rows={rows}
-      value={text}
-      onChange={(e) => {
-        setText(e.target.value);
-        onChange(lines(e.target.value));
-      }}
-    />
-  );
-}
-
 /* ---------- page ---------- */
 
 /** V.builder: /resumes/new and /resumes/:id/edit. */
@@ -170,9 +139,10 @@ export default function ResumeBuilder() {
   const fromNewAudit = (location.state as { from?: string } | null)?.from === "/audits/new";
   const canScan = useCanScan();
   const user = useAuth((s) => s.user);
+  const profilePhone = [user?.phone_country_code, user?.phone].filter(Boolean).join(" ");
   const profileBlank = useCallback(
-    () => blankData({ name: user?.name ?? "", email: user?.email ?? "", headline: user?.target_role ?? "" }),
-    [user?.name, user?.email, user?.target_role],
+    () => blankData({ name: user?.name ?? "", email: user?.email ?? "", headline: user?.target_role ?? "", phone: profilePhone }),
+    [user?.name, user?.email, user?.target_role, profilePhone],
   );
 
   const [title, setTitle] = useState("");
@@ -282,6 +252,24 @@ export default function ResumeBuilder() {
   const t = getTemplate(choice.templateId);
   const ai = useAiImprove();
 
+  // Skills step: suggestions read from the resume, fetched once when the step opens and again on request.
+  const [skillSugs, setSkillSugs] = useState<{ items: string[]; busy: boolean; asked: boolean }>({ items: [], busy: false, asked: false });
+  const suggestSkills = useCallback(async () => {
+    setSkillSugs((x) => ({ ...x, busy: true, asked: true }));
+    try {
+      const out = await resumeApi.improve("skills", latest.current.data);
+      const items = Array.isArray(out.after) ? out.after.map(String) : [];
+      setSkillSugs({ items, busy: false, asked: true });
+      if (!items.length) toast.info("No new skills found in your resume. Add the ones you use.");
+    } catch (error) {
+      setSkillSugs((x) => ({ ...x, busy: false }));
+      toast.error(errorMessage(error));
+    }
+  }, []);
+  useEffect(() => {
+    if (loaded && step === SKILLS_STEP && !skillSugs.asked) void suggestSkills();
+  }, [loaded, step, skillSugs.asked, suggestSkills]);
+
   const changeTemplate = (p: Pick<ResumePatch, "template_id" | "accent" | "font">) => {
     setChoice((c) => ({
       templateId: p.template_id !== undefined ? p.template_id : c.templateId,
@@ -293,7 +281,9 @@ export default function ResumeBuilder() {
 
   const fill = (next: Partial<ResumeData>, message: string, from: ResumeSource) => {
     const n = normalize(next);
-    n.personal = { ...n.personal, name: n.personal.name || data.personal.name, email: n.personal.email || data.personal.email };
+    // What the import didn't find comes from the form and the profile, so the contact details stay filled in.
+    const keep = { ...profileBlank().personal, ...Object.fromEntries(Object.entries(data.personal).filter(([, v]) => v.trim())) };
+    n.personal = Object.fromEntries(Object.entries(n.personal).map(([k, v]) => [k, v.trim() ? v : (keep[k as keyof typeof keep] ?? "")])) as ResumeData["personal"];
     setSource(from);
     dirty.current = true;
     setData(n);
@@ -375,6 +365,9 @@ export default function ResumeBuilder() {
     </Button>
   );
 
+  const setLevels = (picked: string[]) => update((x) => ({ ...x, level: LEVELS.filter((l) => picked.includes(l)).join(", ") }));
+  const levels = levelsOf(d.level);
+
   const bodies: ReactNode[] = [
     <>
       <StepHead title="Personal information" description="How recruiters will contact you. Include a country code in your phone number." />
@@ -383,44 +376,55 @@ export default function ResumeBuilder() {
         <F id="b2" label="Headline / target title" value={p.headline} onChange={setP("headline")} />
         <F id="b3" label="Email" value={p.email} onChange={setP("email")} />
         <F id="b4" label="Phone" value={p.phone} onChange={setP("phone")} placeholder="+91 98765 43210" />
-        <F id="b5" label="Location" value={p.location} onChange={setP("location")} />
-        <F id="b6" label="LinkedIn" value={p.linkedin} onChange={setP("linkedin")} />
+        <F id="b5" label="Location" value={p.location} onChange={setP("location")} placeholder="Chennai, India" />
+        <F id="b6" label="LinkedIn" value={p.linkedin} onChange={setP("linkedin")} placeholder="linkedin.com/in/your-name" />
         <Field id="b7" label="Domain / department">
-          <Select id="b7" value={d.domain} onChange={(e) => update((x) => ({ ...x, domain: e.target.value }))}>
+          <Input
+            id="b7"
+            list="b7-options"
+            value={d.domain}
+            placeholder="Pick one or type your own"
+            onChange={(e) => update((x) => ({ ...x, domain: e.target.value }))}
+          />
+          <datalist id="b7-options">
             {DOMAINS.map((x) => (
-              <option key={x}>{x}</option>
+              <option key={x} value={x} />
             ))}
-          </Select>
+          </datalist>
         </Field>
-        <Field id="b8" label="Career level">
-          <Select id="b8" value={d.level} onChange={(e) => update((x) => ({ ...x, level: e.target.value }))}>
-            <option value="">Detect automatically</option>
-            {LEVELS.map((x) => (
-              <option key={x}>{x}</option>
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <span className="text-sm font-medium text-fg" id="b8">
+            Career level <span className="font-normal text-muted">(pick one or more; none = detect automatically)</span>
+          </span>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-labelledby="b8">
+            {LEVELS.map((l) => (
+              <Chip key={l} on={levels.includes(l)} onClick={() => setLevels(levels.includes(l) ? levels.filter((x) => x !== l) : [...levels, l])}>
+                {l}
+              </Chip>
             ))}
-          </Select>
-        </Field>
+          </div>
+        </div>
       </div>
     </>,
     <>
       <StepHead
         title="Professional summary"
-        description="2–4 sentences: who you are, years of experience, top skills, and one standout result."
-        action={aiBtn("summary", "Write / fix with AI")}
+        description="One paragraph of 3–4 sentences: who you are, years of experience, top skills, and one standout result."
       />
-      <Textarea
-        className="font-sans text-sm"
-        rows={6}
-        aria-label="Professional summary"
+      <RichTextEditor
+        size="sm"
+        label="Professional summary"
+        placeholder="Senior DevOps Engineer with 8+ years of experience…"
         value={d.summary}
-        onChange={(e) => update((x) => ({ ...x, summary: e.target.value }))}
+        onChange={(html) => update((x) => ({ ...x, summary: html }))}
+        toolbarEnd={aiBtn("summary", "Write / fix with AI")}
       />
       <p className="mt-1.5 text-xs text-muted">{wordCount(d.summary)} words · ideal 35–110</p>
     </>,
     <>
       <StepHead
         title="Work experience"
-        description="Most recent first. One achievement per line — start with an action verb and include a number."
+        description="Most recent first. One achievement per line: start with an action verb and include a number."
         action={aiBtn("fix_all", "Improve all bullets")}
       />
       <div className="flex flex-col gap-4">
@@ -439,11 +443,18 @@ export default function ResumeBuilder() {
               <div className={grid2}>
                 <F id={`e${i}a`} label="Job title" value={e.role} onChange={(v) => set({ role: v })} />
                 <F id={`e${i}b`} label="Company" value={e.company} onChange={(v) => set({ company: v })} />
-                <F id={`e${i}c`} label="Start" value={e.start} onChange={(v) => set({ start: v })} placeholder="2020" />
-                <F id={`e${i}d`} label="End" value={e.current ? "Present" : e.end} onChange={(v) => set({ end: v, current: /^present$/i.test(v.trim()) })} placeholder="Present" />
+                <F id={`e${i}l`} label="Location" value={e.location} onChange={(v) => set({ location: v })} placeholder="Bengaluru, India" />
+                <span aria-hidden className="hidden sm:block" />
+                <Field id={`e${i}c`} label="Start">
+                  <MonthInput id={`e${i}c`} value={e.start} onChange={(v) => set({ start: v })} />
+                </Field>
+                <Field id={`e${i}d`} label="End">
+                  <MonthInput id={`e${i}d`} value={e.end} disabled={e.current} onChange={(v) => set({ end: v })} />
+                  <CurrentBox checked={e.current} onChange={(on) => set({ current: on, end: on ? "" : e.end })} label="I currently work here" />
+                </Field>
               </div>
-              <Field id={`e${i}e`} label="Achievements (one per line)">
-                <LinesArea id={`e${i}e`} label="Achievements" value={e.bullets} onChange={(v) => set({ bullets: v })} />
+              <Field label="Achievements & responsibilities">
+                <RichList label={`Achievements at ${name}`} value={e.bullets} onChange={(v) => set({ bullets: v })} />
               </Field>
             </div>
           );
@@ -461,8 +472,13 @@ export default function ResumeBuilder() {
               <div className={grid2}>
                 <F id={`ed${i}1`} label="Degree / course" value={e.degree} onChange={(v) => set({ degree: v })} />
                 <F id={`ed${i}2`} label="School / university" value={e.school} onChange={(v) => set({ school: v })} />
-                <F id={`ed${i}3`} label="Start year" value={e.start} onChange={(v) => set({ start: v })} />
-                <F id={`ed${i}4`} label="End year" value={e.end} onChange={(v) => set({ end: v })} />
+                <Field id={`ed${i}3`} label="Start">
+                  <MonthInput id={`ed${i}3`} value={e.start} onChange={(v) => set({ start: v })} />
+                </Field>
+                <Field id={`ed${i}4`} label="End (or expected)">
+                  <MonthInput id={`ed${i}4`} value={e.end} onChange={(v) => set({ end: v })} />
+                </Field>
+                <F id={`ed${i}5`} label="Score / grade (optional)" value={e.score} onChange={(v) => set({ score: v })} placeholder="8.4 CGPA" />
               </div>
               {d.education.length > 1 &&
                 removeBtn(() => update((y) => ({ ...y, education: y.education.filter((_, j) => j !== i) })), `Remove ${e.degree || `education ${i + 1}`}`)}
@@ -473,11 +489,25 @@ export default function ResumeBuilder() {
       </div>
     </>,
     <>
-      <StepHead title="Skills" description="Comma-separated. Aim for 8–15 skills that match your target role." action={aiBtn("skills", "Suggest skills")} />
-      <ListInput label="Skills" value={d.skills} onChange={(v) => update((x) => ({ ...x, skills: v }))} placeholder="Python, Kubernetes, Terraform" />
+      <StepHead
+        title="Skills"
+        description="Type a skill and press Enter. Aim for 8–15 skills that match your target role."
+        action={
+          <Button variant="secondary" size="sm" disabled={skillSugs.busy} onClick={() => void suggestSkills()}>
+            {skillSugs.busy ? <Loader2 className="animate-spin" aria-hidden /> : <Sparkles aria-hidden />}
+            {skillSugs.busy ? "Reading your resume…" : "Suggest from my resume"}
+          </Button>
+        }
+      />
+      <TagInput label="Skills" value={d.skills} onChange={(v) => update((x) => ({ ...x, skills: v }))} placeholder="Python, Kubernetes, Terraform" />
+      <TagSuggestions
+        title="Suggested from your resume: click to add the ones you have"
+        items={skillSugs.items.filter((s) => !d.skills.some((x) => x.toLowerCase() === s.toLowerCase()))}
+        onAdd={(s) => update((x) => ({ ...x, skills: [...x.skills, s] }))}
+      />
     </>,
     <>
-      <StepHead title="Projects" description="Only the name is required. Dates, your role, responsibilities and skills used are optional." />
+      <StepHead title="Projects" description="Only the name is required. The organisation or client, dates, your role, responsibilities and skills are optional." />
       <div className="flex flex-col gap-4">
         {d.projects.map((x, i) => {
           const set = (v: Partial<typeof x>) => update((y) => ({ ...y, projects: y.projects.map((z, j) => (j === i ? { ...z, ...v } : z)) }));
@@ -485,15 +515,27 @@ export default function ResumeBuilder() {
             <div key={i} className={cn(insetBox, "space-y-3")}>
               <div className={grid2}>
                 <F id={`p${i}a`} label="Project name" value={x.name} onChange={(v) => set({ name: v })} />
+                <F id={`p${i}o`} label="Organisation / client" value={x.org} onChange={(v) => set({ org: v })} placeholder="Standard Chartered" />
                 <F id={`p${i}b`} label="Your role" value={x.role} onChange={(v) => set({ role: v })} />
-                <F id={`p${i}c`} label="Start" value={x.start} onChange={(v) => set({ start: v })} />
-                <F id={`p${i}d`} label="End" value={x.end} onChange={(v) => set({ end: v })} />
+                <span aria-hidden className="hidden sm:block" />
+                <Field id={`p${i}c`} label="Start">
+                  <MonthInput id={`p${i}c`} value={x.start} onChange={(v) => set({ start: v })} />
+                </Field>
+                <Field id={`p${i}d`} label="End">
+                  <MonthInput id={`p${i}d`} value={x.end} disabled={x.current} onChange={(v) => set({ end: v })} />
+                  <CurrentBox checked={x.current} onChange={(on) => set({ current: on, end: on ? "" : x.end })} label="Ongoing project" />
+                </Field>
               </div>
-              <Field id={`p${i}e`} label="Responsibilities (one per line)">
-                <LinesArea id={`p${i}e`} label="Responsibilities" rows={3} value={x.responsibilities} onChange={(v) => set({ responsibilities: v })} />
+              <Field label="Responsibilities">
+                <RichList label={`Responsibilities on ${x.name || `project ${i + 1}`}`} value={x.responsibilities} onChange={(v) => set({ responsibilities: v })} placeholder="One responsibility per line" />
               </Field>
               <Field id={`p${i}f`} label="Skills used">
-                <ListInput id={`p${i}f`} value={x.skills} onChange={(v) => set({ skills: v })} />
+                <TagInput id={`p${i}f`} label="Skills used" value={x.skills} onChange={(v) => set({ skills: v })} placeholder="Type a skill and press Enter" />
+                <TagSuggestions
+                  title="From your skills"
+                  items={d.skills.filter((s) => !x.skills.some((k) => k.toLowerCase() === s.toLowerCase())).slice(0, 12)}
+                  onAdd={(s) => set({ skills: [...x.skills, s] })}
+                />
               </Field>
               {removeBtn(() => update((y) => ({ ...y, projects: y.projects.filter((_, j) => j !== i) })), `Remove ${x.name || `project ${i + 1}`}`)}
             </div>
@@ -520,8 +562,11 @@ export default function ResumeBuilder() {
           );
         })}
         {addBtn("Add certification", () => update((y) => ({ ...y, certifications: [...y.certifications, blankCertification()] })), "sm")}
-        <Field id="c4" label="Languages (comma-separated)">
-          <ListInput id="c4" value={d.languages} onChange={(v) => update((x) => ({ ...x, languages: v }))} />
+        <Field id="c4" label="Languages">
+          <TagInput id="c4" label="Languages" value={d.languages} onChange={(v) => update((x) => ({ ...x, languages: v }))} placeholder="English, Tamil, Hindi" />
+        </Field>
+        <Field label="Achievements & awards">
+          <RichList label="Achievements and awards" value={d.achievements} onChange={(v) => update((x) => ({ ...x, achievements: v }))} placeholder="One achievement or award per line" />
         </Field>
       </div>
     </>,
@@ -539,15 +584,29 @@ export default function ResumeBuilder() {
             </div>
           </div>
           <ul className="space-y-1.5 text-sm">
-            {(analysis?.ats.checks ?? []).map((c) => (
-              <li key={c.id} className="flex items-start gap-2">
-                <span role="img" aria-label={c.ok ? "Passed" : "Needs a fix"} className={cn("mt-0.5 inline-flex", c.ok ? "text-success-fg" : "text-warning-fg")}>
-                  {c.ok ? <CircleCheck className="size-4" aria-hidden /> : <TriangleAlert className="size-4" aria-hidden />}
-                </span>
-                <span className={c.ok ? "text-muted" : "text-fg"}>{c.label}</span>
-              </li>
-            ))}
+            {(analysis?.ats.checks ?? []).map((c) => {
+              const go = CHECK_STEP[c.id];
+              return (
+                <li key={c.id} className="flex items-start gap-2">
+                  <span role="img" aria-label={c.ok ? "Passed" : "Needs a fix"} className={cn("mt-0.5 inline-flex", c.ok ? "text-success-fg" : "text-warning-fg")}>
+                    {c.ok ? <CircleCheck className="size-4" aria-hidden /> : <TriangleAlert className="size-4" aria-hidden />}
+                  </span>
+                  <span className={cn("min-w-0 flex-1", c.ok ? "text-muted" : "text-fg")}>
+                    {c.label}
+                    {!c.ok && go !== undefined && (
+                      <Button variant="link" className="ml-1.5 h-auto px-0 text-xs" onClick={() => setStep(go)}>
+                        {`Fix in ${BUILDER_STEPS[go]}`}
+                      </Button>
+                    )}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
+          <p className="text-xs text-muted">
+            AI fixes the summary length, action verbs, spelling and numbers (it leaves [placeholders] for your real figures). Contact
+            details, LinkedIn and education come from you: use the links above.
+          </p>
           <Button variant="secondary" size="sm" disabled={!!ai.busy} onClick={() => ai.run("fix_all", d)}>
             {ai.busy === "fix_all" ? <Loader2 className="animate-spin" aria-hidden /> : <Sparkles aria-hidden />}
             {ai.busy === "fix_all" ? "Working…" : "Fix the flagged items with AI"}
@@ -729,7 +788,16 @@ export default function ResumeBuilder() {
           }
         />
       )}
-      <TemplateCard data={d} choice={choice} recs={recs} onChange={changeTemplate} onBrowse={() => setGallery(true)} onPdf={pdf} />
+      <TemplateCard
+        data={d}
+        choice={choice}
+        recs={recs}
+        onChange={changeTemplate}
+        onBrowse={() => setGallery(true)}
+        onPdf={pdf}
+        onWord={() => downloadResumeDocx(d)}
+        collapsible={editing}
+      />
       <div className="grid grid-cols-1 items-start gap-5 md:grid-cols-[180px_minmax(0,1fr)] xl:grid-cols-[200px_minmax(0,1fr)_320px]" id="bform">
         <Card className="p-2 md:sticky md:top-[90px]">
           <nav aria-label="Builder steps" className="flex gap-0.5 overflow-x-auto md:flex-col">
@@ -757,7 +825,7 @@ export default function ResumeBuilder() {
         </Card>
         <Card className="min-w-0 p-5">
           {bodies[step]}
-          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
+          <div className="sticky bottom-0 z-10 -mx-5 -mb-5 mt-6 flex flex-wrap items-center justify-between gap-3 rounded-b-lg border-t border-line bg-surface/95 px-5 py-3 backdrop-blur supports-[backdrop-filter]:bg-surface/85">
             <Button variant="secondary" disabled={step === 0} onClick={() => setStep(Math.max(0, step - 1))}>
               <ArrowLeft aria-hidden />
               Back

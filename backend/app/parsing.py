@@ -290,6 +290,24 @@ def _docx(data: bytes) -> str:
     return "\n".join([*headers, *_block_lines(doc), *footers])
 
 
+def extract_links(filename: str, data: bytes) -> list[str]:
+    """The web links a PDF or DOCX carries behind its text (a "LinkedIn" label linked to the profile), which
+    extract_text can't see. Best effort: [] for text files or anything that can't be read."""
+    try:
+        kind = file_kind(filename, data)
+        if kind == ".pdf":
+            with pdfplumber.open(io.BytesIO(data)) as pdf:
+                uris = [link.get("uri") for page in pdf.pages[:MAX_PDF_PAGES] for link in page.hyperlinks]
+        elif kind == ".docx":
+            rels = Document(io.BytesIO(data)).part.rels.values()
+            uris = [rel.target_ref for rel in rels if rel.is_external and rel.reltype.endswith("/hyperlink")]
+        else:
+            return []
+    except Exception:  # a corrupt file already failed extract_text; links are only a bonus
+        return []
+    return list(dict.fromkeys(u.strip() for u in uris if isinstance(u, str) and re.match(r"https?://", u.strip())))
+
+
 def extract_text(filename: str, data: bytes) -> str:
     suffix = Path(filename).suffix.lower()
     if suffix not in SUPPORTED:

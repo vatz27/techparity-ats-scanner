@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { activeSide, hasSide, homeFor, sideOfPath, sidesError, userSides } from "./sides";
+import { activeSide, hasSide, homeFor, isPendingEmployer, sideOfPath, sidesError, userSides } from "./sides";
 
 const u = (is_admin: boolean, is_job_seeker?: boolean, is_recruiter?: boolean) => ({ is_admin, is_job_seeker, is_recruiter });
 
@@ -31,6 +31,20 @@ describe("home and active side", () => {
   it("sends employers to /hiring and seekers to /dashboard", () => {
     expect(homeFor(u(false, false, true))).toBe("/hiring");
     expect(homeFor(u(false, true, false), "employer")).toBe("/dashboard");
+  });
+});
+
+describe("a pending employer", () => {
+  const pending = { is_admin: false, is_job_seeker: false, is_recruiter: false, employer_request_pending: true };
+  it("has no side yet but lives on the employer pages, which show the request", () => {
+    expect(userSides(pending)).toEqual([]);
+    expect(hasSide(pending, "employer")).toBe(false);
+    expect(isPendingEmployer(pending)).toBe(true);
+    expect(activeSide(pending, "seeker")).toBe("employer");
+    expect(homeFor(pending)).toBe("/hiring");
+  });
+  it("is no longer pending once approved", () => {
+    expect(isPendingEmployer({ ...pending, is_recruiter: true })).toBe(false);
   });
 });
 

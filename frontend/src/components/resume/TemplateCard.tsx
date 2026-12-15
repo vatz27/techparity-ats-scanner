@@ -1,5 +1,5 @@
-import { Download, Palette, Target } from "lucide-react";
-import type { ReactNode } from "react";
+import { ChevronDown, Download, FileText, Palette, Target } from "lucide-react";
+import { useState, type ReactNode } from "react";
 
 import { Button, focusRing } from "@/components/ui/button";
 import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle, Label, Select } from "@/components/ui/primitives";
@@ -91,6 +91,8 @@ export function TemplateCard({
   onChange,
   onBrowse,
   onPdf,
+  onWord,
+  collapsible = false,
 }: {
   data: ResumeData;
   choice: TemplateChoice;
@@ -98,17 +100,66 @@ export function TemplateCard({
   onChange: OnChange;
   onBrowse: () => void;
   onPdf: () => void;
+  onWord: () => void;
+  /** Editing a saved resume: the card starts folded, and folds again once a template is picked. */
+  collapsible?: boolean;
 }) {
   const t = getTemplate(choice.templateId);
   const picks = atsPicks(recs);
+  const [open, setOpen] = useState(!collapsible);
+  const [shown, setShown] = useState(choice.templateId);
+  if (shown !== choice.templateId) {
+    setShown(choice.templateId);
+    if (collapsible) setOpen(false);
+  }
+  const downloads = (
+    <>
+      <Button variant="secondary" onClick={onPdf}>
+        <Download aria-hidden />
+        Download PDF
+      </Button>
+      <Button variant="secondary" onClick={onWord}>
+        <FileText aria-hidden />
+        Download Word
+      </Button>
+    </>
+  );
+  if (!open)
+    return (
+      <Card className="mb-5 flex flex-wrap items-center gap-3 p-3 pl-4">
+        <div className="w-[44px] shrink-0">
+          <Thumb data={data} templateId={t.id} accent={choice.accent} font={choice.font} />
+        </div>
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+          <span className="text-sm text-muted">Template</span>
+          <span className="font-semibold text-fg">{t.name}</span>
+          <Badge tone={tplTone(t.ats)}>ATS {t.ats}</Badge>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" aria-expanded={false} onClick={() => setOpen(true)}>
+            <ChevronDown aria-hidden />
+            Change template
+          </Button>
+          {downloads}
+        </div>
+      </Card>
+    );
   return (
     <Card className="mb-5">
       <CardHeader
         actions={
-          <Button onClick={onBrowse}>
-            <Palette aria-hidden />
-            Browse all 28 templates
-          </Button>
+          <>
+            {collapsible && (
+              <Button variant="ghost" aria-expanded onClick={() => setOpen(false)}>
+                <ChevronDown className="rotate-180" aria-hidden />
+                Hide
+              </Button>
+            )}
+            <Button onClick={onBrowse}>
+              <Palette aria-hidden />
+              Browse all 28 templates
+            </Button>
+          </>
         }
       >
         <CardTitle>2. Template</CardTitle>
@@ -148,10 +199,7 @@ export function TemplateCard({
               </Label>
               <FontSel id="bfont" choice={choice} onChange={onChange} />
             </div>
-            <Button variant="secondary" onClick={onPdf}>
-              <Download aria-hidden />
-              Download PDF
-            </Button>
+            {downloads}
           </div>
         </div>
       </CardContent>

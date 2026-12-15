@@ -23,6 +23,17 @@ def build_schema() -> None:
         MigrationContext.configure(conn).stamp(MIGRATIONS, "head")
 
 
+@pytest.fixture(autouse=True)
+def _no_claude_writing(monkeypatch):
+    """Resume writing help never calls Claude in tests, whatever key a local .env holds; a test that wants the
+    Claude path patches app.studio.ai.settings itself."""
+    from dataclasses import replace
+
+    from app.studio import ai
+
+    monkeypatch.setattr(ai, "settings", replace(ai.settings, anthropic_key_set=False))
+
+
 @pytest.fixture
 def client() -> TestClient:
     from app.limits import reset_all

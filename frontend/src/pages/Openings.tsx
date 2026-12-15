@@ -1,5 +1,5 @@
 import { ArrowRight, BriefcaseBusiness, Building2, CalendarDays, Eye, FileSearch, MapPin, Search } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -10,14 +10,17 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { IconAction } from "@/components/ui/icon-action";
 import { FilterBar } from "@/components/ui/page";
 import { PASTEL_ROTATION, pastelChip } from "@/components/ui/pastel";
-import { Badge, Card, CardDescription, CardHeader, CardTitle, Input, SearchInput, Skeleton, StatusChip } from "@/components/ui/primitives";
+import { Badge, Card, CardDescription, CardHeader, CardTitle, Input, SearchInput, Select, Skeleton, StatusChip } from "@/components/ui/primitives";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { Tabs } from "@/components/ui/tabs";
-import { errorMessage } from "@/lib/api";
+import { api, errorMessage } from "@/lib/api";
+import { homeCountry } from "@/lib/countries";
+import { COUNTRIES } from "@/lib/hiring";
 import { openingApi } from "@/lib/openingApi";
-import { openingLocation } from "@/lib/openings";
+import { openingLocation, techQuery } from "@/lib/openings";
 import type { Application, Opening } from "@/lib/openingTypes";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/store/auth";
 
 type Tab = "open" | "applied";
 
@@ -88,32 +91,70 @@ function JobCard({ job }: { job: Opening }) {
 }
 
 /** Job openings (job-seeker side): jobs employers posted on Skora, each scored against the seeker's newest
- * resume, and the seeker's own applications. */
+ * resume, and the seeker's own applications. It opens searching the seeker's own country for the technologies
+ * Tech Search finds in their resume. */
 export default function Openings() {
   const [params, setParams] = useSearchParams();
   const tab: Tab = params.get("tab") === "applied" ? "applied" : "open";
+  const user = useAuth((s) => s.user);
   const [q, setQ] = useState("");
   const [place, setPlace] = useState("");
+  const [country, setCountry] = useState(() => homeCountry(user));
+  // The resume the opening search's technologies came from, until the seeker searches for something else.
+  const [suggestedFrom, setSuggestedFrom] = useState<string | null>(null);
   const [filtered, setFiltered] = useState(false);
   const [jobs, setJobs] = useState<Opening[] | null>(null);
   const [apps, setApps] = useState<Application[] | null>(null);
   const [busy, setBusy] = useState(false);
+  // Only the newest search's answer is shown; and once the seeker types or searches, the first search stands down.
+  const latest = useRef(0);
+  const touched = useRef(false);
 
-  const search = useCallback(async (query: string, location: string) => {
+  const search = useCallback(async (query: string, location: string, inCountry: string) => {
+    const mine = ++latest.current;
     setBusy(true);
     try {
-      setJobs(await openingApi.list(query, location));
-      setFiltered(!!(query.trim() || location.trim()));
+      const found = await openingApi.list(query, location, inCountry);
+      if (mine !== latest.current) return;
+      setJobs(found);
+      setFiltered(!!(query.trim() || location.trim() || inCountry.trim()));
     } catch (e) {
-      toast.error(errorMessage(e));
+      if (mine === latest.current) toast.error(errorMessage(e));
     } finally {
-      setBusy(false);
+      if (mine === latest.current) setBusy(false);
     }
   }, []);
 
+  // The first search: the resume's top technologies (Tech Search's names, no live lookups) in the seeker's country.
+  // Without a resume, or if that call fails, every open job in their country.
   useEffect(() => {
-    void search("", "");
+    let cancelled = false;
+    const start = homeCountry(useAuth.getState().user);
+    api
+      .techMine()
+      .then(
+        (mine) => ({ first: techQuery(mine.technologies), from: mine.resume_source?.title ?? null }),
+        () => ({ first: "", from: null }),
+      )
+      .then(({ first, from }) => {
+        if (cancelled || touched.current) return;
+        setQ(first);
+        setSuggestedFrom(first ? from : null);
+        void search(first, "", start);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [search]);
+
+  const showAll = () => {
+    touched.current = true;
+    setQ("");
+    setPlace("");
+    setCountry("");
+    setSuggestedFrom(null);
+    void search("", "", "");
+  };
 
   useEffect(() => {
     if (tab !== "applied") return;
@@ -132,7 +173,9 @@ export default function Openings() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              void search(q, place);
+              touched.current = true;
+              setSuggestedFrom(null);
+              void search(q, place, country);
             }}
           >
             <FilterBar
@@ -144,23 +187,45 @@ export default function Openings() {
               }
             >
               <SearchInput
-                className="sm:w-72"
+                className="sm:w-80"
                 value={q}
-                onChange={(e) => setQ(e.target.value)}
+                onFocus={() => (touched.current = true)}
+                onChange={(e) => {
+                  touched.current = true;
+                  setQ(e.target.value);
+                }}
                 aria-label="Role, skill or company"
-                placeholder="Role, skill or company"
+                placeholder="Role, skills or company (e.g. Java, Kafka)"
                 maxLength={80}
               />
-              <div className="relative sm:w-56">
+              <Select
+                className="sm:w-52"
+                aria-label="Country"
+                value={country}
+                onChange={(e) => {
+                  touched.current = true;
+                  setCountry(e.target.value);
+                }}
+              >
+                <option value="">Any country</option>
+                {COUNTRIES.map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+              </Select>
+              <div className="relative sm:w-44">
                 <MapPin className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-faint" aria-hidden />
-                <Input className="pl-9" value={place} onChange={(e) => setPlace(e.target.value)} aria-label="Location" placeholder="City or country" maxLength={80} />
+                <Input className="pl-9" value={place} onChange={(e) => setPlace(e.target.value)} aria-label="City" placeholder="City" maxLength={80} />
               </div>
             </FilterBar>
           </form>
           {jobs && jobs.length > 0 && (
             <p className="mb-3 text-sm text-muted" role="status">
               {jobs.length} open {jobs.length === 1 ? "job" : "jobs"}
-              {filtered ? " match your search" : ""}
+              {suggestedFrom !== null
+                ? ` match the technologies Tech Search found in your resume "${suggestedFrom}"${country ? ` in ${country}` : ""}`
+                : filtered
+                  ? " match your search"
+                  : ""}
               {jobs.every((j) => j.match === null) && (
                 <>
                   . Build a resume in the <Link to="/resumes/new">Resume builder</Link> to see how well you match each job.
@@ -180,6 +245,13 @@ export default function Openings() {
               icon={<FileSearch />}
               title={filtered ? "No matching jobs" : "No open jobs right now"}
               body={filtered ? "No open jobs match these filters. Try a broader search." : "No open jobs right now. Check back soon."}
+              action={
+                filtered ? (
+                  <Button variant="secondary" onClick={showAll}>
+                    Show all open jobs
+                  </Button>
+                ) : undefined
+              }
             />
           )}
           {jobs && jobs.length > 0 && (

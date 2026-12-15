@@ -129,7 +129,13 @@ def update_user(user_id: int, body: AdminUserIn, admin: AdminUser, db: DbSession
             user.employer_requested_at = None
     if changes.get("is_job_seeker") is not None:
         user.job_seeker_enabled = changes["is_job_seeker"]
-    if not user.is_admin and not user.job_seeker_enabled and not user.recruiter_enabled:
+    # An open employer request counts as the employer side: the account is waiting for it.
+    if (
+        not user.is_admin
+        and not user.job_seeker_enabled
+        and not user.recruiter_enabled
+        and not user.employer_requested_at
+    ):
         db.rollback()
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=NO_SIDE)
     if "target_role" in changes:
@@ -148,7 +154,7 @@ def update_user(user_id: int, body: AdminUserIn, admin: AdminUser, db: DbSession
 
 @router.post("/users/{user_id}/employer-request/approve", response_model=AdminUserOut)
 def approve_employer(user_id: int, _: AdminUser, db: DbSession) -> AdminUserOut:
-    """Approves an open employer access request: the account gets the employer side, keeping its job-seeker side."""
+    """Approves an open employer access request: the account becomes an employer (employer side only)."""
     user = _get_user(db, user_id)
     employer_access.approve(db, user)
     return _with_audit_stats(db, [user])[0]
@@ -156,7 +162,7 @@ def approve_employer(user_id: int, _: AdminUser, db: DbSession) -> AdminUserOut:
 
 @router.post("/users/{user_id}/employer-request/decline", response_model=AdminUserOut)
 def decline_employer(user_id: int, _: AdminUser, db: DbSession) -> AdminUserOut:
-    """Declines an open employer access request. The account keeps what it had and may ask again."""
+    """Declines an open employer access request: the account is a job seeker again and may ask again."""
     user = _get_user(db, user_id)
     employer_access.decline(db, user)
     return _with_audit_stats(db, [user])[0]

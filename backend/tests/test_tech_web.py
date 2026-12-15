@@ -30,6 +30,10 @@ WIKI_PAGES = {
     "Apache Kafka": "Apache Kafka is a distributed event store and stream-processing platform.",
     "PostgreSQL": "PostgreSQL is a free and open-source relational database management system.",
     "Jira (software)": "Jira is a software product developed by Atlassian for issue tracking.",
+    "PyTorch": "PyTorch is a machine learning library.",
+    "Selenium": "Selenium is a chemical element.",
+    "Selenium (software)": "Selenium is a suite of tools for automating web browsers.",
+    "Zig (programming language)": "Zig is a general-purpose programming language.",
 }
 DISAMBIGUATION = {"Jira", "Looker", "Looker (software)"}
 TAGS = {
@@ -40,7 +44,11 @@ TAGS = {
     "apache-kafka": (33_000, ["java", "kubernetes"]),
     "postgresql": (178_000, ["sql", "python"]),
     "jira": (5_800, ["jira-rest-api"]),
+    "pytorch": (25_000, ["python", "tensorflow"]),
+    "selenium-webdriver": (57_000, ["java", "python"]),
+    "zig": (1_000, ["c"]),
 }
+SYNONYMS = {"ziglang": "zig"}  # Stack Overflow answers a synonym with its main tag
 
 RESUME = f"""Tess Tester
 Platform engineer, {SECRET} programme
@@ -115,6 +123,7 @@ class FakeWeb:
             raise HTTPError(url, 429, "Too Many Requests", headers("60"), None)
         if "stackexchange" in self.failing or tag in self.failing:
             raise TimeoutError("timed out")
+        tag = SYNONYMS.get(tag, tag)
         if tag not in TAGS:
             return FakeResponse({"items": []}, gzipped=True)
         count, related = TAGS[tag]
@@ -308,7 +317,9 @@ class TestInsights:
         techs = by_name(insights(client, auth))
         assert techs["Jira"]["summary"].startswith("Jira is a software product")
         assert techs["Jira"]["url"] == "https://en.wikipedia.org/wiki/Jira_(software)"
-        assert techs["Looker"]["summary"] is None and techs["Looker"]["sources"][0]["ok"] is False
+        # Wikipedia answered, it just has no article for it: no summary, no link, and not reported as a failure.
+        assert techs["Looker"]["summary"] is None
+        assert techs["Looker"]["sources"][0] == {"name": "Wikipedia", "url": None, "ok": True}
         assert not any("may refer to" in (t["summary"] or "") for t in techs.values())
 
     def test_throttling_pauses_stack_exchange(self, client, web):
@@ -363,12 +374,83 @@ class TestLookup:
         assert jira["name"] == "Jira" and jira["in_resume_lines"] == 0 and out["resume_source"] is None
         assert jira["summary"].startswith("Jira is") and jira["popularity"] == {"questions": 5_800}
 
+    def test_a_product_grouped_under_a_broader_term_is_looked_up_as_itself(self, client, web):
+        auth = new_user()
+        add_audit("Trained models in PyTorch\nServed PyTorch models on Kubernetes\nPython", NOW)
+        [torch] = client.get("/api/tech/lookup", params={"q": "pytorch"}, headers=auth).json()["technologies"]
+        assert torch["name"] == "PyTorch" and torch["category"] == "Data"  # not "Machine learning"
+        assert torch["summary"] == "PyTorch is a machine learning library."
+        assert torch["popularity"] == {"questions": 25_000}
+        assert torch["in_resume_lines"] == 2
+
+    def test_a_qualified_wikipedia_title_wins_over_the_plain_one(self, client, web):
+        [selenium] = client.get("/api/tech/lookup", params={"q": "Selenium"}, headers=new_user()).json()["technologies"]
+        assert selenium["summary"].startswith("Selenium is a suite of tools")  # not the chemical element
+        assert selenium["popularity"] == {"questions": 57_000}
+
+    def test_a_stack_overflow_tag_synonym_uses_its_main_tag(self, client, web):
+        [zig] = client.get("/api/tech/lookup", params={"q": "Ziglang"}, headers=new_user()).json()["technologies"]
+        assert zig["popularity"] == {"questions": 1_000} and zig["related"] == ["c"]
+        assert zig["sources"][1] == {
+            "name": "Stack Overflow",
+            "url": "https://stackoverflow.com/questions/tagged/zig",
+            "ok": True,
+        }
+
+    def test_nothing_found_is_not_a_failure(self, client, web):
+        auth = new_user()
+        out = client.get("/api/tech/lookup", params={"q": "Quuxly"}, headers=auth).json()
+        [quux] = out["technologies"]
+        assert quux["summary"] is None and quux["popularity"] is None
+        assert quux["sources"] == [
+            {"name": "Wikipedia", "url": None, "ok": True},
+            {"name": "Stack Overflow", "url": None, "ok": True},
+        ]
+        [sre] = client.get("/api/tech/lookup", params={"q": "SRE"}, headers=auth).json()["technologies"]
+        assert sre["sources"][1] == {"name": "Stack Overflow", "url": None, "ok": True}  # no tag to ask for
+
     def test_blank_or_long_query_is_rejected(self, client, web):
         auth = new_user()
         assert client.get("/api/tech/lookup", params={"q": "   "}, headers=auth).status_code == 422
         assert client.get("/api/tech/lookup", params={"q": "x" * 61}, headers=auth).status_code == 422
         assert client.get("/api/tech/lookup", headers=auth).status_code == 422
         assert web.urls == []
+
+
+class TestMine:
+    def test_names_from_the_latest_resume_without_web_calls_or_quota(self, client, web, monkeypatch):
+        auth = new_user()
+        monkeypatch.setattr(limits, "TECH_INSIGHTS_DAILY_QUOTA", 0)
+        empty = client.get("/api/tech/mine", headers=auth).json()
+        assert empty == {"resume_source": None, "technologies": []}
+        add_audit(RESUME, NOW)
+        out = client.get("/api/tech/mine", headers=auth).json()
+        assert out["resume_source"]["title"] == "Platform role (v1.0)"
+        assert out["technologies"][:3] == ["Python", "Kubernetes", "React"]
+        assert web.urls == []
+
+    def test_sign_in_required(self, client, web):
+        assert client.get("/api/tech/mine").status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("spelling", "name", "same"),
+    [
+        ("K8s", "Kubernetes", True),
+        ("JS", "JavaScript", True),
+        ("Golang", "Go", True),
+        ("ML", "Machine learning", True),
+        ("Amazon Web Services", "AWS", True),
+        ("PBI", "Power BI", True),
+        ("Apache Kafka", "Kafka", True),
+        ("PyTorch", "Machine learning", False),
+        ("Grafana", "Observability", False),
+        ("EC2", "AWS", False),
+        ("Express.js", "Node.js", False),
+    ],
+)
+def test_an_alias_is_the_same_thing_or_a_grouped_product(spelling, name, same):
+    assert tech_web.same_thing(spelling, name) is same
 
 
 class TestDeployCsp:

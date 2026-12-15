@@ -14,6 +14,10 @@ describe("sidebarSections", () => {
     expect(sidebarSections({ is_admin: false, is_job_seeker: false, is_recruiter: true }).map((s) => s.title)).toEqual(["Employer", "Tools"]);
     expect(sidebarSections({ is_admin: true, role: "admin" }).map((s) => s.title)).toEqual(["Job seeker", "Employer", "Tools", "Admin"]);
   });
+  it("shows a pending employer only the Employer pages, which show its request", () => {
+    const pending = { is_admin: false, is_job_seeker: false, is_recruiter: false, employer_request_pending: true };
+    expect(sidebarSections(pending).map((s) => s.title)).toEqual(["Employer"]);
+  });
   it("links every page of each side, and Tech Search for both sides", () => {
     const seeker = items({ is_admin: false, is_job_seeker: true, is_recruiter: false });
     expect(seeker).toEqual(expect.arrayContaining(["Job seeker:/audits/new", "Job seeker:/triage", "Job seeker:/openings", "Tools:/tech-search"]));

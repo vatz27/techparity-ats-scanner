@@ -6,6 +6,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Badge, Checkbox, Input, Select, StatusChip, type BadgeTone } from "@/components/ui/primitives";
 
 import { errorMessage } from "@/lib/api";
+import { JOB_COUNTRIES, homeCountry } from "@/lib/countries";
 import { LEVELS, readApplied, writeApplied } from "@/lib/resumeData";
 import { resumeApi } from "@/lib/resumeApi";
 import type { Job, JobResults, JobSearch, ResumeOut } from "@/lib/resumeTypes";
@@ -14,9 +15,9 @@ import { cn } from "@/lib/utils";
 import { useAuth } from "@/store/auth";
 
 import { ScanDialog } from "./ScanDialog";
-import { FIT_FILL, fitBand, FitRing } from "./ui";
+import { Chip, FIT_FILL, fitBand, FitRing } from "./ui";
 
-const COUNTRIES = ["Anywhere", "Remote", "India", "Singapore", "United States", "United Kingdom", "United Arab Emirates", "Australia", "Canada", "Germany"];
+const COUNTRIES = ["Anywhere", "Remote", ...JOB_COUNTRIES];
 
 export function ago(iso: string | null): string {
   if (!iso) return "";
@@ -35,19 +36,21 @@ const fitBadge = (s: number): BadgeTone => (s >= 80 ? "success" : s >= 65 ? "pri
 const STAT_ICONS = [<BriefcaseBusiness key="jobs" />, <Gauge key="avg" />, <Star key="excellent" />, <ThumbsUp key="good" />];
 const STAT_PASTELS: Pastel[] = ["lavender", "mint", "peach", "sky"];
 
-function guessCountry(location: string): string {
-  const l = location.toLowerCase();
-  if (/\b(bengaluru|bangalore|chennai|mumbai|delhi|hyderabad|pune|kolkata|india)\b/.test(l)) return "India";
-  return COUNTRIES.find((c) => l.includes(c.toLowerCase())) ?? "Anywhere";
+/** Adds or removes one experience level; the levels stay in LEVELS order, so the query is stable. */
+export function toggleLevel(levels: string[], level: string): string[] {
+  const next = levels.includes(level) ? levels.filter((l) => l !== level) : [...levels, level];
+  return LEVELS.filter((l) => next.includes(l));
 }
 
 /** jobsSection: live jobs from free job boards, each scored against this resume. Only the search terms leave the server. */
 export function JobsList({ resume, defaultRole, level }: { resume: ResumeOut; defaultRole: string; level?: string }) {
   const data = resume.data;
-  const userId = useAuth((s) => s.user?.id);
+  const user = useAuth((s) => s.user);
+  const userId = user?.id;
   const [role, setRole] = useState(defaultRole);
-  const [country, setCountry] = useState(() => guessCountry(data.personal.location));
-  const [lvl, setLvl] = useState(level && (LEVELS as readonly string[]).includes(level) ? level : "Any level");
+  // The person's own country first: the resume's location, else their phone's country, else India.
+  const [country, setCountry] = useState(() => homeCountry(user, data.personal.location));
+  const [levels, setLevels] = useState<string[]>(() => (level && (LEVELS as readonly string[]).includes(level) ? [level] : []));
   const [remote, setRemote] = useState(true);
   const [res, setRes] = useState<JobResults | null>(null);
   const [busy, setBusy] = useState(false);
@@ -69,7 +72,7 @@ export function JobsList({ resume, defaultRole, level }: { resume: ResumeOut; de
   const query = (r: string): JobSearch => ({
     role: r.trim(),
     country: country === "Anywhere" ? "" : country,
-    level: lvl === "Any level" ? "" : lvl,
+    level: levels.join(","),
     include_remote: remote,
     resume_id: resume.id,
   });
@@ -118,15 +121,21 @@ export function JobsList({ resume, defaultRole, level }: { resume: ResumeOut; de
             <option key={c}>{c}</option>
           ))}
         </Select>
-        <Select className="sm:w-[150px]" aria-label="Level" value={lvl} onChange={(e) => setLvl(e.target.value)}>
-          {["Any level", ...LEVELS].map((l) => (
-            <option key={l}>{l}</option>
-          ))}
-        </Select>
         <Button type="submit" disabled={busy}>
           {!busy && <Search aria-hidden />}
           {busy ? "Searching…" : "Search jobs"}
         </Button>
+        <div role="group" aria-label="Experience level" className="flex flex-wrap items-center gap-1.5 sm:basis-full">
+          <span className="mr-1 text-xs font-medium text-muted">Experience level</span>
+          <Chip on={levels.length === 0} onClick={() => setLevels([])}>
+            Any level
+          </Chip>
+          {LEVELS.map((l) => (
+            <Chip key={l} on={levels.includes(l)} onClick={() => setLevels((now) => toggleLevel(now, l))}>
+              {l}
+            </Chip>
+          ))}
+        </div>
         <Checkbox label="Include remote jobs open worldwide" checked={remote} onChange={(e) => setRemote(e.target.checked)} />
       </form>
       <dl className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">

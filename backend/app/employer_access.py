@@ -1,6 +1,9 @@
 """Employer access requests. A user asks for the employer side (sign-up's "I'm hiring", or the employer page); each
 ADMIN_EMAILS address is emailed a link to the user's page in User management, where an admin approves or declines.
 
+A job seeker and an employer are separate accounts: asking switches the account to the employer side (it loses the
+job-seeker pages, and waits on the employer pages until approval); a declined request makes it a job seeker again.
+
 The request is saved before any email goes out, and a failed email doesn't fail it: User management lists open
 requests either way."""
 
@@ -47,6 +50,7 @@ def request_access(db: Session, user: User, company: str) -> User:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="Your account already has employer access")
     already_open = user.employer_requested_at is not None
     user.employer_company = company
+    user.job_seeker_enabled = False
     if not already_open:
         user.employer_requested_at = utcnow()
     db.commit()
@@ -59,6 +63,7 @@ def approve(db: Session, user: User) -> None:
     if user.employer_requested_at is None:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="This account has no open employer access request")
     user.recruiter_enabled = True
+    user.job_seeker_enabled = False
     user.employer_requested_at = None
     db.commit()
 
@@ -67,4 +72,5 @@ def decline(db: Session, user: User) -> None:
     if user.employer_requested_at is None:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="This account has no open employer access request")
     user.employer_requested_at = None
+    user.job_seeker_enabled = True
     db.commit()

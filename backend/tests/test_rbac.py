@@ -53,6 +53,7 @@ SIGNED_IN = {
     "/api/auth/me/employer-request",
     "/api/tech/insights",
     "/api/tech/lookup",
+    "/api/tech/mine",
     "/api/files/text",
 }
 # Who may pass each guard.

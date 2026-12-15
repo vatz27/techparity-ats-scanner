@@ -1,5 +1,5 @@
 // The 28 resume templates and the ATS-aware recommendation, ported from Profiletemplate (web/app/lib/templates.ts).
-import type { DOMAINS, LEVELS } from "./resumeData";
+import { primaryLevel, type DOMAINS, type LEVELS } from "./resumeData";
 import type { ResumeData } from "./resumeTypes";
 
 export type Layout = "side" | "sideR" | "band" | "single";
@@ -100,7 +100,7 @@ export function recommendTemplates(
   data: Pick<ResumeData, "domain" | "level">,
   analysis?: { level?: string; ats?: { score: number } } | null,
 ): TemplateRecommendation[] {
-  const level = data.level || analysis?.level || "";
+  const level = primaryLevel(data.level) || analysis?.level || "";
   const atsScore = analysis?.ats?.score ?? 70;
   const atsWeight = atsScore < 60 ? 0.7 : atsScore < 80 ? 0.5 : 0.3;
   const ranked = TEMPLATES.map((t) => {

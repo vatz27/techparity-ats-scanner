@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { LoginView, devLanding, requestedNext, signInErrorMessage, type LoginViewProps } from "./Login";
+import { LoginView, devLanding, initialSide, landingFor, requestedNext, signInErrorMessage, type LoginViewProps } from "./Login";
 import type { AuthProviders } from "@/lib/types";
 
 const google = { id: "google", name: "Google", login_url: "/api/auth/google/login" };
@@ -76,6 +76,37 @@ describe("Login", () => {
     expect(html).toContain("Can't reach the server");
     expect(html).toContain("Try again");
     expect(html).not.toContain("Dev sign in");
+  });
+});
+
+describe("job seeker or employer", () => {
+  it("asks before the provider, starting on the side of the page the visitor was heading to", () => {
+    const seeker = view({ next: "/audits/new" });
+    expect(seeker).toContain("I'm looking for a job");
+    expect(seeker).toContain("I'm hiring");
+    expect(seeker.indexOf("I'm hiring")).toBeLessThan(seeker.indexOf("Continue with Google"));
+    expect(seeker).toMatch(/aria-checked="true"[^>]*>.*?I'm looking for a job/);
+    expect(view({ next: "/hiring" })).toMatch(/aria-checked="true"[^>]*>.*?I'm hiring/);
+  });
+
+  it("starts on the page's side, else job seeker", () => {
+    expect(initialSide("/hiring/jobs/2")).toBe("employer");
+    expect(initialSide("/hire/candidates?x=1")).toBe("employer");
+    expect(initialSide("/resumes/new")).toBe("seeker");
+    expect(initialSide("")).toBe("seeker");
+  });
+
+  it("lands on the asked-for page of that side; an employer with none goes to the Hiring pages", () => {
+    expect(landingFor("employer", "")).toBe("/hiring");
+    expect(landingFor("seeker", "")).toBe("");
+    expect(landingFor("employer", "/hire/candidates")).toBe("/hire/candidates");
+    expect(landingFor("seeker", "/audits/new")).toBe("/audits/new");
+    expect(landingFor("employer", "/profile")).toBe("/profile");
+  });
+
+  it("drops an asked-for page of the other side", () => {
+    expect(landingFor("seeker", "/hiring")).toBe("");
+    expect(landingFor("employer", "/audits/new")).toBe("/hiring");
   });
 });
 

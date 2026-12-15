@@ -128,6 +128,11 @@ describe("textToResumeData", () => {
     expect(d.languages).toEqual(["English", "Tamil"]);
     expect(d.education[0]!.degree).toBe("B.E. Computer Science");
   });
+
+  it("reads a project's organisation from the scan text's \"Name · Org\" line", () => {
+    const d = textToResumeData("Pat Lee\nPROJECTS\nBilling Portal · Acme Bank\n• Built invoice APIs");
+    expect(d.projects).toEqual([expect.objectContaining({ name: "Billing Portal", org: "Acme Bank", responsibilities: ["Built invoice APIs"] })]);
+  });
 });
 
 describe("unlinkedAudits", () => {

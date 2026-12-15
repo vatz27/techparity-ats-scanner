@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { CONFIDENTIAL_COMPANY, applyState, isConfidential, matchChip, openingLocation, openingsQuery } from "./openings";
+import { CONFIDENTIAL_COMPANY, applyState, isConfidential, matchChip, openingLocation, openingsQuery, techQuery } from "./openings";
 
 describe("company display", () => {
   it("knows a hidden company", () => {
@@ -19,6 +19,15 @@ describe("filters", () => {
     expect(openingsQuery("", "  ")).toBe("");
     expect(openingsQuery(" react ", "")).toBe("?q=react");
     expect(openingsQuery("C# & .NET", "Chennai")).toBe("?q=C%23+%26+.NET&location=Chennai");
+    expect(openingsQuery("", "", "India")).toBe("?country=India");
+    expect(openingsQuery("java", "Pune", " United Kingdom ")).toBe("?q=java&location=Pune&country=United+Kingdom");
+  });
+
+  it("starts from the resume's top technologies, within the search box's length", () => {
+    expect(techQuery([])).toBe("");
+    expect(techQuery(["Python", "Kubernetes", "React"])).toBe("Python, Kubernetes, React");
+    expect(techQuery(["A", "B", "C", "D", "E", "F", "G"])).toBe("A, B, C, D, E");
+    expect(techQuery(["x".repeat(50), "y".repeat(40), "z"])).toBe("x".repeat(50)); // stops before going past 80
   });
 });
 
