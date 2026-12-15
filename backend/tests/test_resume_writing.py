@@ -105,7 +105,7 @@ class TestSummary:
         out = rules.improve_summary(data)
         assert 35 <= len(out.split()) <= 110
         assert out.startswith("Senior DevOps Engineer with")
-        assert "across Kyndryl and IBM" in out and "Key achievement: reduced AWS cost by 30%" in out
+        assert "across Kyndryl and IBM" in out and "Reduced AWS cost by 30%" in out
         assert "\n" not in out
 
 

@@ -7,15 +7,16 @@ import { Badge, Checkbox, Input, Select, StatusChip, type BadgeTone } from "@/co
 
 import { errorMessage } from "@/lib/api";
 import { JOB_COUNTRIES, homeCountry } from "@/lib/countries";
-import { LEVELS, readApplied, writeApplied } from "@/lib/resumeData";
+import { LEVELS, levelsOf, readApplied, writeApplied } from "@/lib/resumeData";
 import { resumeApi } from "@/lib/resumeApi";
 import type { Job, JobResults, JobSearch, ResumeOut } from "@/lib/resumeTypes";
 import { pastelCallout, pastelChip, type Pastel } from "@/lib/reportTone";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/store/auth";
 
+import { MultiSelect } from "./fields";
 import { ScanDialog } from "./ScanDialog";
-import { Chip, FIT_FILL, fitBand, FitRing } from "./ui";
+import { FIT_FILL, fitBand, FitRing } from "./ui";
 
 const COUNTRIES = ["Anywhere", "Remote", ...JOB_COUNTRIES];
 
@@ -36,12 +37,6 @@ const fitBadge = (s: number): BadgeTone => (s >= 80 ? "success" : s >= 65 ? "pri
 const STAT_ICONS = [<BriefcaseBusiness key="jobs" />, <Gauge key="avg" />, <Star key="excellent" />, <ThumbsUp key="good" />];
 const STAT_PASTELS: Pastel[] = ["lavender", "mint", "peach", "sky"];
 
-/** Adds or removes one experience level; the levels stay in LEVELS order, so the query is stable. */
-export function toggleLevel(levels: string[], level: string): string[] {
-  const next = levels.includes(level) ? levels.filter((l) => l !== level) : [...levels, level];
-  return LEVELS.filter((l) => next.includes(l));
-}
-
 /** jobsSection: live jobs from free job boards, each scored against this resume. Only the search terms leave the server. */
 export function JobsList({ resume, defaultRole, level }: { resume: ResumeOut; defaultRole: string; level?: string }) {
   const data = resume.data;
@@ -50,7 +45,7 @@ export function JobsList({ resume, defaultRole, level }: { resume: ResumeOut; de
   const [role, setRole] = useState(defaultRole);
   // The person's own country first: the resume's location, else their phone's country, else India.
   const [country, setCountry] = useState(() => homeCountry(user, data.personal.location));
-  const [levels, setLevels] = useState<string[]>(() => (level && (LEVELS as readonly string[]).includes(level) ? [level] : []));
+  const [levels, setLevels] = useState<string[]>(() => levelsOf(level));
   const [remote, setRemote] = useState(true);
   const [res, setRes] = useState<JobResults | null>(null);
   const [busy, setBusy] = useState(false);
@@ -125,16 +120,8 @@ export function JobsList({ resume, defaultRole, level }: { resume: ResumeOut; de
           {!busy && <Search aria-hidden />}
           {busy ? "Searching…" : "Search jobs"}
         </Button>
-        <div role="group" aria-label="Experience level" className="flex flex-wrap items-center gap-1.5 sm:basis-full">
-          <span className="mr-1 text-xs font-medium text-muted">Experience level</span>
-          <Chip on={levels.length === 0} onClick={() => setLevels([])}>
-            Any level
-          </Chip>
-          {LEVELS.map((l) => (
-            <Chip key={l} on={levels.includes(l)} onClick={() => setLevels((now) => toggleLevel(now, l))}>
-              {l}
-            </Chip>
-          ))}
+        <div className="sm:w-[200px]">
+          <MultiSelect id="job-levels" label="Experience level" options={LEVELS} value={levels} onChange={setLevels} placeholder="Any level" />
         </div>
         <Checkbox label="Include remote jobs open worldwide" checked={remote} onChange={(e) => setRemote(e.target.checked)} />
       </form>

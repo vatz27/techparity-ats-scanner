@@ -36,7 +36,7 @@ import { TemplateGallery } from "@/components/resume/TemplateGallery";
 import { Chip, FitRing, insetBox } from "@/components/resume/ui";
 import { useResumeAnalysis } from "@/components/resume/useResumeAnalysis";
 import { Button, buttonVariants, focusRing } from "@/components/ui/button";
-import { CurrentBox, MonthInput, RichList, TagInput, TagSuggestions } from "@/components/resume/fields";
+import { CurrentBox, MonthInput, MultiSelect, RichList, TagInput, TagSuggestions } from "@/components/resume/fields";
 import { RichTextEditor } from "@/components/RichTextEditor";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Label, Select, Skeleton, Switch, Textarea } from "@/components/ui/primitives";
 import { api, ApiError, errorMessage } from "@/lib/api";
@@ -392,18 +392,9 @@ export default function ResumeBuilder() {
             ))}
           </datalist>
         </Field>
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <span className="text-sm font-medium text-fg" id="b8">
-            Career level <span className="font-normal text-muted">(pick one or more; none = detect automatically)</span>
-          </span>
-          <div className="flex flex-wrap gap-1.5" role="group" aria-labelledby="b8">
-            {LEVELS.map((l) => (
-              <Chip key={l} on={levels.includes(l)} onClick={() => setLevels(levels.includes(l) ? levels.filter((x) => x !== l) : [...levels, l])}>
-                {l}
-              </Chip>
-            ))}
-          </div>
-        </div>
+        <Field id="b8" label="Career level">
+          <MultiSelect id="b8" label="Career level" options={LEVELS} value={levels} onChange={setLevels} placeholder="Detect automatically" />
+        </Field>
       </div>
     </>,
     <>
@@ -825,17 +816,19 @@ export default function ResumeBuilder() {
         </Card>
         <Card className="min-w-0 p-5">
           {bodies[step]}
-          <div className="sticky bottom-0 z-10 -mx-5 -mb-5 mt-6 flex flex-wrap items-center justify-between gap-3 rounded-b-lg border-t border-line bg-surface/95 px-5 py-3 backdrop-blur supports-[backdrop-filter]:bg-surface/85">
-            <Button variant="secondary" disabled={step === 0} onClick={() => setStep(Math.max(0, step - 1))}>
+          <div className="sticky bottom-0 z-10 -mx-5 -mb-5 mt-6 flex items-center justify-between gap-3 rounded-b-lg border-t border-line bg-surface/95 px-5 py-3 backdrop-blur supports-[backdrop-filter]:bg-surface/85">
+            <Button variant="secondary" className="shrink-0" disabled={step === 0} onClick={() => setStep(Math.max(0, step - 1))}>
               <ArrowLeft aria-hidden />
               Back
             </Button>
-            <span className="text-xs text-muted" role="status">
+            <span className="min-w-0 truncate text-xs text-muted" role="status">
               {saved}
             </span>
             {step < LAST && (
-              <Button className="max-w-full" onClick={() => setStep(step + 1)}>
-                <span className="truncate">Next: {BUILDER_STEPS[step + 1]}</span>
+              <Button className="shrink-0" onClick={() => setStep(step + 1)}>
+                <span>
+                  Next<span className="hidden sm:inline">: {BUILDER_STEPS[step + 1]}</span>
+                </span>
                 <ArrowRight aria-hidden />
               </Button>
             )}

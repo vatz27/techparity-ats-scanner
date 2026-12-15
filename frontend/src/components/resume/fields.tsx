@@ -1,5 +1,5 @@
-import { Plus, X } from "lucide-react";
-import { useState } from "react";
+import { ChevronDown, Plus, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
 import { RichTextEditor } from "@/components/RichTextEditor";
 import { focusRing } from "@/components/ui/button";
@@ -113,6 +113,89 @@ export function TagSuggestions({ items, onAdd, title }: { items: string[]; onAdd
           </button>
         ))}
       </div>
+    </div>
+  );
+}
+
+/* ---------- a dropdown that takes several choices ---------- */
+
+/** Adds or removes one choice, keeping the choices in the order of `options`. */
+export function togglePick(options: readonly string[], value: string[], option: string): string[] {
+  return options.filter((o) => value.includes(o) !== (o === option));
+}
+
+/** A dropdown of checkboxes. */
+export function MultiSelect({
+  id,
+  label,
+  options,
+  value,
+  onChange,
+  placeholder,
+}: {
+  id: string;
+  label: string;
+  options: readonly string[];
+  value: string[];
+  onChange: (v: string[]) => void;
+  /** Shown when nothing is picked: what an empty choice means. */
+  placeholder: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (e: PointerEvent) => {
+      if (!box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [open]);
+  return (
+    <div
+      ref={box}
+      className="relative"
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || !open) return;
+        setOpen(false);
+        trigger.current?.focus();
+      }}
+      onBlur={(e) => {
+        if (e.relatedTarget && !box.current?.contains(e.relatedTarget)) setOpen(false);
+      }}
+    >
+      <button
+        ref={trigger}
+        id={id}
+        type="button"
+        aria-label={`${label}: ${value.join(", ") || placeholder}`}
+        aria-expanded={open}
+        aria-controls={`${id}-list`}
+        className={cn("flex h-10 w-full items-center justify-between gap-2 rounded-lg border border-line-strong bg-surface px-3 text-left text-sm", focusRing)}
+        onClick={() => setOpen(!open)}
+      >
+        <span className={cn("min-w-0 truncate", value.length ? "text-fg" : "text-muted")}>{value.join(", ") || placeholder}</span>
+        <ChevronDown className={cn("size-4 shrink-0 text-muted transition-transform", open && "rotate-180")} aria-hidden />
+      </button>
+      {open && (
+        <div
+          id={`${id}-list`}
+          role="group"
+          aria-label={label}
+          className="absolute inset-x-0 top-full z-20 mt-1 flex min-w-[200px] flex-col gap-0.5 rounded-lg border border-line bg-surface p-1.5 shadow-lg"
+        >
+          {options.map((o) => (
+            <Checkbox
+              key={o}
+              className="rounded-md px-2 py-1.5 hover:bg-subtle"
+              label={o}
+              checked={value.includes(o)}
+              onChange={() => onChange(togglePick(options, value, o))}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 }

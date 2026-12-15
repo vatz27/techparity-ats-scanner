@@ -76,9 +76,15 @@ function DiffSide({ title, tone, items }: { title: string; tone: "rose" | "mint"
   return (
     <div className={cn("rounded-lg border p-3 text-sm", pastelCallout[tone])}>
       <h3 className="text-xs font-semibold uppercase tracking-wide">{title}</h3>
-      <ul className="mt-2 list-disc space-y-1 pl-4 text-fg">
-        {items.length ? items.map((b, i) => <li key={i}>{b}</li>) : <li className="list-none text-muted">(empty)</li>}
-      </ul>
+      {items.length > 1 ? (
+        <ul className="mt-2 list-disc space-y-1 pl-4 text-fg">
+          {items.map((b, i) => (
+            <li key={i}>{b}</li>
+          ))}
+        </ul>
+      ) : (
+        <p className={cn("mt-2 leading-relaxed", items.length ? "text-fg" : "text-muted")}>{items[0] ?? "(empty)"}</p>
+      )}
     </div>
   );
 }

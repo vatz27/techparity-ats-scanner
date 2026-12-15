@@ -108,6 +108,12 @@ export function TemplateCard({
   const picks = atsPicks(recs);
   const [open, setOpen] = useState(!collapsible);
   const [shown, setShown] = useState(choice.templateId);
+  // A new resume becomes a saved one once it has content: the card folds then too, so the form is what's on screen.
+  const [wasCollapsible, setWasCollapsible] = useState(collapsible);
+  if (wasCollapsible !== collapsible) {
+    setWasCollapsible(collapsible);
+    setOpen(!collapsible);
+  }
   if (shown !== choice.templateId) {
     setShown(choice.templateId);
     if (collapsible) setOpen(false);

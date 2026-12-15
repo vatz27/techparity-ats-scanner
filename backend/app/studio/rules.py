@@ -273,7 +273,7 @@ def improve_bullet(bullet: str) -> str:
     bullet in another language stays as written."""
     if not is_english(plain(bullet)):
         return plain(bullet).strip()
-    t = fix_typos(plain(bullet).strip()).rstrip(".;").strip()
+    t = tech_case(fix_typos(plain(bullet).strip())).rstrip(".;").strip()
     # Labels under a role ("Client: Acme", "Environment: AWS") stay as written; readiness doesn't count them either.
     if not t or LABEL_LINE.search(t):
         return t
@@ -335,8 +335,67 @@ def _and_list(items: list[str]) -> str:
     return ", ".join(items[:-1]) + (" and " if len(items) > 1 else "") + items[-1] if items else ""
 
 
+# Technologies typed all in lower case, as their makers write them. Only names that aren't also everyday words.
+_TECH_NAMES = (
+    "Jenkins",
+    "Kubernetes",
+    "Docker",
+    "Terraform",
+    "Ansible",
+    "Python",
+    "Java",
+    "JavaScript",
+    "TypeScript",
+    "AWS",
+    "Azure",
+    "GCP",
+    "SQL",
+    "MySQL",
+    "PostgreSQL",
+    "MongoDB",
+    "Redis",
+    "Kafka",
+    "RabbitMQ",
+    "GitHub",
+    "GitLab",
+    "Linux",
+    "Angular",
+    "Django",
+    "Laravel",
+    "GraphQL",
+    "Grafana",
+    "Prometheus",
+    "Elasticsearch",
+    "Hadoop",
+    "Tableau",
+    "Jira",
+    "Selenium",
+    "Postman",
+    "Figma",
+    "HTML",
+    "CSS",
+    "API",
+    "APIs",
+    "JSON",
+    "XML",
+    "UI",
+    "UX",
+    "CI",
+    "CD",
+    "SAP",
+    "ETL",
+)
+_TECH_CASE = {n.lower(): n for n in _TECH_NAMES}
+_LOWER_WORD = re.compile(r"(?<![\w@./-])[a-z]{2,14}(?![\w@-]|\.\w)")
+
+
+def tech_case(text: str) -> str:
+    """ "using jenkins and aws" -> "using Jenkins and AWS"."""
+    return _LOWER_WORD.sub(lambda m: _TECH_CASE.get(m.group(0), m.group(0)), text)
+
+
 def _polish(text: str) -> str:
-    t = fix_typos(plain(text).strip())
+    t = tech_case(fix_typos(plain(text).strip()))
     for pattern, rep in FILLERS:
         t = re.sub(pattern, rep, t, flags=re.I)
     return re.sub(r"\s{2,}", " ", t).strip()
@@ -361,7 +420,8 @@ def _written_summary(data: dict) -> str:
     exp = dicts(data.get("experience"))
     level = infer_level(data)
     first_role = plain(exp[0].get("role")).strip() if exp else ""
-    title = plain(personal.get("headline")).strip() or first_role or "Professional"
+    headline = re.split(r"\s+(?:at|@)\s+|\s+\|\s+", plain(personal.get("headline")).strip())[0]
+    title = headline or first_role or "Professional"
     skills = lines_of(data.get("skills"))[:5]
     skills_text = _and_list(skills) or "[core skills]"
     companies = list(dict.fromkeys(c for c in (plain(e.get("company")).strip() for e in exp) if c))[:2]
@@ -382,40 +442,61 @@ def _written_summary(data: dict) -> str:
         )
         return " ".join(parts)
     yrs = years_experience(data)
+    field = _FIELD.search(plain(data.get("summary")))
     parts = [
         f"{title} with {f'{yrs}+' if yrs else '[N]'} years of experience"
+        + (f" in {field.group(1).lower()}" if field else "")
         + (f" {'across' if len(companies) > 1 else 'at'} {_and_list(companies)}" if companies else "")
         + f", specialising in {skills_text}."
     ]
-    measured = [b for e in exp for b in achievement_lines(e) if re.search(r"\d", b)]
-    # The strongest figure first: a percentage or money outcome reads better than a count.
-    win = next((b for b in measured if re.search(r"%|₹|\$|\b(crore|lakh|million|cost|revenue|saving)", b, re.I)), None)
-    win = win or next(iter(measured), None)
-    if win:
-        better = improve_bullet(win).rstrip(".")
-        if len(better.split()) <= 30:
-            parts.append(f"Key achievement: {lower_first(better)}.")
-    parts.append(
-        {
-            "Director & Executive": "Sets technology strategy, builds high-performing organisations and delivers "
-            "measurable business outcomes at scale.",
-            "Manager": "Leads cross-functional teams, mentors engineers and turns business goals into dependable, "
-            "on-time delivery.",
-        }.get(
-            level,
-            "Brings strong ownership, clear communication with stakeholders and a steady focus on quality, "
-            "reliability and results.",
-        )
-    )
+    wins = _best_work(exp)
+    parts += wins
+    current = next((x for x in dicts(data.get("projects")) if x.get("current") and plain(x.get("name")).strip()), None)
+    if current:
+        client = plain(current.get("org")).strip()
+        parts.append(f"Currently working on {plain(current['name']).strip()}{f' for {client}' if client else ''}.")
+    edu = next((e for e in dicts(data.get("education")) if plain(e.get("degree")).strip()), None)
+    if edu and len(" ".join(parts).split()) < SUMMARY_MIN:
+        school = plain(edu.get("school")).strip()
+        parts.append(f"Qualified with {plain(edu['degree']).strip()}{f' from {school}' if school else ''}.")
+    more = lines_of(data.get("skills"))[5:8]
+    if more and len(" ".join(parts).split()) < SUMMARY_MIN:
+        parts.insert(1, f"Also experienced with {_and_list(more)}.")
+    if not wins or len(" ".join(parts).split()) < SUMMARY_MIN:
+        parts.append("Key result: [your strongest achievement, with a number].")
     return " ".join(parts)
 
 
+_FIELD = re.compile(
+    r"\b(?:in|within|across|for) (?:the )?(banking(?: and (?:financial services|insurance))?|financial services"
+    r"|payments|insurance|healthcare|retail|e-?commerce|telecom|logistics|manufacturing|education|fintech|automotive|energy"
+    r"|travel|real estate|media)\b",
+    re.I,
+)
+
+
+def _best_work(exp: list[dict]) -> list[str]:
+    """The one or two strongest achievements, as sentences: a percentage or money outcome first, then a count."""
+    lines = [b for e in exp for b in achievement_lines(e)]
+    money = re.compile(r"%|₹|\$|\b(crore|lakh|million|cost|revenue|saving)", re.I)
+    ranked = sorted((b for b in lines if re.search(r"\d", b)), key=lambda b: not money.search(b))
+    polished = (improve_bullet(b).rstrip(".") for b in ranked)
+    short = [b for b in dict.fromkeys(polished) if len(b.split()) <= 30 and not PLACEHOLDER.search(b)]
+    if len(short) > 1 and len(f"{short[0]} {short[1]}".split()) <= 30 and " and " not in short[0]:
+        return [f"{short[0]} and {lower_first(short[1])}."]
+    return [f"{b}." for b in short[:2]]
+
+
 def improve_summary(data: dict) -> str:
-    """A summary of 35–110 words: a long one is condensed in the person's own words; a short or missing one is
-    written from the resume's facts. It writes English only, so a resume in another language keeps its own."""
+    """A summary of 35–110 words: one that already fits is the person's own words, tidied; a long one is condensed;
+    a short or missing one is written from the resume's facts. It writes English only, so a resume in another
+    language keeps its own.
+    """
     current = plain(data.get("summary")).strip()
     if not is_english(_resume_prose(data)):
         return current
+    if SUMMARY_MIN <= len(current.split()) <= SUMMARY_MAX:
+        return _polish(current)
     if len(current.split()) > SUMMARY_MAX:
         condensed = _condense(current)
         if len(condensed.split()) >= SUMMARY_MIN:
@@ -445,8 +526,13 @@ def mentioned_skills(data: dict) -> list[str]:
     return [n for n in dict.fromkeys(found) if n.lower() not in have_lower]
 
 
+MIN_ROLE_SKILLS = 3
+
+
 def suggest_skills(data: dict) -> list[str]:
-    """Skills the resume already shows but doesn't list first, then skills common to the roles it matches."""
+    """Skills the resume already shows but doesn't list first, then skills common to the roles it clearly matches: three
+    or more skills in common, and a second role only when it fits nearly as well (a Java developer isn't asked for
+    C#)."""
     have_lower = {s.lower() for s in lines_of(data.get("skills"))}
     out: list[str] = []
 
@@ -456,9 +542,11 @@ def suggest_skills(data: dict) -> list[str]:
 
     for name in mentioned_skills(data):
         add(name)
-    for role in match_roles(data, top=2):
-        for skill in role["missing"]:
-            add(skill)
+    roles = match_roles(data, top=2)
+    for role in roles:
+        if len(role["matched"]) >= MIN_ROLE_SKILLS and role["pct"] >= 0.8 * roles[0]["pct"]:
+            for skill in role["missing"]:
+                add(skill)
     return out[:12]
 
 
@@ -507,11 +595,12 @@ SECTION_RE = {
     r"|employment( history| details)?|work history|career history|internships?",
     "education": r"education(al)?( details| background| qualifications?)?|academics?"
     r"|(academic|educational) (qualifications?|background|details|profile)|qualifications?|scholastic profile",
-    "skills": r"((technical|key|core|it|professional|software)\s+)?skills( set| summary)?|skill ?set"
+    "skills": r"((technical|key|core|top|it|professional|software)\s+)?skills( set| summary)?|skill ?set"
     r"|(core )?competencies|technologies|tech stack|technical (expertise|proficiency|summary)|areas of expertise"
     r"|tools( (and|&) technologies)?",
     "projects": r"((key|academic|personal|major|notable|selected|professional|client|other|side|college|mini|live"
-    r"|significant)\s+)?projects?( details| undertaken| handled| experience| summary| profile| work)?",
+    r"|significant|current|present|ongoing|recent|latest|previous|past)\s+)?"
+    r"projects?( details| undertaken| handled| experience| summary| profile| work)?",
     "certifications": r"certifications?( (and|&) (trainings?|courses))?|licenses?( (and|&) certifications?)?|courses"
     r"|trainings?( (and|&) certifications?)?",
     "languages": r"languages( known)?",
@@ -733,7 +822,7 @@ def _new_project(name: str = "") -> dict:
 
 # "Label: value" lines in project and job blocks, by the field they fill.
 _LABELS = {
-    "name": r"project( name| title)?|title",
+    "name": r"((current|present|ongoing|recent|latest|previous) )?project( name| title)?|title",
     "org": r"(end )?client( name)?|customer|organi[sz]ation|company( name)?|employer",
     "role": r"role|designation|position",
     "dates": r"duration|period|dates?|tenure|timeline",
@@ -794,7 +883,7 @@ def _field_into(p: dict, kind: str, label: str, value: str) -> None:
     elif kind == "dates":
         _dates_into(p, value)
     elif kind == "skills":
-        p["skills"] += [s.strip(" .") for s in re.split(r"[,;]", value) if s.strip(" .")]
+        p["skills"] += [s.strip().rstrip(".") for s in re.split(r"[,;]", value) if s.strip(" .")]
     elif kind == "desc":
         _add_desc(p, value)
     elif kind == "duties":
@@ -834,6 +923,10 @@ def _title_into(p: dict, text: str) -> None:
         _dates_into(p, text)
         a, b = found[3]
         text = re.sub(r"\(\s*\)|\[\s*\]", "", text[:a] + text[b:]).strip(" ,|–-")
+    for m in re.finditer(r"\(([^()]{3,80})\)", text):  # "Billing Portal (Client: Acme)"
+        if lab := _label(m.group(1)):
+            _field_into(p, *lab)
+            text = text.replace(m.group(0), " ").strip(" ,|–-")
     head, *more = [s for s in re.split(r"\s+[|•·]\s+|\s+[–—-]\s+", text) if s.strip(" ,")] or [""]
     if (m := re.match(r"^([^:]{2,60}?):\s+(.+)$", head)) and len(m.group(1).split()) <= 6:
         head = m.group(1)
@@ -888,6 +981,11 @@ def _parse_projects(lines: list[str], titles: bool = True) -> list[dict]:
                 _field_into(cur, kind, label, value)
         elif cur is not None and _is_date_line(line):
             _dates_into(cur, line)
+        elif cur is not None and cur["name"] and not _has_body(cur) and not marked and find_range(line):
+            # "Freshworks | Apr 2024 - Present" under the project's title
+            _dates_into(cur, line)
+            for seg in re.split(r"\s+[|•·–—-]\s+", _range_text(line)):
+                _piece_into(cur, seg)
         elif (
             not marked
             and titles
@@ -912,19 +1010,60 @@ def _parse_projects(lines: list[str], titles: bool = True) -> list[dict]:
     return projects
 
 
+def _names_employer(lines: list[str], j: int, opens: bool) -> bool:
+    """A short capitalised line opening a role's heading ("Paytm" over "Senior Engineer"): the first line (opens), or
+    the one after the previous role's text, so a line of that role's own heading is never taken."""
+    words = lines[j].split()
+    above = "" if opens else lines[j - 1]
+    opens = opens or bool(_LIST_MARK.match(above)) or above.endswith(".") or len(above.split()) > 6 or _is_place(above)
+    return opens and len(words) <= 5 and all(w[0].isupper() or w[0].isdigit() or w in ("&", "of", "and") for w in words)
+
+
+# "Working as Test Engineer in Zoho from Aug 2020 to till date", "Worked with TCS as Developer from 2016 to 2020".
+_JOB_OPEN = r"^(?:(?:i\s+)?(?:am|was|have been)\s+)?(?:currently\s+|presently\s+)?(?:working|worked|employed|served)\s+"
+_JOB_SENTENCES = [
+    re.compile(_JOB_OPEN + r"as\s+(?:an?\s+|the\s+)?(?P<role>.{3,60}?)\s+(?:at|with)\s+(?P<company>.{2,80})$", re.I),
+    re.compile(_JOB_OPEN + r"as\s+(?:an?\s+|the\s+)?(?P<role>.{3,60}?)\s+(?:in|for)\s+(?P<company>.{2,80})$", re.I),
+    re.compile(_JOB_OPEN + r"(?:at|with|in|for)\s+(?P<company>.{2,80}?)\s+as\s+(?:an?\s+)?(?P<role>.{3,60})$", re.I),
+]
+
+
+def _job_line(line: str) -> str:
+    """A job written as a sentence, as the heading line it stands for: "Test Engineer at Zoho (Aug 2020 to till
+    date)". Any other line is returned as it is."""
+    text = _LIST_MARK.sub("", line)
+    found = find_range(text)
+    if not found:
+        return line
+    a, b = found[3]
+    rest = re.sub(r"\s*\(?\b(?:from|since|during|between)?\s*$", "", text[:a], flags=re.I).strip(" ,.(")
+    for rx in _JOB_SENTENCES:
+        if (m := rx.match(rest)) and not text[b:].strip(" ).,;"):
+            return f"{m['role']} at {m['company']} ({text[a:b].strip()})"
+    return line
+
+
+# How long a job lasted, printed beside its dates: "(3 years 2 months)", "· 2 yrs 9 mos".
+_LENGTH = re.compile(
+    r"[(·\s]*\b\d{1,2}\+?\s*(?:years?|yrs?|months?|mos?)(?:\s+\d{1,2}\s*(?:months?|mos?))?\b[)\s]*$", re.I
+)
+
+
 def _range_text(line: str) -> str:
     """A dated heading line without its dates: "Developer at Acme (2019 - Present)" -> "Developer at Acme"."""
     found = find_range(line)
     if not found:
         return line
     a, b = found[3]
-    return re.sub(r"[()\[\]]", " ", line[:a] + " " + line[b:]).strip(" |,–-:")
+    rest = re.sub(r"[()\[\]]", " ", line[:a] + " " + _LENGTH.sub("", line[b:]))
+    return rest.strip(" |,–-:·")
 
 
 def _parse_experience(lines: list[str], us_order: bool = False) -> tuple[list[dict], list[dict]]:
     """Roles and the projects listed under them. A role is anchored on its date range; its title, company and place
     come from that line and the heading lines just above it (or the one just below), in any order. "Project #1:" and
     "Client:" blocks under a role become projects."""
+    lines = [_job_line(x) for x in lines if not _LENGTH.fullmatch(x)]
     labels = [_label(x) for x in lines]
     anchors = [
         i
@@ -938,14 +1077,22 @@ def _parse_experience(lines: list[str], us_order: bool = False) -> tuple[list[di
     heads: dict[int, list[int]] = {}
     claimed: set[int] = set()
     last = -1
+    complete = True  # whether the role above already has its company, so the line after its dates is the next one's
     for a in anchors:
         text = _range_text(lines[a])
         fields = _head_fields([text]) if text else {"role": "", "company": ""}
         back: list[int] = []
         j = a - 1
-        while j > last and len(back) < 2 and not (fields["role"] and fields["company"]) and _header_like(lines[j]):
+        while j > last and not (fields["role"] and fields["company"]) and _header_like(lines[j]):
+            # Two heading lines at most, not counting a place on its own line ("Engineer" / "Wipro" / "Pune" / dates).
+            if sum(not _is_place(lines[k]) for k in back) >= 2:
+                break
             # The line right above a dates-only line is its heading; any other must name a title, company or place.
-            if (text or back) and not _entity_like(lines[j]):
+            if (
+                (text or back)
+                and not _entity_like(lines[j])
+                and not (fields["role"] and _names_employer(lines, j, j == 0 or (j - 1 == last and complete)))
+            ):
                 break
             back.insert(0, j)
             fields = _head_fields([lines[k] for k in back] + [text])
@@ -953,6 +1100,7 @@ def _parse_experience(lines: list[str], us_order: bool = False) -> tuple[list[di
         heads[a] = back
         claimed.update(back)
         last = a
+        complete = bool(fields["role"] and fields["company"])
     for a in anchors:
         fields = _head_fields([lines[k] for k in heads[a]] + [_range_text(lines[a])])
         nxt = a + 1
@@ -964,6 +1112,18 @@ def _parse_experience(lines: list[str], us_order: bool = False) -> tuple[list[di
             and nxt not in anchors
             and _header_like(lines[nxt])
             and (_entity_like(lines[nxt]) or len(lines[nxt].split()) <= 5)
+        ):
+            heads[a].append(nxt)
+            claimed.add(nxt)
+            nxt += 1
+        # The job's place on its own line under the dates.
+        if (
+            (fields["role"] or fields["company"])
+            and not fields.get("location")
+            and nxt < len(lines)
+            and nxt not in claimed
+            and nxt not in anchors
+            and _is_place(lines[nxt])
         ):
             heads[a].append(nxt)
             claimed.add(nxt)
@@ -998,7 +1158,7 @@ def _parse_experience(lines: list[str], us_order: bool = False) -> tuple[list[di
             role = _new_role(fields["role"], fields["company"], start, end, cur)
             role["location"] = fields["location"]
             roles.append(role)
-        elif lab and (lab[0] == "name" and lab[1].startswith("project") or (lab[0] == "org" and block is None)):
+        elif lab and (lab[0] == "name" and "project" in lab[1] or (lab[0] == "org" and block is None)):
             if lab[0] == "org" and lab[1].startswith(("company", "employer")):
                 if not roles or roles[-1]["company"]:
                     roles.append(_new_role(""))
@@ -1027,6 +1187,89 @@ def _parse_experience(lines: list[str], us_order: bool = False) -> tuple[list[di
             roles.append(_new_role(ln))
     flush()
     return roles, projects
+
+
+_DEGREE = re.compile(
+    r"\b(?:b\.?\s?tech|m\.?\s?tech|b\.?\s?e|m\.?\s?e|b\.?\s?sc|m\.?\s?sc|b\.?\s?com|m\.?\s?com|b\.?\s?a|m\.?\s?a|b\.?\s?s"
+    r"|m\.?\s?s|bca|mca|bba|mba|pgdm|ph\.?\s?d|bachelor\w*|master\w*|diploma|doctorate|associate degree|hsc|sslc|cbse"
+    r"|higher secondary|high school diploma|secondary school certificate|class (?:x|xii|10|12)|(?:10|12)th|a[- ]levels?"
+    r"|gcses?)(?![\w])",
+    re.I,
+)
+_SCHOOL = re.compile(
+    r"\b(?:university|college|institute|school of|academy|polytechnic|vidyalaya|vidyapeeth|iit|iim|nit|iiit|bits"
+    r"|matriculation|public school|higher secondary school|high school|universit\w+|hochschule)\b",
+    re.I,
+)
+_SCORE = re.compile(
+    r"[\s,(|–-]*(?:\b(?:with|scored|secured|aggregate|grade|score|percentage|marks)\s*(?:of|[:–-])?\s*)?"
+    r"(?P<score>\b[cs]?gpa\s*(?:of|[:–-])?\s*\d{1,2}(?:\.\d{1,2})?(?:\s*/\s*\d{1,2}(?:\.0)?)?"
+    r"|\b\d{1,2}(?:\.\d{1,2})?(?:\s*/\s*\d{1,2}(?:\.0)?)?\s*[cs]?gpa\b|\b\d{2}(?:\.\d{1,2})?\s*(?:%|percent\b))[)\s]*",
+    re.I,
+)
+_PASSED = re.compile(r"\s*\b(?:year of passing|passed out|graduated|batch)\b\s*(?:in|[:–-])?\s*$", re.I)
+_EDU_YEARS = re.compile(r"\(?(?:19|20)\d{2}\)?(?:年(?:\d{1,2}月)?)?\s*(?:-|–|to)?\s*")
+
+
+def _parse_education(lines: list[str], us_order: bool = False) -> list[dict]:
+    """Courses from their lines, on one line ("B.E. CSE, Anna University, 2016, 8.1 CGPA") or stacked (degree, school,
+    years, score each on their own line), with the degree or the school first."""
+    out: list[dict] = []
+    for raw in lines:
+        ln = _LIST_MARK.sub("", raw).strip()
+        score = ""
+        if m := _SCORE.search(ln):
+            score = re.sub(r"^([cs]?gpa)\s*(?:of|[:–-])\s*", r"\1 ", m["score"].strip(), flags=re.I)
+            ln = (ln[: m.start()] + " , " + ln[m.end() :]).strip(" ,|–-")
+        years = re.findall(r"(?:19|20)\d{2}", ln)
+        start, end = (years[0] if len(years) > 1 else ""), (years[-1] if years else "")
+        found = find_range(ln, us_order)
+        if found:
+            start, end = found[0], found[1]
+            ln = ln[: found[3][0]] + ln[found[3][1] :]
+        clean = re.sub(r"\(\s*\)|(?:\s*,){2,}", ",", _EDU_YEARS.sub("", ln)).strip(" ,|–-()")
+        clean = _PASSED.sub("", clean)
+        clean = re.sub(r"[\s,·]+(?:in|with)?\s*$", "", clean)
+        parts = [p.strip(" ,") for p in re.split(r"\s*(?:,|\||–| - | at | from )\s*", clean, maxsplit=1)]
+        degree, school = parts[0], (parts[1] if len(parts) > 1 else "")
+        if out and out[-1]["school"] and not out[-1]["degree"] and _DEGREE.search(degree) and not _SCHOOL.search(clean):
+            degree, school = clean, ""  # under its school: "Bachelor of Technology - BTech, Computer Science"
+        if _SCHOOL.search(degree) and not _DEGREE.search(degree) and (not school or _DEGREE.search(school)):
+            degree, school = school, degree
+        last = out[-1] if out else None
+        stacked = last is not None and (
+            not clean  # only dates or a score
+            or (not (degree and last["degree"]) and not (school and last["school"]) and not (end and last["end"]))
+            or (not last["school"] and not end and not _DEGREE.search(clean))
+        )
+        if stacked:
+            if clean and degree and last["degree"]:
+                degree, school = "", clean
+            updates = {"degree": degree, "school": school, "start": start, "end": end, "score": score}
+            last.update({k: v for k, v in updates.items() if v and not last[k]})
+        elif last is None or years or _DEGREE.search(clean):
+            out.append({"degree": degree, "school": school, "start": start, "end": end, "score": score})
+        elif score and not last["score"]:
+            last["score"] = score
+    return out
+
+
+# A group's name in a skills list: "Languages: Java, Python", "Cloud & DevOps - AWS".
+_SKILL_GROUP = re.compile(r"^[A-Za-z][A-Za-z &/+.\-]{1,40}?(?:\s*:\s*|\s+[–-]\s+(?=[^,]+,))(?=\S)")
+
+
+def _listed_skills(lines: list[str]) -> list[str]:
+    text = " , ".join(_SKILL_GROUP.sub("", _LIST_MARK.sub("", ln)) for ln in lines)
+    return [s.strip(" •-*·") for s in re.split(r"[,;|•·\n()]", text) if 1 < len(s.strip(" •-*·")) <= 40]
+
+
+def _named_in(skill: str, text: str) -> bool:
+    """Whether resume text names a skill. One letter ("R", "C") is too often an initial, and a short name is also a
+    word ("Go"), so those need the skills list or their own capitals."""
+    if len(skill) == 1:
+        return False
+    flags = 0 if len(skill) <= 3 else re.I
+    return bool(re.search(r"(?<![A-Za-z])" + re.escape(skill) + r"(?![A-Za-z])", text, flags))
 
 
 PERSONAL_KEYS = ("name", "headline", "email", "phone", "location", "website", "linkedin", "github")
@@ -1086,11 +1329,35 @@ def links_into(personal: dict, links: list[str]) -> None:
             personal["github"] = personal.get("github") or m.group(0)
 
 
+# "LinkedIn: suresh-babu-99", or a bare "in/suresh-babu-99".
+_LINKEDIN_HANDLE = re.compile(
+    r"linked\s?in\s*(?:id|profile|url)?\s*[:\-–]\s*([\w\-%]{3,60})\s*$|(?:^|[\s|•·])in/([\w\-%]{3,60})\s*(?:$|[|•·])",
+    re.I | re.M,
+)
+
+
+def _compact(text: str) -> str:
+    return re.sub(r"[^a-z]", "", text.lower())
+
+
+def _name_line(lines: list[str], personal: dict) -> int | None:
+    """Where the name stands in a file that opens with its contact rail, as LinkedIn's "Save to PDF" does: the short
+    line matching the LinkedIn address or the email."""
+    known = [_compact(personal["linkedin"].rsplit("/", 1)[-1]), _compact(personal["email"].split("@")[0])]
+    for i, ln in enumerate(lines):
+        words = ln.split()
+        if 1 <= len(words) <= 5 and not re.search(r"[\d@/:]", ln) and not _section_of(ln):
+            first, whole = _compact(words[0]), _compact(ln)
+            if len(whole) >= 4 and any(whole in k or (len(words) > 1 and len(first) > 3 and k == first) for k in known):
+                return i
+    return None
+
+
 def parse_resume_text(text: str) -> dict:
     """Best-effort structure from resume text: contact details, sections by heading, roles by date ranges."""
     d = blank_data()
     lines = [ln.strip() for ln in text.replace("\r", "").split("\n")]
-    lines = [ln for ln in lines if ln]
+    lines = [ln for ln in lines if ln and not re.fullmatch(r"page \d+ of \d+", ln, re.I)]
     if not lines:
         return d
     p = d["personal"]
@@ -1098,13 +1365,17 @@ def parse_resume_text(text: str) -> dict:
         p["email"] = m.group(0)
     p["phone"] = find_phone(text)
     # A URL wrapped onto the next line ("linkedin.com/in/maya-lindqvist-examp" / "le") is joined back.
-    wrapped = r"(?-i:\n((?=[a-z\d\-%]*[a-z])[a-z\d\-%]{1,20})$)?"
+    wrapped = r"(?-i:\n((?=[a-z\d\-%]*[a-z])[a-z\d\-%]{1,20})(?: \(LinkedIn\))?$)?"
     if m := re.search(r"linkedin\.com/((?:in|pub)/[\w\-%]+)" + wrapped, text.replace("\r", ""), re.I | re.M):
-        p["linkedin"] = "linkedin.com/" + m.group(1) + (m.group(2) or "")
-    elif m := re.search(r"linked\s?in\s*(?:id|profile|url)?\s*[:\-–]\s*([\w\-%]{3,60})\s*$", text, re.I | re.M):
-        p["linkedin"] = "linkedin.com/in/" + m.group(1)
+        p["linkedin"] = ("linkedin.com/" + m.group(1) + (m.group(2) or "")).rstrip("-")
+    elif m := _LINKEDIN_HANDLE.search(text):
+        p["linkedin"] = "linkedin.com/in/" + (m.group(1) or m.group(2))
     if m := re.search(r"(?:https?://)?(?:www\.)?github\.com/[\w\-]+", text, re.I):
         p["github"] = re.sub(r"^https?://(www\.)?", "", m.group(0))
+    rail: list[str] = []
+    if _section_of(lines[0]) and (at := _name_line(lines, p)) is not None:
+        rail, lines = lines[:at], lines[at:]
+    exported = bool(rail) and "(LinkedIn)" in text
     first = re.split(r"\s+[|•·]\s+", lines[0])[0].strip()
     if len(first) <= 60 and "@" not in first and not re.search(r"\d{3}", first):
         p["name"] = first.title() if first.isupper() else first
@@ -1140,7 +1411,8 @@ def parse_resume_text(text: str) -> dict:
 
     sections: dict[str, list[str]] = {}
     current = None
-    for ln in lines[1:]:
+    # A line of its own ends the rail, so the name and headline below it don't join the rail's last list.
+    for ln in [*rail, "References", *lines[1:]] if rail else lines[1:]:
         key = _section_of(ln)
         if key == "skills" and current in ("projects", "experience") and _label(ln):
             key = None  # "Technologies:" inside a project is its label, not the skills heading
@@ -1155,26 +1427,13 @@ def parse_resume_text(text: str) -> dict:
     d["summary"] = " ".join(sections.get("summary", []))[:1200]
     bullet = _LIST_MARK
     d["experience"], job_projects = _parse_experience(sections.get("experience", []), month_first(text))
-    for ln in sections.get("education", []):
-        yrs = re.findall(r"(?:19|20)\d{2}", ln)
-        clean = re.sub(r"\(?(?:19|20)\d{2}\)?(?:年(?:\d{1,2}月)?)?\s*(?:-|–|to)?\s*", "", ln).strip(" ,|–-")
-        if yrs or not d["education"]:
-            parts = re.split(r"\s*(?:,|\||–| - | at )\s*", clean, maxsplit=1)
-            d["education"].append(
-                {
-                    "degree": parts[0],
-                    "school": parts[1] if len(parts) > 1 else "",
-                    "start": yrs[0] if len(yrs) > 1 else "",
-                    "end": yrs[-1] if yrs else "",
-                    "score": "",
-                }
-            )
-        elif d["education"] and not d["education"][-1]["school"]:
-            d["education"][-1]["school"] = clean
-    skills_text = " , ".join(sections.get("skills", []))
-    skills = [s.strip(" •-*·") for s in re.split(r"[,;|•·\n]", skills_text) if 1 < len(s.strip(" •-*·")) <= 40]
-    found = [s for s in SKILL_DICT if re.search(r"(?<![A-Za-z])" + re.escape(s) + r"(?![A-Za-z])", text, re.I)]
-    d["skills"] = list(dict.fromkeys(skills + found))[:30]
+    d["education"] = _parse_education(sections.get("education", []), month_first(text))
+    skills = _listed_skills(sections.get("skills", []))
+    found = [k for k in SKILL_DICT if _named_in(k, text)]
+    first_spelling: dict[str, str] = {}
+    for skill in skills + found:
+        first_spelling.setdefault(skill.lower(), skill)
+    d["skills"] = list(first_spelling.values())[:30]
     seen: set[str] = set()
     for project in _parse_projects(sections.get("projects", [])) + job_projects:
         key = project["name"].lower()
@@ -1182,6 +1441,9 @@ def parse_resume_text(text: str) -> dict:
             continue
         seen.add(key)
         d["projects"].append(project)
+    if exported:  # LinkedIn prints the company once above all the roles held there
+        for above, role in zip(d["experience"], d["experience"][1:], strict=False):
+            role["company"] = role["company"] or above["company"]
     for ln in sections.get("certifications", []):
         yr = re.search(r"(?:19|20)\d{2}", ln)
         name = re.sub(r"\(?(?:19|20)\d{2}\)?", "", ln).strip(" ,|–-")

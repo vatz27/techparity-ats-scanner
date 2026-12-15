@@ -222,9 +222,9 @@ export default function Openings() {
             <p className="mb-3 text-sm text-muted" role="status">
               {jobs.length} open {jobs.length === 1 ? "job" : "jobs"}
               {suggestedFrom !== null
-                ? ` match the technologies Tech Search found in your resume "${suggestedFrom}"${country ? ` in ${country}` : ""}`
+                ? ` ${jobs.length === 1 ? "matches" : "match"} the technologies Tech Search found in your resume "${suggestedFrom}"${country ? ` in ${country}` : ""}`
                 : filtered
-                  ? " match your search"
+                  ? ` ${jobs.length === 1 ? "matches" : "match"} your search`
                   : ""}
               {jobs.every((j) => j.match === null) && (
                 <>
