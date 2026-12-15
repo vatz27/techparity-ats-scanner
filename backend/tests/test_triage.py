@@ -61,8 +61,8 @@ class TestTriageScan:
         assert result["why"].startswith("Apply now:")
         assert result["must_total"] >= 2 and result["missing_must"] == []
         expected = {
-            "total": 6.9,
-            "relevant": 6.9,
+            "total": 7.0,
+            "relevant": 7.0,
             "required": 3,
             "verdict": "exceeds",
             "short_by": 0,

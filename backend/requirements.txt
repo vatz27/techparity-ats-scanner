@@ -9,6 +9,8 @@ PyJWT==2.15.1
 python-multipart==0.0.34
 pdfplumber==0.11.11
 python-docx==1.2.0
+# Right-to-left text (Arabic, Hebrew) back into reading order after a PDF gives it as drawn.
+python-bidi==0.6.12
 anthropic==2.12.0
 python-dotenv==1.2.4
 fastembed==0.9.1

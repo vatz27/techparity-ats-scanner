@@ -7,10 +7,13 @@ from pydantic_core import PydanticCustomError
 from app.config import settings
 from app.db import as_utc
 from app.engine.edits import MAX_EDITS, MAX_INSERT_CHARS, MAX_LINE_CHARS
+from app.models import MAX_DB_ID
 
 # Every time the API sends or takes is UTC with an explicit offset: a time without one is read as local time by the
 # browser. Database times are already UTC (app.db.UTCDateTime); an input with another offset is converted.
 UtcDatetime = Annotated[datetime, AfterValidator(as_utc)]
+# A row id in a request body, form or query. Ids in the path are checked by app.request_text.known_ids.
+DbId = Annotated[int, Field(ge=1, le=MAX_DB_ID)]
 
 
 def _one_line(text: str) -> str:
@@ -207,7 +210,7 @@ class AuditIn(BaseModel):
     file_check: FileCheck | None = None
     # The saved resume this text comes from. Without it a job seeker's text is saved as a resume (or matched to the
     # saved one with the same text), so the scan appears in the Application Hub.
-    resume_id: int | None = None
+    resume_id: DbId | None = None
 
 
 class TriageIn(BaseModel):
@@ -216,7 +219,7 @@ class TriageIn(BaseModel):
     jd_text: LongText
     title: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] | None = None
     resume_text: LongText | None = None
-    audit_id: int | None = None
+    audit_id: DbId | None = None
     version_label: Annotated[str, StringConstraints(max_length=16)] | None = None
 
     @model_validator(mode="after")
@@ -310,8 +313,8 @@ class AuditOut(BaseModel):
     versions: list[VersionOut]
     answers: list[AnswerOut] = []
     resume_id: int | None = None
-    # After a report edit or Auto-Merge: whether it also reached the linked saved resume. False: some of it couldn't
-    # be placed there, so the saved resume wasn't updated for it. None: no linked resume, or not an edit.
+    # After a report edit: whether it also reached the linked saved resume. False: some of it couldn't be placed
+    # there, so the saved resume wasn't updated for it. None: no linked resume, or not an edit (Auto-Merge included).
     resume_updated: bool | None = None
     # A rescan that would repeat the latest version says so here instead of making a new version.
     notice: str | None = None

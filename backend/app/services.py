@@ -8,13 +8,13 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.engine import ats
-from app.engine.assess import keyword_pattern
+from app.engine.assess import keyword_pattern, rows_from_bullets
 from app.engine.cover_letter import cover_letter
 from app.engine.edits import StaleEdit, apply_edits
 from app.engine.gain import gains
 from app.engine.health import resume_health
 from app.engine.lift import lift_plan
-from app.engine.merge import auto_merge
+from app.engine.merge import auto_merge, merged_lines, split_merged
 from app.engine.skills_line import answered_terms, appends_terms
 from app.models import Audit, AuditVersion, Resume, SkillAnswer, User, utcnow
 from app.scanner import effective_engine, run_scan
@@ -22,7 +22,7 @@ from app.schemas import AnswerOut, AuditOut, AuditSummary, VersionOut, VersionSu
 from app.studio.catalog import completeness
 from app.studio.readiness import ats as readiness
 from app.studio.rules import parse_resume_text
-from app.studio.text import add_skills, apply_line_edits, plain_data, render_text
+from app.studio.text import apply_line_edits, plain_data, render_text
 
 
 def version_summary(version: AuditVersion) -> VersionSummary:
@@ -88,11 +88,6 @@ def audit_out(audit: Audit, resume_updated: bool | None = None, notice: str | No
     )
 
 
-def _rows_from_bullets(bullets: list[dict]) -> list[dict]:
-    """The scan rows back from the report bullets (they keep every field the scoring reads)."""
-    return [{**b, "status": b["ai_status"], "label": b["terms"][0]["name"]} for b in bullets]
-
-
 def _with_health(metrics: dict, audit: Audit, jd_text: str, resume_text: str, file_check: dict | None) -> dict:
     """Resume health next to the scores. For requirement-based engines its job-title and readable-format checks
     are part of the ATS view, so the overall, the Check-in gain estimates and Path to 85% are re-scored with it.
@@ -107,7 +102,7 @@ def _with_health(metrics: dict, audit: Audit, jd_text: str, resume_text: str, fi
             metrics["stack_parity"], full["score"], metrics["domain"]["cap"], metrics.get("evidence_cap")
         )
         metrics = {**metrics, "ats": full, "overall": overall, "views": {**metrics["views"], "ats": full["score"]}}
-        rows, fit, cap = _rows_from_bullets(metrics["bullets"]), metrics["domain"]["fit"], metrics.get("evidence_cap")
+        rows, fit, cap = rows_from_bullets(metrics["bullets"]), metrics["domain"]["fit"], metrics.get("evidence_cap")
         if "gaps" in metrics:
             metrics["gaps"] = gains(rows, fit, cap, health)
         if "lift" in metrics:
@@ -181,13 +176,14 @@ def add_scan_version(db: Session, audit: Audit, jd_text: str, resume_text: str, 
     return version
 
 
-def merge_missing(db: Session, audit: Audit) -> tuple[list[str], bool | None]:
-    """The added names, and whether they also reached the linked saved resume (None: no linked resume)."""
+def merge_missing(db: Session, audit: Audit) -> list[str]:
+    """Saves the merged text as the next version and returns the added names. The linked saved resume is left as it is:
+    these are the job's words, not yet the user's claims, and that resume is what employers receive."""
     latest = audit.latest
     declined = frozenset(a.requirement_id for a in audit.answers if a.answer == "no")
     resume_text, added = auto_merge(latest.resume_text, latest.metrics["missing"], declined)
     add_resume_version(db, audit, resume_text, f"Auto-Merge: added {_plural(len(added), 'keyword')}")
-    return added, _sync_resume(db, audit, lambda data: [] if add_skills(data, added) else added)
+    return added
 
 
 def _plural(count: int, word: str) -> str:
@@ -303,8 +299,13 @@ def apply_resume_edits(db: Session, audit: Audit, edits: list[dict], source: str
     # A Check-in's skills-line edits belong to its bullets, so the note counts one per requirement.
     note = _NOTES[source](len({e["requirement_id"] for e in edits}) if source == "checkin" else len(edits))
     changes = [{**edit, "source": source} for edit in edits]
+    # Auto-Merge's keyword block was never in the saved resume, so an edit inside it has nothing to change there.
+    block = merged_lines(audit.latest.resume_text.splitlines())
+    own = [edit for edit in edits if edit["line"] not in block]
     version = add_resume_version(db, audit, resume_text, note, changes=changes)
-    return version, _sync_resume(db, audit, lambda data: apply_line_edits(data, *_line_changes(edits)))
+    if not own:
+        return version, None
+    return version, _sync_resume(db, audit, lambda data: apply_line_edits(data, *_line_changes(own)))
 
 
 def _line_changes(edits: list[dict]) -> tuple[list[tuple[str, str]], list[tuple[str, list[str]]]]:
@@ -387,7 +388,7 @@ def adopt_resume(db: Session, owner: User, resume_text: str, source: str) -> Res
     found = _resume_with_text(db, owner, resume_text)
     if found is not None:
         return found
-    data = parse_resume_text(resume_text)
+    data = parse_resume_text(split_merged(resume_text)[0])  # Auto-Merge's keywords are not the user's own skills
     personal = data["personal"]
     title = " - ".join(x for x in (personal["name"], personal["headline"]) if x)
     now = utcnow()

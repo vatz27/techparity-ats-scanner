@@ -324,6 +324,23 @@ def _gaps(jd_terms: list[dict], seniority_score: int) -> list[dict]:
     return sorted(out, key=lambda gap: -gap["gain_overall"])
 
 
+def credit_listed(metrics: dict, keywords: str) -> dict:
+    """assess.credit_listed for this engine: the keywords of an Auto-Merge block raise the keyword share only."""
+    hits, total = find_terms(keywords), metrics["jd_term_count"]
+    missing = [{**t, "listed": True, "mergeable": False} if t["id"] in hits else t for t in metrics["missing"]]
+    found = len(metrics["matched"]) + sum("listed" in t for t in missing)
+    exactness = round(100 * found / total) if total else 0
+    trust = min(1, total / MIN_CONFIDENT_TERMS)  # the same shrink _overall applies to a barely readable JD
+    gained = OVERALL_WEIGHTS["keyword_exactness"] * (exactness - metrics["keyword_exactness"]) * trust
+    return {
+        **metrics,
+        "overall": round(metrics["overall"] + gained),
+        "keyword_exactness": exactness,
+        "missing": missing,
+        "views": {**metrics["views"], "ats": exactness},
+    }
+
+
 def scan(jd_text: str, resume_text: str) -> dict:
     started = time.perf_counter()
     resume_hits = find_terms(resume_text)

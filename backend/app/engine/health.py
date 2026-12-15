@@ -13,6 +13,7 @@ import re
 import zipfile
 from collections import Counter
 
+from app.engine.semantic.languages import unread_language
 from app.engine.semantic.parse import WORK_SECTIONS, parse_resume, resume_sections
 from app.parsing import TEXT_BOXES, column_gutter, file_kind
 
@@ -34,8 +35,10 @@ GUTTER_MIN_LINES = 8
 EDGE_LINES = 2
 # A "table" this share of the page wide and tall is a coloured background (a sidebar or band printed edge to edge).
 BACKGROUND_TABLE_SHARE = 0.9
+# Looking for tables compares every line on a page with every other: a page with more than this is artwork.
+MAX_TABLE_EDGES = 2000
 
-_EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+_EMAIL = re.compile(r"[\w.+-]{1,64}@[\w-]{1,253}\.[\w.-]+")
 _PHONE = re.compile(r"(?<![\d-])\+?\(?\d[\d ().-]{7,}\d(?![\d-])")
 MIN_PHONE_DIGITS, MAX_PHONE_DIGITS = 10, 15
 _PROFILE = re.compile(r"linkedin\.com|github\.com|gitlab\.com", re.I)
@@ -220,6 +223,8 @@ def _pages_check(pages: int | None) -> list[dict]:
 
 def _tables_on(page) -> int:
     """Tables of at least 2x2 cells, not counting page-sized backgrounds."""
+    if len(page.edges) > MAX_TABLE_EDGES:
+        return 0
     return sum(
         len(t.rows) >= 2
         and len(t.rows[0].cells) >= 2
@@ -440,6 +445,15 @@ def _dates_check(lines: list[str], sections: list[str], role_lines: set[int]) ->
         and len(line.split()) <= 12
     ]
     has_work = any(section in WORK_SECTIONS for section in sections)
+    if unread_language("\n".join(lines)):
+        return check(
+            "dates",
+            "parse",
+            "Dates",
+            "warn",
+            "This resume's language isn't supported yet, so its dates and years of experience can't be checked.",
+            "Upload an English version to have your years counted.",
+        )
     if has_work and not role_lines:
         return check(
             "dates",
@@ -458,6 +472,15 @@ def _dates_check(lines: list[str], sections: list[str], role_lines: set[int]) ->
             f"{_plural(len(unread), 'date')} not read as a role's dates, e.g. line {unread[0] + 1}: "
             f"'{lines[unread[0]].strip()[:60]}'.",
             "Write dates as 'Mon YYYY - Mon YYYY' or 'YYYY - Present' on the role's line.",
+        )
+    if not role_lines:
+        return check(
+            "dates",
+            "parse",
+            "Dates",
+            "warn",
+            "No dated roles were read, so years of experience can't be counted.",
+            "Put your roles under an 'Experience' heading, each with a date range, e.g. 'Jan 2020 - Present'.",
         )
     return check("dates", "parse", "Dates", "pass", f"{_plural(len(role_lines), 'dated role')} read.")
 

@@ -38,7 +38,7 @@ export function nextAction(cards: CheckinCard[], mergeableCount: number): NextAc
       kind: "merge",
       title: `Add ${mergeableCount} missing ${mergeableCount === 1 ? "keyword" : "keywords"}`,
       gain: null,
-      detail: "Appends the job's missing keywords and rescans. Remove any you haven't used before you send it.",
+      detail: "Lists the job's missing keywords for ATS filters and rescans. Recruiters credit them once a role shows them, so remove any you haven't used.",
     };
   }
   return null;

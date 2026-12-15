@@ -509,10 +509,20 @@ const scenarios = {
   // Profile: change the target role, save, and see it after a reload.
   async j() {
     const page = await signIn(SEEKER);
+    // The page refreshes the account when it opens. On a slow connection that answer arrives while the user types.
+    await page.route("**/api/auth/me", async (route) => {
+      if (route.request().method() === "GET") await new Promise((done) => setTimeout(done, 1000));
+      await route.continue();
+    });
+    const refreshed = page.waitForResponse((r) => r.url().endsWith("/api/auth/me") && r.request().method() === "GET");
     await page.getByRole("link", { name: "Profile and settings" }).click();
     await seeHeading(page, "My profile");
     const target = `Security Engineer ${RUN}`;
     await page.getByLabel("Target role").fill(target);
+    await refreshed;
+    await page.waitForTimeout(200);
+    check((await page.getByLabel("Target role").inputValue()) === target, "the account refresh wiped what the user typed");
+    await page.unroute("**/api/auth/me");
     await main(page).getByRole("button", { name: "Save details" }).click();
     await toast(page, /saved|updated/i);
     await page.reload();
@@ -640,6 +650,7 @@ const scenarios = {
     const admin = await signIn(ADMIN);
     await visit(admin, "/admin/users");
     const table = main(admin).getByRole("table", { name: "Accounts" });
+    await main(admin).getByLabel("Search name or email").fill(hirer.email);
     await table.getByText(hirer.email).waitFor();
     // This run's account: other accounts may have open requests too.
     await table.getByRole("row").filter({ hasText: hirer.email }).getByRole("link").filter({ hasText: "Employer request" }).click();

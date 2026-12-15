@@ -156,8 +156,9 @@ KB: tuple[Entry, ...] = (
     Entry(
         "Auto-Merge",
         ("what is auto merge", "add missing keywords automatically", "auto-merge"),
-        "Auto-Merge appends the missing keywords to your resume and re-scans as a new version. Only use it for skills "
-        "you really have: recruiters ask about every skill you list. Check-in is the better way to add real evidence.",
+        "Auto-Merge appends the missing keywords to this report's copy of your resume and saves a new version; "
+        "your saved resume doesn't change. Listed keywords raise the ATS view only: a must-have counts as met, and the "
+        "recruiter view rises, once a role shows you used it. Check-in adds that evidence.",
     ),
     Entry(
         "Credibility and Truth Guard",

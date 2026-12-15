@@ -38,16 +38,28 @@ def _bounded(pattern: str) -> re.Pattern:
     return re.compile(r"(?<![A-Za-z])" + re.escape(pattern) + r"(?![A-Za-z])", re.I)
 
 
+def _month_index(value: object, default_month: int) -> int | None:
+    """'2019-03' or '2019' as year * 12 + month."""
+    match = re.match(r"(\d{4})(?:-(\d{1,2}))?", str(value or ""))
+    return int(match[1]) * 12 + min(max(int(match[2] or default_month), 1), 12) if match else None
+
+
 def years_experience(data: dict) -> int:
-    starts = []
+    """Whole years worked: the roles' months from start to end, overlaps once. A role with no end is current."""
+    today = date.today()
+    now = today.year * 12 + today.month
+    spans = []
     for e in dicts(data.get("experience")):
-        match = re.match(r"(\d{4})(?:-(\d{1,2}))?", str(e.get("start") or ""))
-        if match:
-            month = min(max(int(match.group(2) or 1), 1), 12)
-            starts.append(date(int(match.group(1)), month, 1))
-    if not starts:
-        return 0
-    return max(0, (date.today() - min(starts)).days // 365)
+        start = _month_index(e.get("start"), 1)
+        if start is None:
+            continue
+        last = None if e.get("current") else _month_index(e.get("end"), 12)
+        spans.append((start, now if last is None else min(last + 1, now)))
+    months, covered = 0, 0
+    for start, end in sorted(spans):
+        months += max(0, end - max(start, covered))
+        covered = max(covered, end)
+    return months // 12
 
 
 def picked_levels(data: dict) -> list[str]:

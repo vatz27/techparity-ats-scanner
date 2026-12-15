@@ -718,6 +718,8 @@ def _assess_line(ctx: Context, req: JdRequirement) -> dict:
             if _denied(ctx, req):
                 return _downgrade(result, "The years are there, but the resume says it lacks part of this requirement.")
             return result
+        if not_assessed := ctx.experience.get("not_assessed"):
+            return _result("partial", None, not_assessed)
         if req.years == 0:
             return _result("met", None, "The job asks for no minimum experience (0 years and up).")
     if len(req.text.split()) <= _SHORT_LINE_WORDS:

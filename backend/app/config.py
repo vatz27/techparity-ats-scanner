@@ -54,6 +54,8 @@ class Settings:
     sso_attempts_per_minute: int = int(os.getenv("SSO_ATTEMPTS_PER_MINUTE", "20"))
     daily_scan_quota: int = int(os.getenv("DAILY_SCAN_QUOTA", "30"))
     daily_upload_quota: int = int(os.getenv("DAILY_UPLOAD_QUOTA", "40"))
+    # Files uploaded to the candidate pool (employer side), each file of a batch counted.
+    daily_talent_upload_quota: int = int(os.getenv("DAILY_TALENT_UPLOAD_QUOTA", "100"))
     # Apply-or-Skip Triage counts one per job description. There are no paid plans yet, so one limit for everyone.
     daily_triage_quota: int = int(os.getenv("DAILY_TRIAGE_QUOTA", "60"))
     # Talent Match (employer side): one match run per unit, resumes kept TALENT_RETENTION_DAYS, at most

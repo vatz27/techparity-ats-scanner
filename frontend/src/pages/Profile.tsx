@@ -283,7 +283,8 @@ function Welcome({ user }: { user: User }) {
 export default function Profile() {
   const { user, updateMe, refreshMe } = useAuth();
   const location = useLocation();
-  const [form, setForm] = useState<ProfileForm>({ name: "", target_role: "", phone_country_code: "", phone: "" });
+  // Only what the user changed, laid over the account: refreshing the account never wipes what they typed.
+  const [edits, setEdits] = useState<Partial<ProfileForm>>({});
   const [saving, setSaving] = useState(false);
   const welcome = new URLSearchParams(location.search).get("welcome") === "1";
 
@@ -291,11 +292,9 @@ export default function Profile() {
     void refreshMe();
   }, [refreshMe]);
 
-  useEffect(() => {
-    if (user) setForm(profileForm(user));
-  }, [user]);
-
   if (!user) return null;
+  const form: ProfileForm = { ...profileForm(user), ...edits };
+  const edit = (patch: Partial<ProfileForm>) => setEdits((e) => ({ ...e, ...patch }));
   if (welcome) return <Welcome user={user} />;
   const left = daysLeft(user);
 
@@ -309,6 +308,7 @@ export default function Profile() {
     setSaving(true);
     try {
       await updateMe(profilePayload(form));
+      setEdits({});
       toast.success("Profile saved");
     } catch (error) {
       toast.error(errorMessage(error));
@@ -377,14 +377,14 @@ export default function Profile() {
             <form className="grid gap-4 sm:grid-cols-2" onSubmit={save}>
               <div className="space-y-1.5">
                 <Label htmlFor="p-name">Full name</Label>
-                <Input id="p-name" required minLength={2} maxLength={120} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+                <Input id="p-name" required minLength={2} maxLength={120} value={form.name} onChange={(e) => edit({ name: e.target.value })} />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="p-role">Target role</Label>
-                <Input id="p-role" maxLength={160} value={form.target_role} onChange={(e) => setForm({ ...form, target_role: e.target.value })} />
+                <Input id="p-role" maxLength={160} value={form.target_role} onChange={(e) => edit({ target_role: e.target.value })} />
               </div>
               <EmailField id="p-email" email={user.email} />
-              <PhoneField id="p-phone" form={form} current={user.phone_country_code} onChange={(patch) => setForm({ ...form, ...patch })} />
+              <PhoneField id="p-phone" form={form} current={user.phone_country_code} onChange={edit} />
               <div className="flex flex-wrap items-center justify-between gap-3 sm:col-span-2">
                 <span className="text-sm text-muted">
                   {phoneText(user) && (

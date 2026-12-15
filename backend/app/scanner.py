@@ -7,9 +7,12 @@ from sqlalchemy.orm import Session
 from app.ai.claude import AIUnavailable
 from app.ai.scan import ai_scan
 from app.config import settings
+from app.engine import assess
+from app.engine import scan as rules
 from app.engine.cover_letter import MAX_TITLE_WORDS
 from app.engine.experience import experience_for_text
 from app.engine.health import jd_title
+from app.engine.merge import split_merged
 from app.engine.scan import scan as rules_scan
 from app.engine.semantic.engine import semantic_scan
 
@@ -57,7 +60,16 @@ def _with_title(metrics: dict, title: str) -> dict:
 
 
 def run_scan(db: Session | None, jd_text: str, resume_text: str, engine: str | None = None, title: str = "") -> dict:
-    metrics = _with_experience(_run_scan(db, jd_text, resume_text, engine), jd_text, resume_text)
+    """Scans the resume without the keyword block Auto-Merge adds, then credits that block in the ATS view only."""
+    own, keywords = split_merged(resume_text)
+    metrics = _with_experience(_run_scan(db, jd_text, own, engine), jd_text, own)
+    if keywords:
+        requirement_based = "ats" in metrics
+        metrics = (
+            assess.credit_listed(metrics, resume_text, keywords)
+            if requirement_based
+            else rules.credit_listed(metrics, keywords)
+        )
     return _with_title(metrics, title)
 
 

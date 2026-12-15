@@ -34,6 +34,8 @@ export interface UploadResult {
   error?: string;
   id?: number;
   updated?: boolean;
+  /** Added although this person in the pool has the same email: a possible duplicate. */
+  same_email_as?: string | null;
 }
 
 export interface UploadOut {

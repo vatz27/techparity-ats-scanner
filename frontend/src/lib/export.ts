@@ -74,6 +74,7 @@ function healthHtml(m: Metrics, e: (value: string) => string): string {
 
 function termLine(term: JdTerm): string {
   if (term.status === "implicit") return term.via_term ? `${term.name} (via ${term.via_term})` : term.name;
+  if (term.listed) return `${term.name} (listed, no proof in a role)`;
   if (term.via_alias) return `${term.name} (as "${term.found_as}")`;
   return term.name;
 }
@@ -154,7 +155,7 @@ export function buildTxtReport(audit: Audit, version: AuditVersion): string {
     ...m.implicit.map((t) => `  ~ ${termLine(t)}`),
     "",
     `MISSING (${m.missing.length})`,
-    ...m.missing.map((t) => `  - ${t.name}`),
+    ...m.missing.map((t) => `  - ${termLine(t)}`),
     "",
     "REQUIREMENT BREAKDOWN",
     ...m.bullets.flatMap((b, i) => [

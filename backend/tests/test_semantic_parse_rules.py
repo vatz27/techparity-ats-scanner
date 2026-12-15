@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from app.engine.semantic.dates import find_ranges
 from app.engine.semantic.parse import (
-    _date_spans,
     _heading,
     parse_jd,
     parse_resume,
@@ -165,13 +165,12 @@ class TestYears:
         ],
     )
     def test_month_year_formats(self, line, months):
-        ((start, end),) = _date_spans(line, TODAY)
-        assert end - start == months
+        (found,) = find_ranges(line, TODAY)
+        assert found.end - found.start == months
 
-    @pytest.mark.parametrize("line", ["May 15, 2020 - June 30, 2022", "for 21 - 23 people"])
-    def test_days_and_counts_are_not_two_digit_years(self, line):
-        assert all(end <= TODAY.year * 12 + TODAY.month for _, end in _date_spans(line, TODAY))
-        assert "2030" not in str(_date_spans(line, TODAY))
+    @pytest.mark.parametrize(("line", "years"), [("May 15, 2020 - June 30, 2022", [2022]), ("for 21 - 23 people", [])])
+    def test_days_and_counts_are_not_two_digit_years(self, line, years):
+        assert [found.end_year for found in find_ranges(line, TODAY)] == years
 
     def test_career_break_is_not_a_job(self):
         cv = parse_resume(
@@ -179,7 +178,7 @@ class TestYears:
             TODAY,
         )
         assert [role.kind for role in cv.roles] == ["job", "break"]
-        assert cv.years == pytest.approx(2.9, abs=0.05)
+        assert cv.years == pytest.approx(3.0)
 
 
 class TestResumeLayout:
@@ -195,7 +194,7 @@ class TestResumeLayout:
         cv = parse_resume("EM\nElena Marchetti\nLead Frontend Engineer\nSKILLS\nReact", TODAY)
         assert cv.units[:2] == ["Elena Marchetti", "Lead Frontend Engineer"]
 
-    @pytest.mark.parametrize(("name", "years"), [("atlas_left_sidebar_mono.pdf", 11.7), ("monolith_serif.pdf", 9.2)])
+    @pytest.mark.parametrize(("name", "years"), [("atlas_left_sidebar_mono.pdf", 11.8), ("monolith_serif.pdf", 9.2)])
     def test_decorated_template_years_leave_out_education(self, name, years):
         cv = parse_resume(extract_text(name, (FIXTURES / name).read_bytes()), TODAY)
         assert cv.years == pytest.approx(years, abs=0.1)

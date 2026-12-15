@@ -351,13 +351,3 @@ def apply_line_edits(data: dict, replaced: list[tuple[str, str]], inserted: list
     missed = [anchor for anchor, texts in inserted if not _insert_after(data, anchor, texts)]
     missed += [old for old, new in replaced if not (_replace_field(data, old, new) or _replace_in_list(data, old, new))]
     return missed
-
-
-def add_skills(data: dict, names: list[str]) -> bool:
-    """Adds skill names (Auto-Merge) to the resume's skills list, skipping ones already there."""
-    skills = data.get("skills")
-    if not isinstance(skills, list):
-        return False
-    have = {_item_key(str(s)) for s in skills}
-    skills += [name for name in dict.fromkeys(names) if _item_key(name) not in have]
-    return True

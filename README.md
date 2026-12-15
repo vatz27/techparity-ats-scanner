@@ -156,7 +156,8 @@ Fallback order: Claude → local semantic → rules. The report says which engin
 6. Scores use the same code as the Claude engine (`app/engine/assess.py`).
 7. Truth Guard flags what a recruiter would question: a skill named only in the skills list or summary, a keyword
    used more than 5 times, 3+ lines copied from the JD, and Auto-Merge's block. A resume with no role or project
-   at all is capped at 50; no other flag changes the score.
+   at all is capped at 50; no other flag changes the score. The block itself counts in the ATS view only: its keywords
+   stay missing requirements until a role shows them, and Auto-Merge never changes the saved resume.
 8. Parity Bridge suggests rewording an equivalent's line, e.g. `Managed OpenShift (comparable to Kubernetes) clusters`,
    only when a Tech KB parity link or a shared specific O\*NET category backs it, never for matches by meaning.
    Accepting one replaces just that line and rescans. The eval checks that every bridge has that backing.
@@ -322,6 +323,7 @@ cd frontend && npm run typecheck && npm test && npm run build
 | `GOOGLE_DISCOVERY_URL` | Google's | Tests only: another OpenID provider's discovery document. Refused in production |
 | `DAILY_SCAN_QUOTA` | `30` | per user per UTC day: new audits, rescans, Auto-Merge and edits |
 | `DAILY_UPLOAD_QUOTA` | `40` | per user per UTC day |
+| `DAILY_TALENT_UPLOAD_QUOTA` | `100` | files uploaded to the candidate pool, per employer per UTC day |
 | `DAILY_TRIAGE_QUOTA` | `60` | per user per UTC day, one per job description |
 | `MAX_VERSIONS_PER_AUDIT` | `50` | then the API asks you to start a new audit |
 | `AI_CACHE_MAX_AGE_DAYS` | `30` | the daily cleanup deletes cached Claude results older than this |

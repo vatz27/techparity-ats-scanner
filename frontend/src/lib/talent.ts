@@ -1,5 +1,14 @@
 /** Talent Match helpers (employer side). Pure functions only, so they are easy to test. */
-import type { CandidateStatus, JdSuggestion, MatchCandidate } from "./talentTypes";
+import type { CandidateStatus, JdSuggestion, MatchCandidate, UploadResult } from "./talentTypes";
+
+/** What happened to one uploaded file. People can share an email (an agency's), so a possible duplicate
+ * is only pointed out, by name unless blind mode hides names. */
+export function uploadNote(r: UploadResult, blind = false): string {
+  if (!r.ok) return r.error ?? "not added";
+  if (r.updated) return "updated (same name and email)";
+  if (!r.same_email_as) return "added";
+  return `added, but ${blind ? "another candidate" : r.same_email_as} has the same email: check it isn't a duplicate`;
+}
 
 // ---------- Employer labels (fairness: never "Skip" or "Reject") ----------
 

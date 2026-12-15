@@ -9,13 +9,14 @@ from app import limits
 from app.db import SessionLocal
 from app.engine.semantic.parse import parse_jd
 from app.models import HiringJob, JobApplication, TalentResume, User, utcnow
+from app.routers import openings
 from app.seed import DEMO_ADMIN_EMAIL
 from app.studio import hiring, mailer
 from app.studio.text import html_to_text
 from tests.conftest import headers_for
+from tests.test_resumes import DATA, employer_only
 from tests.test_resumes import create as create_resume
-from tests.test_resumes import employer_only
-from tests.test_talent import make_recruiter, user_id
+from tests.test_talent import make_recruiter, pool, txt, upload, user_id
 
 JD_HTML = (
     "<p><b>About us</b></p><p>We're a fast-growing fintech.</p><p><b>Responsibilities</b></p>"
@@ -480,6 +481,28 @@ class TestEmployerFlowFixes:
         assert client.get("/api/hiring/jobs", headers=headers).status_code == 200
         assert client.get(base, headers=headers).status_code == 200
 
+    def test_expired_trial_cannot_publish_by_editing(self, client, admin_headers):
+        """LOGIC-5: an edit that leaves the job showing to job seekers is publishing; taking it down never is."""
+        headers = employer_only(client, admin_headers)
+        live, draft = new_job(client, headers), new_job(client, headers, status="Draft")
+        stale = new_job(client, headers, expiry_date="2026-01-01")
+        with SessionLocal() as db:
+            db.scalar(select(User).where(User.email == "emp@example.com")).expiry_date = utcnow() - timedelta(days=1)
+            db.commit()
+
+        def patch(job, **body) -> int:
+            return client.patch(f"/api/hiring/jobs/{job['id']}", json=body, headers=headers).status_code
+
+        assert patch(live, role="Another Role", jd_html=JD_HTML) == 402
+        assert patch(draft, status="Open") == 402
+        assert patch(stale, expiry_date=None) == 402
+        saved = {j["id"]: (j["role"], j["status"]) for j in client.get("/api/hiring/jobs", headers=headers).json()}
+        assert saved[live["id"]] == (JOB["role"], "Open") and saved[draft["id"]][1] == "Draft"
+        assert patch(draft, role="Edited Draft") == 200
+        assert patch(live, posted=False) == 200
+        assert patch(live, posted=True) == 402
+        assert patch(live, status="Completed") == 200
+
     def test_enhance_does_not_repeat_a_replacement(self, client, admin_headers):
         html = "<p>Requirements</p><p>Young rockstar ninja developer with 5 years of Java and Spring Boot.</p>"
         body = {"role": "Java Developer", "jd_html": html}
@@ -649,6 +672,13 @@ def apply_to(client, headers, job_id: int, resume_id: int):
     return client.post(f"/api/openings/{job_id}/apply", json={"resume_id": resume_id}, headers=headers)
 
 
+def new_seeker(client, admin_headers) -> dict:
+    """Nia New (nia@example.com), who has no resumes yet."""
+    body = {"name": "Nia New", "email": "nia@example.com"}
+    assert client.post("/api/admin/users", json=body, headers=admin_headers).status_code == 201
+    return headers_for("nia@example.com")
+
+
 class TestOpeningsVisibility:
     def test_only_open_posted_unexpired_jobs_show(self, client, admin_headers, user_headers):
         shown = [
@@ -688,6 +718,21 @@ class TestOpeningsVisibility:
             f"/api/admin/users/{user_id('emp@example.com')}", json=body, headers=admin_headers
         ).is_success
         assert theirs["id"] not in opening_ids(client, user_headers)
+
+    def test_a_revoked_employers_jobs_close(self, client, admin_headers, user_headers):
+        """LOGIC-4: nobody can read applications to an employer who lost employer access."""
+        job = posted_job(client, employer_only(client, admin_headers))
+        late = posted_job(client, headers_for("emp@example.com"))
+        resume = create_resume(client, user_headers)
+        assert apply_to(client, user_headers, job["id"], resume["id"]).status_code == 201
+        body = {"is_recruiter": False, "is_job_seeker": True}
+        revoked = client.patch(f"/api/admin/users/{user_id('emp@example.com')}", json=body, headers=admin_headers)
+        assert revoked.status_code == 200, revoked.text
+        assert not {job["id"], late["id"]} & opening_ids(client, user_headers)
+        assert client.get(f"/api/openings/{late['id']}", headers=user_headers).status_code == 404
+        assert apply_to(client, user_headers, late["id"], resume["id"]).status_code == 404
+        [mine] = client.get("/api/openings/applications", headers=user_headers).json()
+        assert mine["job_status"] == "Closed"
 
     def test_search_and_location(self, client, admin_headers, user_headers):
         elixir = posted_job(
@@ -821,31 +866,91 @@ class TestApplying:
         assert apply_to(client, user_headers, job["id"], 999_999).status_code == 404
         assert apply_to(client, user_headers, 999_999, theirs["id"]).status_code == 404
 
-    def test_someone_already_in_the_pool_keeps_their_row_and_later_status(self, client, admin_headers, user_headers):
+    def test_applying_never_touches_a_row_the_applicant_did_not_create(self, client, admin_headers, user_headers):
+        """DATA-1: the email on a resume is whatever the seeker typed, so it identifies nobody. Even the same name and
+        email (here the uploaded Pat Lee) leaves the employer's own row, status and notes alone."""
+        victim = upload(client, admin_headers, txt(name="pat.txt", text="Pat Lee\npat@example.com\nOriginal CV text"))
+        victim_id = victim.json()["results"][0]["id"]
+        keep = {"status": "interviewing", "notes": "Great call"}
+        client.patch(f"/api/talent/pool/{victim_id}", json=keep, headers=admin_headers)
         job = posted_job(client, admin_headers)
-        now = utcnow()
+        fake = {**DATA, "personal": {**DATA["personal"], "name": "Mallory Fake"}}
+        for resume in (create_resume(client, user_headers, data=fake), create_resume(client, user_headers)):
+            job = posted_job(client, admin_headers)
+            assert apply_to(client, user_headers, job["id"], resume["id"]).status_code == 201
+        rows = [r for r in pool(client, admin_headers)["resumes"] if r["email"] == "pat@example.com"]
+        before = next(r for r in rows if r["id"] == victim_id)
+        assert (before["name"], before["file_name"], before["status"], before["notes"]) == (
+            "Pat Lee",
+            "pat.txt",
+            "interviewing",
+            "Great call",
+        )
         with SessionLocal() as db:
-            existing = TalentResume(
-                owner_id=user_id(DEMO_ADMIN_EMAIL),
-                name="P. Lee",
-                email="pat@example.com",
-                file_name="pat.txt",
-                origin="Referral",
-                resume_text="old",
-                status="shortlisted",
-                consent_at=now,
-                created_at=now,
-                expires_at=now + timedelta(days=1),
-            )
-            db.add(existing)
-            db.commit()
-            existing_id = existing.id
+            assert db.get(TalentResume, victim_id).resume_text.endswith("Original CV text")
+        [applicant] = [r for r in rows if r["id"] != victim_id]  # both applications are one person: one row
+        assert (applicant["origin"], applicant["status"], applicant["notes"]) == ("Applicant", "applied", "")
+
+    def test_two_seekers_with_one_email_are_two_candidates(self, client, admin_headers, user_headers):
+        nia = new_seeker(client, admin_headers)
+        job = posted_job(client, admin_headers)
+        for headers in (user_headers, nia):
+            assert apply_to(client, headers, job["id"], create_resume(client, headers)["id"]).status_code == 201
+        rows = [r for r in pool(client, admin_headers)["resumes"] if r["job_id"] == job["id"]]
+        assert len(rows) == 2 and {r["email"] for r in rows} == {"pat@example.com"}
+
+    def test_applying_again_refreshes_the_seekers_own_row(self, client, admin_headers, user_headers):
+        first, second = posted_job(client, admin_headers), posted_job(client, admin_headers)
+        assert apply_to(client, user_headers, first["id"], create_resume(client, user_headers)["id"]).status_code == 201
+        [row] = [r for r in pool(client, admin_headers)["resumes"] if r["origin"] == "Applicant"]
+        client.patch(f"/api/talent/pool/{row['id']}", json={"status": "shortlisted"}, headers=admin_headers)
+        # Another resume with another email and name is still the same seeker.
+        personal = {**DATA["personal"], "name": "Patricia Lee", "email": "patricia@example.com"}
+        resume = create_resume(client, user_headers, data={**DATA, "personal": personal})
+        assert apply_to(client, user_headers, second["id"], resume["id"]).status_code == 201
+        [again] = [r for r in pool(client, admin_headers)["resumes"] if r["origin"] == "Applicant"]
+        assert (again["id"], again["name"], again["email"]) == (row["id"], "Patricia Lee", "patricia@example.com")
+        assert (again["status"], again["job_id"]) == ("shortlisted", first["id"])
+        counts = {j["id"]: j["applicants"] for j in client.get("/api/hiring/jobs", headers=admin_headers).json()}
+        assert (counts[first["id"]], counts[second["id"]]) == (1, 1)
+
+    def test_a_contacted_person_who_applies_keeps_one_row(self, client, admin_headers, user_headers):
         resume = create_resume(client, user_headers)
+        client.patch(f"/api/resumes/{resume['id']}", json={"open_to_employers": True}, headers=user_headers)
+        job = posted_job(client, admin_headers)
+        mail = {"key": f"platform:{resume['id']}", "subject": "Hello", "body": "We have a role that fits you well."}
+        sent = client.post(f"/api/hiring/jobs/{job['id']}/email", json=mail, headers=admin_headers)
+        assert sent.status_code == 200, sent.text
         assert apply_to(client, user_headers, job["id"], resume["id"]).status_code == 201
+        [row] = [r for r in pool(client, admin_headers)["resumes"] if r["email"] == "pat@example.com"]
+        assert (row["id"], row["status"], row["origin"]) == (sent.json()["pool_id"], "applied", "Skora")
+
+    def test_losing_a_race_is_409_or_the_shared_row(self, client, admin_headers, user_headers, monkeypatch):
+        """DATA-5: another request of the same seeker commits between this one's checks and its insert."""
+        resume = create_resume(client, user_headers)
+        same, other = posted_job(client, admin_headers), posted_job(client, admin_headers)
+        real = openings._resume_name
+        waiting = [same["id"]]
+
+        def rival_first(data):  # called once this request has found no pool row of its own
+            if waiting:
+                with SessionLocal() as rival:
+                    me = rival.get(User, user_id("sarah@cyber.io"))
+                    openings._apply(rival, me, waiting.pop(), resume["id"])
+            return real(data)
+
+        monkeypatch.setattr(openings, "_resume_name", rival_first)
+        again = apply_to(client, user_headers, same["id"], resume["id"])
+        assert again.status_code == 409 and again.json()["detail"] == "You've already applied to this job"
+        with SessionLocal() as db:  # start again, this time racing an application to another job
+            db.query(JobApplication).delete()
+            db.query(TalentResume).filter_by(origin="Applicant").delete()
+            db.commit()
+        waiting.append(same["id"])
+        assert apply_to(client, user_headers, other["id"], resume["id"]).status_code == 201
         with SessionLocal() as db:
-            row = db.get(TalentResume, existing_id)
-            assert (row.status, row.job_id, row.origin, row.name) == ("shortlisted", job["id"], "Referral", "Pat Lee")
-            assert "Built Kafka consumers" in row.resume_text
+            assert db.query(JobApplication).count() == 2
+            assert db.query(TalentResume).filter_by(origin="Applicant").count() == 1
 
     def test_applications_have_a_daily_quota(self, client, admin_headers, user_headers, monkeypatch):
         monkeypatch.setattr(limits, "APPLICATIONS_DAILY_QUOTA", 1)
@@ -881,13 +986,28 @@ class TestApplying:
         assert ranked["overall"] == listed["match"]
 
     def test_no_resume_no_match(self, client, admin_headers):
-        body = {"name": "Nia New", "email": "nia@example.com"}
-        assert client.post("/api/admin/users", json=body, headers=admin_headers).status_code == 201
-        nia = headers_for("nia@example.com")
+        nia = new_seeker(client, admin_headers)
         job = posted_job(client, admin_headers)
         assert next(o for o in opening_list(client, nia) if o["id"] == job["id"])["match"] is None
         detail = client.get(f"/api/openings/{job['id']}", headers=nia).json()
         assert detail["match"] is None and detail["my_resumes"] == []
+
+
+class TestSharedEmails:
+    def test_a_seeker_cannot_hide_a_candidate_from_suggested_profiles(self, client, admin_headers):
+        """A seeker open to employers replaced the pool row with their email in Suggested profiles, whoever's it was."""
+        text = "Vera Victim\npat@example.com\nExperience\nBackend Engineer, Acme, 2019 - 2024\n- Built C# APIs"
+        victim = upload(client, admin_headers, txt(name="v.txt", text=text)).json()["results"][0]["id"]
+        twin_text = text.replace("Vera Victim", "Pat Lee")
+        twin = upload(client, admin_headers, txt(name="p.txt", text=twin_text)).json()["results"][0]["id"]
+        nia = new_seeker(client, admin_headers)
+        resume = create_resume(client, nia)
+        client.patch(f"/api/resumes/{resume['id']}", json={"open_to_employers": True}, headers=nia)
+        job = posted_job(client, admin_headers)
+        out = client.get(f"/api/hiring/jobs/{job['id']}/profiles", headers=admin_headers).json()["profiles"]
+        keys = {p["key"] for p in out}
+        assert {f"platform:{resume['id']}", f"pool:{victim}"} <= keys
+        assert f"pool:{twin}" not in keys  # the same name and email: one person, shown once
 
 
 class TestMyApplications:

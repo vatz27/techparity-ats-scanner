@@ -166,11 +166,12 @@ def test_after_resume_health_the_plan_starts_at_the_reported_overall():
     """services re-scores the plan with the job-title and format checks, so it starts at the overall shown on top."""
     from types import SimpleNamespace
 
-    from app.services import _rows_from_bullets, _with_health
+    from app.engine.assess import rows_from_bullets
+    from app.services import _with_health
 
     jd = "Site Reliability Engineer\nRequirements\n- Run production workloads on Kubernetes\n- Terraform\n- Helm"
     metrics = _with_health(semantic_scan(jd, RESUME), SimpleNamespace(versions=[], title="SRE"), jd, RESUME, None)
-    lift, rows = metrics["lift"], _rows_from_bullets(metrics["bullets"])
+    lift, rows = metrics["lift"], rows_from_bullets(metrics["bullets"])
     assert lift["start"] == metrics["overall"]
     fit, cap = metrics["domain"]["fit"], metrics["evidence_cap"]
     done = set()

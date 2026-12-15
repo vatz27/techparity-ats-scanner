@@ -22,9 +22,11 @@ from app.config import settings
 from app.db import DbSession
 from app.engine.experience import experience_summary
 from app.engine.verdict import missing_musts, requirement_label, verdict
-from app.limits import TalentMatchUser, TalentUser
-from app.models import HiringJob, TalentResume, User, clear_profile_stats, utcnow
+from app.limits import TalentMatchUser, TalentUser, take_talent_uploads
+from app.models import HiringJob, TalentResume, User, clear_profile_stats, lock_pool, same_name, utcnow
 from app.parsing import UnreadableFile, UnsupportedFile, extract_text
+from app.request_text import clean_text
+from app.schemas import DbId
 from app.security import RecruiterUser
 from app.studio import fit
 from app.studio import hiring as hiring_studio
@@ -47,6 +49,8 @@ router = APIRouter(prefix="/api/talent", tags=["talent"])
 
 MAX_FILES = 20
 SHORT_LABEL_WORDS = 6
+# A word of a name this long that is also in the email's domain marks a company ("BrightHire" @brighthire.example).
+MIN_COMPANY_WORD = 4
 MAX_WHY_NAMES = 3
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _NOT_A_NAME = re.compile(r"\b(resume|résumé|curriculum vitae|cv|profile|summary)\b", re.I)
@@ -75,8 +79,8 @@ def _get_resume(db: Session, owner: User, resume_id: int) -> TalentResume:
     return row
 
 
-def guess_name(text: str, file_name: str) -> str:
-    """The first short line that reads like a name ("Asha Rao", "Asha Rao | Platform Engineer"), else the file name."""
+def name_in(text: str) -> str | None:
+    """The first short line that reads like a name ("Asha Rao", "Asha Rao | Platform Engineer"), if there is one."""
     for raw in text.splitlines()[:5]:
         line = re.split(r"[|•·,]", raw)[0].strip(" -\t")
         words = line.split()
@@ -88,12 +92,41 @@ def guess_name(text: str, file_name: str) -> str:
             and not _NOT_A_NAME.search(line)
         ):
             return line
-    return Path(file_name).stem.replace("_", " ").replace("-", " ").strip()[:160] or "Candidate"
+    return None
+
+
+def guess_name(text: str, file_name: str) -> str:
+    """The name in the resume, else the file name."""
+    return name_in(text) or Path(file_name).stem.replace("_", " ").replace("-", " ").strip()[:160] or "Candidate"
 
 
 def guess_email(text: str) -> str | None:
     match = _EMAIL.search(text)
     return match.group(0).lower()[:255] if match else None
+
+
+def _same_person(row: TalentResume, name: str | None, email: str, text: str) -> bool:
+    """Whether an uploaded resume with this row's email is clearly the same person: the same text, or the same name
+    read from the resume (not from the file name), unless that "name" is the company the email belongs to."""
+    if row.resume_text == text:
+        return True
+    domain = email.partition("@")[2]
+    if name is None or any(len(w) >= MIN_COMPANY_WORD and w in domain for w in name.lower().split()):
+        return False
+    return same_name(row.name, name)
+
+
+def find_upload(db: Session, owner: User, text: str) -> tuple[TalentResume | None, TalentResume | None]:
+    """(the uploaded row this resume is a newer copy of, another row with its email that may be the same person).
+    A row linked to a Skora user is theirs to refresh, so an upload never replaces it."""
+    email = guess_email(text)
+    if not email:
+        return None, None
+    query = select(TalentResume).where(TalentResume.owner_id == owner.id, TalentResume.email == email)
+    rows = db.scalars(query.order_by(TalentResume.id)).all()
+    name = name_in(text)
+    same = next((r for r in rows if r.applicant_id is None and _same_person(r, name, email, text)), None)
+    return same, next((r for r in rows if r is not same), None)
 
 
 def total_years(text: str) -> float:
@@ -114,15 +147,12 @@ def total_years(text: str) -> float:
 
 
 def add_resume(db: Session, owner: User, *, file_name: str, origin: str, text: str) -> tuple[TalentResume, bool]:
-    """Adds one resume to the owner's pool, or updates theirs with the same email. Returns (row, updated)."""
+    """Adds one resume to the owner's pool, or updates the same person's uploaded one. Returns (row, updated)."""
     now = utcnow()
-    email = guess_email(text)
-    row = None
-    if email:
-        row = db.scalar(select(TalentResume).where(TalentResume.owner_id == owner.id, TalentResume.email == email))
+    row, _ = find_upload(db, owner, text)
     updated = row is not None
     if row is None:
-        row = TalentResume(owner_id=owner.id, email=email, status="new", notes="", created_at=now)
+        row = TalentResume(owner_id=owner.id, email=guess_email(text), status="new", notes="", created_at=now)
         db.add(row)
     row.name = guess_name(text, file_name)[:160]
     row.file_name = file_name[:255]
@@ -146,6 +176,21 @@ def _pool_out(rows: list[TalentResume]) -> PoolOut:
     )
 
 
+def _read_file(file: UploadFile) -> tuple[str, str, tuple[int, str] | None]:
+    """(file name, text, error) of one uploaded file; the error is its HTTP status and message."""
+    name = clean_text(file.filename or "resume")
+    data = file.file.read(settings.max_upload_bytes + 1)
+    if len(data) > settings.max_upload_bytes:
+        limit_mb = settings.max_upload_bytes // (1024 * 1024)
+        return name, "", (status.HTTP_413_CONTENT_TOO_LARGE, f"File is larger than {limit_mb} MB")
+    try:
+        return name, clean_text(extract_text(name, data))[: settings.max_text_chars], None
+    except UnsupportedFile as exc:
+        return name, "", (status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, str(exc))
+    except UnreadableFile as exc:
+        return name, "", (status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc))
+
+
 # ---------------------------------------------------------------- pool routes
 
 
@@ -161,10 +206,13 @@ def upload(
     files: Annotated[list[UploadFile], File()],
     origin: Annotated[str, Form(max_length=80)] = "",
     consent: Annotated[str, Form()] = "",
-    job_id: Annotated[int | None, Form()] = None,
+    job_id: Annotated[DbId | None, Form()] = None,
 ) -> UploadOut:
     """A plain def, so PDF and DOCX parsing runs in the threadpool. Per-file problems are reported in `results`;
     when no file at all could be added, the request fails with the first file's status (413, 415 or 422).
+
+    A resume updates an earlier upload only when it is clearly the same person (same email and name). Anyone else who
+    shares an email is added, and `same_email_as` names the person to compare them with.
 
     With `job_id` (uploading from a job's candidate page), new people are linked to that job; someone already linked
     to another job stays linked to it."""
@@ -178,35 +226,24 @@ def upload(
         )
     if len(files) > MAX_FILES:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"Upload at most {MAX_FILES} files at once")
-    origin = origin.strip() or "Upload"
+    take_talent_uploads(user, len(files))
+    origin = clean_text(origin).strip() or "Upload"
+    read = [_read_file(file) for file in files]  # the slow part, before the pool is locked
     _purge_expired(db)
+    lock_pool(db, user.id)
     pool_size = len(db.scalars(select(TalentResume.id).where(TalentResume.owner_id == user.id)).all())
     results: list[UploadResult] = []
     first_error: tuple[int, str] | None = None
     added = updated = 0
-    limit_mb = settings.max_upload_bytes // (1024 * 1024)
-    for file in files:
-        name = file.filename or "resume"
-        code, error = None, None
-        data = file.file.read(settings.max_upload_bytes + 1)
-        if len(data) > settings.max_upload_bytes:
-            code, error = status.HTTP_413_CONTENT_TOO_LARGE, f"File is larger than {limit_mb} MB"
-        else:
-            try:
-                text = extract_text(name, data)[: settings.max_text_chars]
-            except UnsupportedFile as exc:
-                code, error = status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, str(exc)
-            except UnreadableFile as exc:
-                code, error = status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)
-        if error is None:
-            email = guess_email(text)
-            exists = email and db.scalar(
-                select(TalentResume.id).where(TalentResume.owner_id == user.id, TalentResume.email == email)
-            )
-            if not exists and pool_size >= settings.talent_max_pool:
-                code = status.HTTP_422_UNPROCESSABLE_CONTENT
-                error = f"Your pool is full ({settings.talent_max_pool} resumes). Delete some to add more"
-        if error is not None:
+    for name, text, problem in read:
+        earlier = lookalike = None
+        if problem is None:
+            earlier, lookalike = find_upload(db, user, text)
+            if earlier is None and pool_size >= settings.talent_max_pool:
+                full = f"Your pool is full ({settings.talent_max_pool} resumes). Delete some to add more"
+                problem = (status.HTTP_422_UNPROCESSABLE_CONTENT, full)
+        if problem is not None:
+            code, error = problem
             results.append(UploadResult(file=name, ok=False, error=error))
             first_error = first_error or (code, f"{name}: {error}")
             continue
@@ -218,7 +255,8 @@ def upload(
         else:
             added += 1
             pool_size += 1
-        results.append(UploadResult(file=name, ok=True, id=row.id, updated=was_update))
+        same_email_as = lookalike.name if lookalike is not None and not was_update else None
+        results.append(UploadResult(file=name, ok=True, id=row.id, updated=was_update, same_email_as=same_email_as))
     db.commit()
     if not added and not updated and first_error:
         raise HTTPException(first_error[0], detail=first_error[1])

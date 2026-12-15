@@ -26,8 +26,8 @@ from app.hiring_schemas import (
     ReviewOut,
     TailoredIn,
 )
-from app.limits import HiringUser
-from app.models import HiringJob, JobApplication, TalentResume, User, utcnow
+from app.limits import HiringUser, hiring_access
+from app.models import HiringJob, JobApplication, TalentResume, User, lock_pool, pool_row_of, utcnow
 from app.security import EmployerUser
 from app.studio import fit, hiring, mailer
 from app.studio.fit import ResumeIndex
@@ -168,6 +168,8 @@ def show_job(job_id: int, user: EmployerUser, db: DbSession) -> HiringJobOut:
 
 @router.patch("/jobs/{job_id}", response_model=HiringJobOut)
 def update_job(job_id: int, body: HiringJobPatch, user: EmployerUser, db: DbSession) -> HiringJobOut:
+    """Without a live trial or membership an employer can still edit, unpost or close a job, but no change may leave
+    it showing to job seekers: that is publishing, as creating one is."""
     job = _get_job(db, user, job_id)
     changes = body.model_dump(exclude_unset=True)
     for field in ("role", "country", "status"):
@@ -184,6 +186,8 @@ def update_job(job_id: int, body: HiringJobPatch, user: EmployerUser, db: DbSess
             setattr(job, field, changes[field])
     if changes.get("jd_html") is not None:
         _set_jd(job, changes["jd_html"])
+    if job.shows_to_seekers(utcnow().date()):
+        hiring_access(user)
     job.updated_at = utcnow()
     db.commit()
     return _job_out(db, user, job)
@@ -289,13 +293,16 @@ def email(job_id: int, body: EmailIn, user: HiringUser, db: DbSession) -> EmailO
 
     row = profile.get("row")
     if row is None:
-        row = db.scalar(select(TalentResume).where(TalentResume.owner_id == user.id, TalentResume.email == to))
+        lock_pool(db, user.id)
+        pool = db.scalars(select(TalentResume).where(TalentResume.owner_id == user.id)).all()
+        row = pool_row_of(pool, profile["user"].id, to, profile["name"])
     now = utcnow()
     if row is None:
         resume = profile["resume"]
         resume_text = render_text(resume.data)
         row = TalentResume(
             owner_id=user.id,
+            applicant_id=profile["user"].id,
             name=profile["name"][:160],
             email=to,
             file_name=f"{resume.title} (Skora)"[:255],

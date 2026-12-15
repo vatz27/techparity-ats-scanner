@@ -222,6 +222,64 @@ class TestJobOpeningsMigration:
         assert rows(path, "PRAGMA foreign_key_check") == []
 
 
+class TestTalentApplicantMigration:
+    """0006: pool rows an application created are linked to their seeker; an email may repeat in a pool."""
+
+    def at_0005(self, tmp_path):
+        path = tmp_path / "talent.db"
+        migrate(path, "0005_employer_requests")
+        now = "'2026-12-01 09:00:00.000000'"
+        users = ", ".join(
+            f"({i}, 'U{i}', 'u{i}@example.com', 'user', 1, {now}, 0, {int(i == 1)}, {int(i != 1)})" for i in range(1, 5)
+        )
+        people = ", ".join(
+            f"({i}, 1, '{name}', {email}, 'f', '{origin}', 'cv {i}', 1.0, 'applied', 'n{i}', {now}, {now}, {now})"
+            for i, name, email, origin in (
+                (1, "Uploaded", "'up@example.com'", "Upload"),  # seeker 2 once applied over it
+                (2, "Two", "'two@example.com'", "Applicant"),  # seeker 2's own rows, an old and a newer one
+                (3, "Two again", "'two.b@example.com'", "Applicant"),
+                (4, "Shared", "'shared@example.com'", "Applicant"),  # seekers 3 and 4 typed the same email
+                (5, "No email", "NULL", "Applicant"),  # seeker 4
+                (6, "Orphan", "'gone@example.com'", "Applicant"),  # its job, so its application, was deleted
+            )
+        )
+        jobs = ", ".join(f"({i}, 1, 'Dev', 'India', 'Open', '', 'JD', 0, {now}, {now})" for i in range(1, 5))
+        links = ((1, 2, 1), (2, 2, 2), (3, 2, 3), (1, 3, 4), (2, 4, 4), (3, 4, 5))
+        applications = ", ".join(f"({job}, {seeker}, {row}, {now})" for job, seeker, row in links)
+        run_sql(
+            path,
+            "INSERT INTO users (id, name, email, role, is_active, created_at, is_member, recruiter_enabled,"
+            f" job_seeker_enabled) VALUES {users}",
+            "INSERT INTO hiring_jobs (id, owner_id, role, country, status, jd_html, jd_text, enhanced, created_at,"
+            f" updated_at) VALUES {jobs}",
+            "INSERT INTO talent_resumes (id, owner_id, name, email, file_name, origin, resume_text, total_years,"
+            f" status, notes, consent_at, created_at, expires_at) VALUES {people}",
+            f"INSERT INTO job_applications (job_id, user_id, talent_resume_id, created_at) VALUES {applications}",
+        )
+        return path
+
+    def test_upgrade_links_only_what_is_certain(self, tmp_path):
+        path = self.at_0005(tmp_path)
+        before = rows(path, "SELECT id, name, email, resume_text, notes FROM talent_resumes ORDER BY id")
+        migrate(path)
+        assert rows(path, "SELECT id, name, email, resume_text, notes FROM talent_resumes ORDER BY id") == before
+        linked = dict(rows(path, "SELECT id, applicant_id FROM talent_resumes"))
+        assert linked == {1: None, 2: None, 3: 2, 4: None, 5: 4, 6: None}
+        assert rows(path, "SELECT count(*) FROM job_applications") == [(6,)]
+        assert rows(path, "PRAGMA foreign_key_check") == []
+
+    def test_downgrade_keeps_every_row(self, tmp_path):
+        path = self.at_0005(tmp_path)
+        migrate(path)
+        run_sql(path, "UPDATE talent_resumes SET email = 'same@example.com' WHERE id IN (1, 3, 6)")
+        migrate(path, "0005_employer_requests", down=True)
+        kept = rows(path, "SELECT id, email FROM talent_resumes WHERE id IN (1, 3, 6) ORDER BY id")
+        assert kept == [(1, "same@example.com"), (3, None), (6, None)]
+        assert rows(path, "SELECT count(*) FROM talent_resumes") == [(6,)]
+        migrate(path)
+        assert schema_problem(create_engine(f"sqlite:///{path}")) is None
+
+
 class TestStartup:
     def test_refuses_a_database_behind_the_migrations(self, client):
         with engine.begin() as conn:

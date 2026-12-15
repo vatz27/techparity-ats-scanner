@@ -1,8 +1,8 @@
 """Job openings (job-seeker side): the jobs employers posted, each with the seeker's fit, and applying to one.
 
 A job shows only while it is Open, not past its expiry date, posted to job seekers ("Post to job seekers") and its
-employer's account is active; a seeker never sees their own jobs. The employer is never named beyond the company
-("Confidential company" when they hide it): no email, no user id.
+employer's account is active and still has employer access; a seeker never sees their own jobs. The employer is never
+named beyond the company ("Confidential company" when they hide it): no email, no user id.
 
 Applying copies the chosen Resume builder resume, as text, into the employer's candidate pool for that job (status
 "applied", origin "Applicant"); applying is the seeker's consent. One application per seeker and job: a second one
@@ -20,7 +20,17 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.db import DbSession
 from app.limits import ApplyUser
-from app.models import HiringJob, JobApplication, Resume, TalentResume, User, clear_profile_stats, utcnow
+from app.models import (
+    HiringJob,
+    JobApplication,
+    Resume,
+    Role,
+    TalentResume,
+    User,
+    clear_profile_stats,
+    lock_pool,
+    utcnow,
+)
 from app.opening_schemas import ApplicationOut, ApplyIn, OpeningDetail, OpeningOut, ResumeChoice
 from app.security import SeekerUser
 from app.studio import fit, hiring
@@ -40,6 +50,10 @@ BEFORE_APPLIED = ("new", "contacted")
 Term = Annotated[str, Query(max_length=80)]
 
 
+# The employer can still open the applications: an active account with employer access (User.is_recruiter in SQL).
+EMPLOYER_ACTIVE = and_(User.is_active.is_(True), or_(User.role == Role.ADMIN, User.recruiter_enabled.is_(True)))
+
+
 def _today() -> date:
     return utcnow().date()
 
@@ -49,7 +63,7 @@ def _visible(today: date) -> tuple[ColumnElement[bool], ...]:
         HiringJob.status == "Open",
         HiringJob.posted.is_(True),
         or_(HiringJob.expiry_date.is_(None), HiringJob.expiry_date >= today),
-        User.is_active.is_(True),
+        EMPLOYER_ACTIVE,
     )
 
 
@@ -211,7 +225,7 @@ def openings(
 def applications(user: SeekerUser, db: DbSession) -> list[ApplicationOut]:
     """The seeker's own applications, newest first, closed and expired jobs included."""
     query = (
-        select(JobApplication, HiringJob, User.name, User.is_active)
+        select(JobApplication, HiringJob, User.name, EMPLOYER_ACTIVE)
         .join(HiringJob, JobApplication.job_id == HiringJob.id)
         .join(User, HiringJob.owner_id == User.id)
         .where(JobApplication.user_id == user.id)
@@ -238,17 +252,16 @@ def _resume_name(data: dict) -> str:
 
 
 def _pool_row(db: Session, job: HiringJob, resume: Resume, now: datetime) -> TalentResume:
-    """The applicant in the employer's pool: a new row for this job, or their existing row (same resume email)
-    refreshed, which keeps the job it was first linked to and any status later than "applied"."""
+    """The applicant in the employer's pool: a new row for this job, or the row already linked to this seeker
+    refreshed, which keeps the job it was first linked to and any status later than "applied". Never a row found by
+    the email on the resume: the seeker types that, so it could be anyone's."""
     data = resume.data if isinstance(resume.data, dict) else {}
-    email = hiring.resume_email(resume)[:255] or None  # only the resume's own email, never the sign-in one
-    row = None
-    if email:
-        row = db.scalar(select(TalentResume).where(TalentResume.owner_id == job.owner_id, TalentResume.email == email))
+    mine = (TalentResume.owner_id == job.owner_id, TalentResume.applicant_id == resume.owner_id)
+    row = db.scalar(select(TalentResume).where(*mine))
     if row is None:
         row = TalentResume(
             owner_id=job.owner_id,
-            email=email,
+            applicant_id=resume.owner_id,
             origin=APPLICANT_ORIGIN,
             status="applied",
             notes="",
@@ -262,6 +275,7 @@ def _pool_row(db: Session, job: HiringJob, resume: Resume, now: datetime) -> Tal
         if row.status in BEFORE_APPLIED:
             row.status = "applied"
     row.name = _resume_name(data)[:160]
+    row.email = hiring.resume_email(resume)[:255] or None  # only the resume's own email, never the sign-in one
     row.file_name = f"{resume.title} (Skora)"[:255]
     row.resume_text = render_text(data)
     row.total_years = round(float(ResumeIndex(data).years), 1)
@@ -271,12 +285,12 @@ def _pool_row(db: Session, job: HiringJob, resume: Resume, now: datetime) -> Tal
     return row
 
 
-@router.post("/{opening_id}/apply", response_model=ApplicationOut, status_code=status.HTTP_201_CREATED)
-def apply(opening_id: int, body: ApplyIn, user: ApplyUser, db: DbSession) -> ApplicationOut:
+def _apply(db: Session, user: User, opening_id: int, resume_id: int) -> ApplicationOut:
     job, name = _get_visible(db, user, opening_id)
-    resume = db.get(Resume, body.resume_id)
+    resume = db.get(Resume, resume_id)
     if resume is None or resume.owner_id != user.id:  # another user's resume is reported as missing
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Resume not found")
+    lock_pool(db, job.owner_id)
     taken = select(JobApplication.id).where(JobApplication.job_id == job.id, JobApplication.user_id == user.id)
     if db.scalar(taken) is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="You've already applied to this job")
@@ -288,9 +302,16 @@ def apply(opening_id: int, body: ApplyIn, user: ApplyUser, db: DbSession) -> App
     db.add(application)
     # A new person in the employer's pool: Suggested profiles numbers are stale, as after any pool change.
     clear_profile_stats(db, {job.owner_id})
-    try:
-        db.commit()
-    except IntegrityError as exc:  # a second request for the same job got there first
-        db.rollback()
-        raise HTTPException(status.HTTP_409_CONFLICT, detail="You've already applied to this job") from exc
+    db.commit()
     return _application_out(application, job, name, True)
+
+
+@router.post("/{opening_id}/apply", response_model=ApplicationOut, status_code=status.HTTP_201_CREATED)
+def apply(opening_id: int, body: ApplyIn, user: ApplyUser, db: DbSession) -> ApplicationOut:
+    try:
+        return _apply(db, user, opening_id, body.resume_id)
+    except IntegrityError:
+        # Without row locks (SQLite) another request of the same seeker can get in first. It has committed by now, so
+        # the second try finds its rows: a 409 for the same job, the shared pool row for another one.
+        db.rollback()
+        return _apply(db, user, opening_id, body.resume_id)

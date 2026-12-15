@@ -118,10 +118,12 @@ const PAGE_SIZE = 10;
 type AccessKey = AdminUser["access"];
 const ACCESS_FILTERS = Object.keys(ACCESS_LABEL) as AccessKey[];
 
-/** Accounts matching the access filter ("" = all) and the search text (name or email). */
+/** Accounts matching the access filter ("" = all) and the search text (name or email), open employer requests first. */
 export function filterUsers(users: AdminUser[], accessFilter: string, query: string): AdminUser[] {
   const q = query.trim().toLowerCase();
-  return users.filter((u) => (!accessFilter || u.access === accessFilter) && (!q || `${u.name} ${u.email}`.toLowerCase().includes(q)));
+  return users
+    .filter((u) => (!accessFilter || u.access === accessFilter) && (!q || `${u.name} ${u.email}`.toLowerCase().includes(q)))
+    .sort((a, b) => Number(!!b.employer_request_pending) - Number(!!a.employer_request_pending));
 }
 
 /** " · 2 employer requests" when any are waiting, else "". */

@@ -94,7 +94,7 @@ class TestVersionSummary:
 
 class TestAutoMerge:
     def test_merge_saves_next_version_with_higher_score(self, client, admin_headers):
-        """AC-04: v1.2 -> v1.3, missing keywords appended, score goes up."""
+        """AC-04: v1.2 -> v1.3, missing keywords appended, score goes up (what that counts for: test_auto_merge.py)."""
         [seeded] = client.get("/api/audits", headers=admin_headers).json()
         response = client.post(f"/api/audits/{seeded['id']}/auto-merge", headers=admin_headers)
         assert response.status_code == 200
@@ -103,7 +103,7 @@ class TestAutoMerge:
         previous, latest = versions[-2], versions[-1]
         assert latest["label"] == "v1.3"
         assert body["added"] and all(name in latest["resume_text"] for name in body["added"])
-        assert latest["metrics"]["missing"] == []
+        assert all(term["listed"] for term in latest["metrics"]["missing"])
         assert latest["metrics"]["overall"] > previous["metrics"]["overall"]
 
     def test_earlier_versions_are_unchanged(self, client, admin_headers):

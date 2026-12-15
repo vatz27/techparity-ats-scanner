@@ -9,7 +9,8 @@
     per skill   a JD years line naming a term ("5+ years Java") is judged on the roles that name that term
 
 Gaps of six months or more are listed and never subtracted. With no dated roles a stated "8+ years of experience"
-is used (source "stated"), else nothing (source "none"). The result is `metrics["experience"]`.
+is used (source "stated"), else nothing (source "none"). A resume in a language the parser can't read has source
+"none" and the reason in `not_assessed`. The result is `metrics["experience"]`.
 """
 
 import math
@@ -17,6 +18,7 @@ import re
 from datetime import date
 
 from app.engine.scan import PARITY, find_terms
+from app.engine.semantic.languages import unread_language
 from app.engine.semantic.parse import (
     JdRequirement,
     ParsedJd,
@@ -25,6 +27,8 @@ from app.engine.semantic.parse import (
     jd_terms,
     parse_jd,
     parse_resume,
+    required_years,
+    role_span,
     stated_years,
     stems,
 )
@@ -47,6 +51,13 @@ _YEARS_FILLER = stems(
     "including hands-on professional industry field domain role roles environment total overall more than plus "
     "freshers fresher apply good end-to-end full-cycle"
 )
+# Words of a title that only set its level: "Senior Consultant" is a Consultant.
+_LEVEL_STEMS = stems("senior junior lead staff principal head chief")
+# Titles whose field isn't in their words.
+_TITLE_FIELDS = {"account executive": "sales", "business development": "sales"}
+# Who a title reports to: "Executive Assistant to the CEO" is an Executive Assistant, not a CEO.
+_REPORTS_TO = re.compile(r"\s+(?:reporting\s+)?to\s+", re.I)
+NOT_ASSESSED = "Years not assessed: this resume's language isn't supported yet, so its dates can't be read reliably."
 MIN_INITIALS = 3
 _LEVEL_WORDS = {"senior", "junior", "lead", "staff", "principal", "associate", "assistant", "head", "chief", "sr", "jr"}
 # Short field names in capitals ("HR", "QA", "SAP") or with a lower-case prefix ("iOS"), which stems drop.
@@ -80,12 +91,6 @@ def _merge(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
 
 def _years(spans: list[tuple[int, int]]) -> float:
     return sum(end - start for start, end in _merge(spans)) / 12
-
-
-def _span(role: Role) -> tuple[int, int] | None:
-    if role.start is None or role.end is None or role.end <= role.start:
-        return None
-    return role.start, role.end
 
 
 def verdict_for(need: float, have: float) -> tuple[str, float]:
@@ -143,7 +148,8 @@ def _field_words(text: str) -> set[str]:
     """Stems of a title's or years line's words, plus the short names of fields that stems leave out: "HR", "iOS",
     "QA", "UX", "SAP"."""
     short = {w.lower() for w in _SHORT_FIELD.findall(text) if w.upper() not in _NOT_A_FIELD}
-    return stems(text) | short
+    fields = {field for title, field in _TITLE_FIELDS.items() if title in text.lower()}
+    return stems(text) | short | fields
 
 
 def _initialism(title: str) -> str:
@@ -179,24 +185,51 @@ def _line_relevance(text: str, named: dict[int, set[str]]):
     return relevant
 
 
+def _not_assessed(needs: list[tuple[JdRequirement, str | None, int]]) -> dict:
+    """The block for a resume whose years can't be read: no number at all rather than a wrong one."""
+    return {
+        "total_years": 0.0,
+        "relevant_years": 0.0,
+        "internship_years": 0.0,
+        "source": "none",
+        "not_assessed": NOT_ASSESSED,
+        "stated_years": None,
+        "required_years": max((need for _, term_id, need in needs if term_id is None), default=None),
+        "verdict": None,
+        "short_by": 0.0,
+        "gaps": [],
+        "roles": [],
+        "lines": [],
+    }
+
+
 def experience_match(jd: ParsedJd, cv: ParsedResume, today: date | None = None) -> dict:
     """The years block for one JD and resume; see the module docstring."""
+    if unread_language(cv.text):
+        return _not_assessed(_needs(jd))
     today = today or date.today()
     now = today.year * 12 + today.month
     lines = cv.text.splitlines()
-    dated = [(role, span) for role in cv.roles if (span := _span(role))]
+    dated = [(role, span) for role in cv.roles if (span := role_span(role, today))]
     jobs = [(role, span) for role, span in dated if role.kind == "job"]
     interns = [(role, span) for role, span in dated if role.kind == "intern"]
 
     jd_terms = {t for t, hit in find_terms(jd.text).items() if hit.term.category != LEADERSHIP}
-    title_stems = _field_words(jd.title) - _GENERIC_TITLE
+    jd_job = _REPORTS_TO.split(jd.title)[0]
+    title_stems = _field_words(jd_job) - _GENERIC_TITLE
+    # "Executive Assistant", "Consultant": nothing but generic words, so a role is near when it has all of them.
+    generic_title = set() if title_stems else _field_words(jd_job) - _LEVEL_STEMS
     named = {role.line: role_terms(role, lines) for role, _ in dated}
 
     def near_jd(role: Role) -> bool:
         if not jd_terms and not title_stems:
             return True  # nothing to judge relevance by
+        role_job = _field_words(_REPORTS_TO.split(role.title)[0])
         return bool(
-            named[role.line] & jd_terms or _field_words(role.title) & title_stems or _same_title(jd.title, role.title)
+            named[role.line] & jd_terms
+            or _field_words(role.title) & title_stems
+            or (generic_title and generic_title <= role_job)
+            or _same_title(jd.title, role.title)
         )
 
     needs = _needs(jd)
@@ -223,7 +256,7 @@ def experience_match(jd: ParsedJd, cv: ParsedResume, today: date | None = None) 
     worked = _merge([s for _, s in [*jobs, *interns]])
     for (_, prev_end), (next_start, _) in zip(worked, worked[1:], strict=False):
         if next_start - prev_end >= MIN_GAP_MONTHS:
-            gaps.append({"from": _ym(prev_end, now), "to": _ym(next_start, now), "months": next_start - prev_end})
+            gaps.append({"from": _ym(prev_end - 1, now), "to": _ym(next_start, now), "months": next_start - prev_end})
 
     out_lines = []
     overall: list[int] = []
@@ -254,7 +287,7 @@ def experience_match(jd: ParsedJd, cv: ParsedResume, today: date | None = None) 
             # No dated roles: a stated "5 years of Java" is all there is.
             have = float(max((_stated(line) or 0 for line in lines if _mentioned(term_id, line)), default=0))
         equivalent = _round(_years(using + similar) - _years(using))
-        last = max((s[1] for s in using), default=None)
+        last = max((r.end for r, _ in jobs if term_id in named[r.line]), default=None)
         verdict, short_by = verdict_for(need, have)
         out_lines.append(
             {
@@ -289,7 +322,7 @@ def experience_match(jd: ParsedJd, cv: ParsedResume, today: date | None = None) 
                 "line": role.line,
                 "title": role.title,
                 "start": _ym(span[0], now + 1),
-                "end": _ym(span[1], now),
+                "end": _ym(role.end, now),
                 "kind": role.kind,
                 "relevant": role.kind == "job" and relevant(role),
             }
@@ -308,8 +341,8 @@ def experience_for_text(jd_text: str, resume_text: str, bullets: list[dict] | No
     for line in block["lines"]:
         for bullet in bullets or []:
             text = bullet.get("text", "")
-            years = re.search(rf"\b{line['required']}\s*\+?\s*(?:-|–|to|years?|yrs?)", text, re.I)
-            if years and (line["term"] is None or line["term"].lower() in text.lower()):
+            names_term = line["term"] is None or line["term"].lower() in text.lower()
+            if names_term and required_years(text) == line["required"]:
                 line["requirement_id"] = bullet.get("id", line["requirement_id"])
                 break
     return block

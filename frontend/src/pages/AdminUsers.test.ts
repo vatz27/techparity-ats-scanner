@@ -75,4 +75,9 @@ describe("filtering the accounts table", () => {
     expect(filterUsers([trial, admin], "", " CYBER ")).toEqual([trial]);
     expect(filterUsers([trial, admin], "member", "")).toEqual([]);
   });
+
+  it("puts accounts waiting for employer approval first", () => {
+    const waiting = { ...existing, id: 11, employer_request_pending: true } as AdminUser;
+    expect(filterUsers([existing as AdminUser, waiting], "", "")[0]).toBe(waiting);
+  });
 });

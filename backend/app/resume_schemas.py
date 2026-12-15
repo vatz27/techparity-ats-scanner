@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 from pydantic_core import PydanticCustomError
 
 from app.config import settings
-from app.schemas import CoverLetterClaim, UtcDatetime
+from app.schemas import CoverLetterClaim, DbId, UtcDatetime
 
 MAX_DATA_CHARS = 200_000
 ResumeSource = Literal["form", "upload", "paste", "linkedin", "sample", "copy"]
@@ -145,7 +145,7 @@ class CoverIn(_HasData):
     company: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = ""
     role: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = ""
     # With either, the letter is the evidence-based one the audit report makes (mode "evidence").
-    resume_id: int | None = None
+    resume_id: DbId | None = None
     jd: (
         Annotated[str, StringConstraints(strip_whitespace=True, min_length=30, max_length=settings.max_text_chars)]
         | None

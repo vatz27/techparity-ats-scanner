@@ -55,14 +55,15 @@ class DailyQuota:
         self._used: dict[int, int] = {}
         self._lock = threading.Lock()
 
-    def take(self, user_id: int, limit: int) -> bool:
+    def take(self, user_id: int, limit: int, count: int = 1) -> bool:
+        """Counts `count` uses, or none of them when they would go over the limit."""
         today = datetime.now(UTC).date().isoformat()
         with self._lock:
             if today != self._day:
                 self._day, self._used = today, {}
-            if self._used.get(user_id, 0) >= limit:
+            if self._used.get(user_id, 0) + count > limit:
                 return False
-            self._used[user_id] = self._used.get(user_id, 0) + 1
+            self._used[user_id] = self._used.get(user_id, 0) + count
             return True
 
     def reset(self) -> None:
@@ -74,6 +75,7 @@ sso_attempts = RateLimiter(window=60)
 help_questions = RateLimiter(window=60)
 scans = DailyQuota()
 uploads = DailyQuota()
+talent_uploads = DailyQuota()
 triage_scans = DailyQuota()
 talent_matches = DailyQuota()
 # Tech Search live web lookups. Small: the sources are shared and keyless, and answers are cached for a day anyway.
@@ -92,6 +94,7 @@ def reset_all() -> None:
         help_questions,
         scans,
         uploads,
+        talent_uploads,
         triage_scans,
         talent_matches,
         tech_insights,
@@ -173,6 +176,16 @@ def talent_access(user: RecruiterUser) -> User:
     """A recruiter with a live trial or membership: uploads, JD reviews and candidate details."""
     require_access(user)
     return user
+
+
+def take_talent_uploads(user: User, files: int) -> None:
+    """Counts every file of one upload to the candidate pool. All or nothing: a batch over the limit reads no file."""
+    if not talent_uploads.take(user.id, settings.daily_talent_upload_quota, files):
+        raise _too_many(
+            f"You can upload {settings.daily_talent_upload_quota} candidate resumes a day, and these "
+            f"{files} would go over that. The limit resets at midnight UTC",
+            _seconds_to_midnight_utc(),
+        )
 
 
 def talent_quota(user: RecruiterUser) -> User:

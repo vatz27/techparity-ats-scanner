@@ -59,10 +59,10 @@ def show(audit_id: int, user: SeekerUser, db: DbSession) -> AuditOut:
 def auto_merge(audit_id: int, user: ScanUser, db: DbSession) -> MergeOut:
     audit = get_visible_audit(db, user, audit_id)
     try:
-        added, resume_updated = merge_missing(db, audit)
+        added = merge_missing(db, audit)
     except NothingToMerge as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
-    return MergeOut(audit=audit_out(audit, resume_updated), added=added)
+    return MergeOut(audit=audit_out(audit), added=added)
 
 
 @router.post("/{audit_id}/edits", response_model=AuditOut)

@@ -17,6 +17,7 @@ from app.engine.cover_letter import cover_letter as evidence_letter
 from app.limits import require_access, scan_quota, upload_quota
 from app.models import Audit, Resume, User, utcnow
 from app.parsing import UnreadableFile, UnsupportedFile, extract_links, extract_text
+from app.request_text import clean_text
 from app.resume_schemas import (
     AnalyzeIn,
     CoverIn,
@@ -130,7 +131,7 @@ def import_upload(user: SeekerUser, file: Annotated[UploadFile, File()]) -> Impo
         limit_mb = settings.max_upload_bytes // (1024 * 1024)
         raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, detail=f"File is larger than {limit_mb} MB")
     try:
-        text = extract_text(file.filename or "resume", data)[: settings.max_text_chars]
+        text = clean_text(extract_text(file.filename or "resume", data))[: settings.max_text_chars]
     except UnsupportedFile as exc:
         raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail=str(exc)) from exc
     except UnreadableFile as exc:

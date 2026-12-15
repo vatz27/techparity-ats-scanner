@@ -6,17 +6,22 @@ time, a Word file in document order with its tables, text boxes, header and foot
 
 import io
 import logging
+import math
 import re
+import unicodedata
 import zipfile
+from collections import Counter
 from itertools import zip_longest
 from pathlib import Path
 
 import pdfplumber
+from bidi.algorithm import get_display
 from docx import Document
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 from lxml import etree
 from pdfminer.pdfdocument import PDFPasswordIncorrect
+from pdfminer.pdftypes import PDFStream, dict_value, resolve1, stream_value
 from pdfplumber.utils.exceptions import PdfminerException
 
 TEXT_TYPES = {".txt", ".md"}
@@ -24,6 +29,13 @@ SUPPORTED = TEXT_TYPES | {".pdf", ".docx"}
 # A resume is a page or two. These caps stop a small upload from costing minutes of CPU or gigabytes of memory.
 MAX_PDF_PAGES = 10
 MAX_DOCX_UNPACKED_BYTES = 20 * 1024 * 1024
+# A dense resume page is about 5,000 characters in 800 words.
+MAX_PDF_CHARS = 80_000
+# Bytes of drawing instructions a whole PDF may hold once unpacked. A resume's pages take tens of KB, a heavily designed
+# one a few hundred. A byte of text costs as much to parse as TEXT_BYTE_WEIGHT bytes of drawing.
+MAX_PDF_CONTENT_BYTES = 1024 * 1024
+TEXT_BYTE_WEIGHT = 6
+MAX_FORM_DEPTH = 5
 
 # The real type of a .pdf or .docx from its first bytes: people rename files, so the name can't be trusted.
 PDF_MAGIC = b"%PDF-"
@@ -38,6 +50,9 @@ COLUMN_SPAN = (0.15, 0.85)
 COLUMN_MIN_HEIGHT = 0.3
 COLUMN_MIN_LINES = 6
 COLUMN_STEP = 2
+# Limits on the search for a gutter, whatever the page's size: no resume page has this many words.
+COLUMN_MAX_STEPS = 400
+COLUMN_MAX_WORDS = 2500
 # When this share of one side's lines sit on the same baselines as the other side's, the "columns" are table rows
 # (labels and values, or titles and right-aligned dates), which read correctly across.
 ROW_ALIGNED_SHARE = 0.7
@@ -58,6 +73,9 @@ _BOX_PARAGRAPHS = etree.XPath(".//w:p", namespaces=_NS)
 
 # pdfminer logs a warning per font for the Type 3 fonts Chrome writes for web fonts; the text is read fine.
 logging.getLogger("pdfminer").setLevel(logging.ERROR)
+
+
+_TOO_COMPLEX = "This PDF holds far more text or drawing than a resume. Export a simpler PDF, or upload a DOCX"
 
 
 class UnsupportedFile(ValueError):
@@ -113,6 +131,45 @@ def _markdown_text(text: str) -> str:
 # ---- PDF ----
 
 
+# "/Fm0 Do": the page draws a form, a stream of its own that can be drawn many times and draw others.
+_DRAW_FORM = re.compile(rb"/([^\s/<>\[\](){}%]{1,127})\s{1,9}Do\b")
+_NAME_ESCAPE = re.compile(rb"#([0-9a-fA-F]{2})")
+_TEXT_STRING = re.compile(rb"\((?:[^()\\]|\\.)*\)|<[0-9a-fA-F\s]+>", re.S)
+
+
+def _drawn_bytes(data: bytes, resources: dict, known: dict[int, int], depth: int = 0) -> int:
+    """The size of a content stream, its text weighted, with every form it draws counted as often as it is drawn. This
+    is what a page costs to parse, known before parsing it."""
+    if depth > MAX_FORM_DEPTH:
+        return MAX_PDF_CONTENT_BYTES + 1
+    size = len(data) + TEXT_BYTE_WEIGHT * sum(
+        len(shown) // (4 if shown[:1] == b"<" else 1) for shown in _TEXT_STRING.findall(data)
+    )
+    xobjects = dict_value(resources.get("XObject") or {})
+    for name, times in Counter(_DRAW_FORM.findall(data)).items():
+        key = _NAME_ESCAPE.sub(lambda m: bytes([int(m[1], 16)]), name).decode("utf-8", "replace")
+        form = resolve1(xobjects.get(key))
+        if not isinstance(form, PDFStream) or getattr(form.get("Subtype"), "name", "") != "Form":
+            continue
+        if id(form) not in known:
+            own = dict_value(form.get("Resources") or resources)
+            known[id(form)] = _drawn_bytes(form.get_data(), own, known, depth + 1)
+        size += times * known[id(form)]
+    return size
+
+
+def _check_content(pdf) -> None:
+    """Refuses a PDF whose pages hold far more drawing instructions than any resume: a few KB can unpack to minutes
+    of CPU."""
+    total = 0
+    known: dict[int, int] = {}
+    for page in pdf.pages:
+        data = b"\n".join(stream_value(stream).get_data() for stream in page.page_obj.contents)
+        total += _drawn_bytes(data, dict_value(page.page_obj.resources or {}), known)
+        if total > MAX_PDF_CONTENT_BYTES:
+            raise UnreadableFile(_TOO_COMPLEX)
+
+
 def _free_bands(words: list[dict], x: float, top: float, bottom: float) -> list[tuple[float, float]]:
     """The vertical stretches between `top` and `bottom` where no word crosses the line at `x`."""
     crossing = sorted((w["top"], w["bottom"]) for w in words if w["x0"] < x < w["x1"])
@@ -148,12 +205,13 @@ def _row_aligned(left: list[dict], right: list[dict]) -> bool:
 
 def column_gutter(words: list[dict], width: float) -> tuple[float, float, float] | None:
     """(x, top, bottom) of a column gutter on the page, or None for a one-column page."""
-    if not words:
+    if not words or len(words) > COLUMN_MAX_WORDS:
         return None
     top, bottom = min(w["top"] for w in words), max(w["bottom"] for w in words)
     best: tuple[float, float, float] | None = None
     runs: dict[tuple[float, float], list[float]] = {}
-    for x in range(int(width * COLUMN_SPAN[0]), int(width * COLUMN_SPAN[1]), COLUMN_STEP):
+    first, last = (int(width * share) for share in COLUMN_SPAN)
+    for x in range(first, last, max(COLUMN_STEP, math.ceil((last - first) / COLUMN_MAX_STEPS))):
         for start, end in _free_bands(words, x, top, bottom):
             if end - start < COLUMN_MIN_HEIGHT * (bottom - top):
                 continue
@@ -172,6 +230,38 @@ def column_gutter(words: list[dict], width: float) -> tuple[float, float, float]
     xs = runs[(best[1], best[2])]
     # The middle of the gutter, so characters that overhang their word box a little stay on their own side.
     return (min(xs) + max(xs)) / 2, best[1], best[2]
+
+
+# Look-alike characters some PDFs store instead of the letters they show: Kangxi radicals for Japanese and Chinese
+# characters, Arabic letter shapes, Latin ligatures.
+_LOOKALIKE = re.compile("[\u2e80-\u2fdf\uf900-\ufaff\ufb00-\ufb06\ufb1d-\ufdff\ufe70-\ufefc]")
+# Radicals with no Unicode decomposition of their own.
+_RADICALS = str.maketrans(
+    "⺠⻁⻄⻅⻆⻑⻘⻙⻚⻛⻜⻝⻢⻣⻤⻥⻦⻨⻩⻫⻭⻯⻲", "民虎西見角長青韋頁風飛食馬骨鬼魚鳥麦黄斉歯竜亀"
+)
+_RTL = re.compile("[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]")
+# A document with this share of right-to-left letters is written right to left, its English names included.
+RTL_SHARE = 0.2
+
+
+def _normalise_chars(page) -> None:
+    """Gives look-alike characters their real letters. A right-to-left ligature holds its letters in reading order
+    while the page is in drawn order, so it is flipped to match; _logical_order turns the line round once."""
+    for char in page.chars:
+        text = char["text"]
+        if text.isascii():
+            continue
+        if _LOOKALIKE.search(text):
+            text = unicodedata.normalize("NFKC", text).translate(_RADICALS)
+        char["text"] = text[::-1] if len(text) > 1 and _RTL.search(text) else text
+
+
+def _logical_order(text: str) -> str:
+    """Lines with Arabic or Hebrew from drawn order (left to right) back to reading order."""
+    if not _RTL.search(text):
+        return text
+    base = "R" if len(_RTL.findall(text)) > RTL_SHARE * sum(c.isalpha() for c in text) else "L"
+    return "\n".join(get_display(line, base_dir=base) if _RTL.search(line) else line for line in text.split("\n"))
 
 
 def _page_text(page) -> str:
@@ -214,7 +304,15 @@ def _pdf(data: bytes) -> str:
         with pdfplumber.open(io.BytesIO(data)) as pdf:
             if len(pdf.pages) > MAX_PDF_PAGES:
                 raise UnreadableFile(f"PDFs can have at most {MAX_PDF_PAGES} pages")
-            text = "\n".join(_page_text(page) for page in pdf.pages)
+            _check_content(pdf)
+            parts, chars = [], 0
+            for page in pdf.pages:
+                chars += len(page.chars)
+                if chars > MAX_PDF_CHARS:
+                    raise UnreadableFile(_TOO_COMPLEX)
+                _normalise_chars(page)
+                parts.append(_page_text(page))
+            text = _logical_order("\n".join(parts))
     except PdfminerException as exc:
         if exc.args and isinstance(exc.args[0], PDFPasswordIncorrect):
             raise UnreadableFile(

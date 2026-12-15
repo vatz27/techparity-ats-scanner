@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.engine import jd_quality, techkb
-from app.models import HiringJob, Resume, TalentResume, User
+from app.models import HiringJob, Resume, TalentResume, User, pool_row_of
 from app.studio import ai, fit
 from app.studio.catalog import match_roles_for_job
 from app.studio.rules import parse_resume_text
@@ -335,9 +335,9 @@ def score_profiles(db: Session, owner: User, job: HiringJob) -> list[dict]:
     jd = match_text(job)
     required = jd_quality.review(jd, job.role)["years_required"]
     pool = _pool_rows(db, owner)
-    by_email = {row.email.lower(): row for row in pool if row.email}
     profiles: list[dict] = []
     best_platform: dict[int, dict] = {}
+    pool_copies: dict[int, int] = {}  # user id -> the pool row that is the same person
     for resume, user in platform_candidates(db, owner):
         data = resume.data if isinstance(resume.data, dict) else {}
         scores = _scores(jd, render_text(data), required, 0.0)
@@ -346,11 +346,15 @@ def score_profiles(db: Session, owner: User, job: HiringJob) -> list[dict]:
             continue
         personal = _personal(data)
         email = resume_email(resume)
-        row = by_email.get(email) if email else None
+        name = plain(personal.get("name")).strip() or user.name
+        row = pool_row_of(pool, user.id, email or None, name)
+        pool_copies.pop(user.id, None)
+        if row is not None:
+            pool_copies[user.id] = row.id
         best_platform[user.id] = {
             "key": f"platform:{resume.id}",
             "source": "platform",
-            "name": plain(personal.get("name")).strip() or user.name,
+            "name": name,
             "headline": plain(personal.get("headline")).strip(),
             "location": plain(personal.get("location")).strip(),
             "email": email or None,
@@ -358,9 +362,9 @@ def score_profiles(db: Session, owner: User, job: HiringJob) -> list[dict]:
             "contacted": bool(row and row.job_id == job.id),
         }
     profiles += best_platform.values()
-    platform_emails = {p["email"] for p in profiles if p["email"]}
+    copies = set(pool_copies.values())
     for row in pool:
-        if row.email and row.email.lower() in platform_emails:
+        if row.id in copies:
             continue  # the same person on the platform: their own resume is the one shown
         data = parse_resume_text(row.resume_text)
         personal = _personal(data)

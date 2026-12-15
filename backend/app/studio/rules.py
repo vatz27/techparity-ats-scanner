@@ -7,6 +7,8 @@ import copy
 import re
 
 from app.engine.scan import find_terms
+from app.engine.semantic.dates import find_ranges, month_first
+from app.engine.semantic.languages import heading_section, is_english, names_a_title
 from app.engine.techkb import TERMS
 from app.studio.catalog import SKILL_DICT, infer_level, match_roles, years_experience
 from app.studio.readiness import LABEL_LINE, PLACEHOLDER, achievement_lines, dicts, is_strong, typo_fix
@@ -267,7 +269,10 @@ def is_heading(text: str) -> bool:
 
 def improve_bullet(bullet: str) -> str:
     """Fixes spelling, removes filler, leads with a strong past-tense verb and, when there is no number, adds an
-    outcome with a [placeholder] for the figure (never an invented one)."""
+    outcome with a [placeholder] for the figure (never an invented one). The verbs and endings are English, so a
+    bullet in another language stays as written."""
+    if not is_english(plain(bullet)):
+        return plain(bullet).strip()
     t = fix_typos(plain(bullet).strip()).rstrip(".;").strip()
     # Labels under a role ("Client: Acme", "Environment: AWS") stay as written; readiness doesn't count them either.
     if not t or LABEL_LINE.search(t):
@@ -407,8 +412,10 @@ def _written_summary(data: dict) -> str:
 
 def improve_summary(data: dict) -> str:
     """A summary of 35–110 words: a long one is condensed in the person's own words; a short or missing one is
-    written from the resume's facts."""
+    written from the resume's facts. It writes English only, so a resume in another language keeps its own."""
     current = plain(data.get("summary")).strip()
+    if not is_english(_resume_prose(data)):
+        return current
     if len(current.split()) > SUMMARY_MAX:
         condensed = _condense(current)
         if len(condensed.split()) >= SUMMARY_MIN:
@@ -517,43 +524,29 @@ SECTION_RE = {
 
 
 def _section_of(line: str) -> str | None:
-    """The section a heading line opens ("WORK EXPERIENCE", "// Projects", "— SKILLS —", "Key Projects:"), or None."""
+    """The section a heading line opens ("WORK EXPERIENCE", "// Projects", "— SKILLS —", "Key Projects:",
+    "Berufserfahrung"), or None."""
     s = re.sub(r"^\W+|\W+$", "", line.strip().lower())
     s = re.sub(r"(?<=\b\w) (?=\w\b)", "", s)  # letter-spaced "E X P E R I E N C E"
     s = re.sub(r"\s+", " ", s)
-    return next((k for k, pat in SECTION_RE.items() if re.fullmatch(pat, s)), None)
+    return next((k for k, pat in SECTION_RE.items() if re.fullmatch(pat, s)), None) or (
+        None if _LIST_MARK.match(line.strip()) else heading_section(line)
+    )
 
 
-MONTHS = {
-    m: i + 1 for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"])
-}
-_MON = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?"
-_TOK = rf"(?:{_MON}\s*'?\d{{2,4}}|\d{{4}}\s*[-/.]\s*\d{{1,2}}(?!\d)|\d{{1,2}}\s*[-/.]\s*\d{{4}}|\d{{4}})"
-_NOW = r"(?:present|current|now|till date|to date|today|ongoing)"
-RANGE_RE = re.compile(rf"({_TOK})\s*(?:-|–|—|to|until|till)\s*({_TOK}|{_NOW})", re.I)
+def _ym(year: int, month: int | None) -> str:
+    return f"{year}-{month:02d}" if month else str(year)
 
 
-def _tok_ym(token: str) -> str:
-    """'Jan 2019' / '2019-01' / '01/2019' / '2019' -> 'YYYY-MM' or 'YYYY'."""
-    t = token.strip().lower()
-    if m := re.match(rf"({_MON})\s*'?(\d{{2,4}})", t):
-        year = m.group(2)
-        year = ("20" + year) if len(year) == 2 else year
-        return f"{year}-{MONTHS.get(m.group(1)[:3], 1):02d}"
-    if m := re.match(r"(\d{4})\s*[-/.]\s*(\d{1,2})$", t):
-        return f"{m.group(1)}-{min(max(int(m.group(2)), 1), 12):02d}"
-    if m := re.match(r"(\d{1,2})\s*[-/.]\s*(\d{4})$", t):
-        return f"{m.group(2)}-{min(max(int(m.group(1)), 1), 12):02d}"
-    return t[:4]
-
-
-def find_range(line: str) -> tuple[str, str, bool, tuple[int, int]] | None:
-    """A job date range in a line: (start, end, is_current, span)."""
-    m = RANGE_RE.search(line)
-    if not m:
-        return None
-    current = bool(re.fullmatch(_NOW, m.group(2).strip(), re.I))
-    return _tok_ym(m.group(1)), ("" if current else _tok_ym(m.group(2))), current, m.span()
+def find_range(line: str, us_order: bool = False) -> tuple[str, str, bool, tuple[int, int]] | None:
+    """A job date range in a line: (start, end, is_current, span). An open start ("seit 2021") counts only when it
+    opens the line or follows a separator: "Based in Pune since 2004" is not a job's dates."""
+    for found in find_ranges(line, us_order=us_order):
+        if found.since and line[: found.span[0]].strip() and not re.search(r"[|,(·–—-]\s*$", line[: found.span[0]]):
+            continue
+        end = "" if found.current else _ym(found.end_year, found.end_month)
+        return _ym(found.start_year, found.start_month), end, found.current, found.span
+    return None
 
 
 PHONE_RE = re.compile(r"\+?\d[\d\s\-()]{8,}\d")
@@ -572,16 +565,8 @@ def find_phone(text: str) -> str:
 
 
 _LIST_MARK = re.compile(r"^[•\-*▪●◦·▹►➢✓✔❖◆■□]\s*")
-# Words that make a heading part a job title, a company or a place. Title words win over company words ("Systems
-# Engineer"), unless the part ends in a legal suffix ("Engineers India Limited").
-_ROLE_WORD = re.compile(
-    r"\b(engineer|developer|analyst|consultant|manager|lead|architect|intern|trainee|apprentice|specialist"
-    r"|administrator|designer|scientist|tester|programmer|associate|assistant|executive|officer|director|head"
-    r"|president|vp|founder|co-founder|owner|partner|coordinator|representative|accountant|advisor|technician"
-    r"|researcher|lecturer|professor|teacher|supervisor|member|staff|sde|sdet|sre|qa|devops|cto|ceo|cfo|coo|fellow"
-    r"|freelancer|contractor|instructor|writer|editor|recruiter|strategist|auditor|scrum master|product owner)\b",
-    re.I,
-)
+# Words that make a heading part a company or a place. Job title words (names_a_title) win over company words
+# ("Systems Engineer"), unless the part ends in a legal suffix ("Engineers India Limited").
 _LEGAL_SUFFIX = r"ltd|limited|pvt|private limited|inc|llc|llp|corp|corporation|gmbh|plc|pte|co"
 _COMPANY_WORD = re.compile(
     rf"\b({_LEGAL_SUFFIX}|company|technologies|technology|solutions|services|systems|consultancy|consulting|labs?"
@@ -600,7 +585,10 @@ _PLACE = re.compile(
     r"uttar pradesh|madhya pradesh|united states|united kingdom|new york|san francisco",
     re.I,
 )
-_US_PLACE = re.compile(r"[A-Z][a-zA-Z.]+(?: [A-Z][a-zA-Z.]+)*,\s*[A-Z]{2}")
+# "Portland, OR", "São Paulo, SP".
+_US_PLACE = re.compile(
+    r"(?<!\w)[A-ZÀ-ÖØ-Þ][^\W\d_]{1,30}\.?(?: [A-ZÀ-ÖØ-Þ][^\W\d_]{1,30}\.?){0,4},\s{0,3}[A-Z]{2}(?!\w)"
+)
 _PIN = re.compile(r"[\s,\-–]*\b\d{5,6}\b\s*$")
 
 
@@ -625,7 +613,7 @@ def _looks_like_location(text: str) -> bool:
         len(parts) > 1
         and any(_PLACE.fullmatch(p) for p in parts)
         and all(p and len(p.split()) <= 3 and p[0].isupper() for p in parts)
-        and not _ROLE_WORD.search(text)
+        and not names_a_title(text)
     )
 
 
@@ -640,7 +628,7 @@ def _verb_start(line: str) -> bool:
     if (len(first) > 3 and first.endswith("ed")) or first in IRREGULAR_PAST:
         return True
     # "Test Engineer", "Lead Developer": a present-tense word opening a job title is not a bullet's verb.
-    return (first in GERUNDS or first in PRESENT) and not _ROLE_WORD.search(line)
+    return (first in GERUNDS or first in PRESENT) and not names_a_title(line)
 
 
 def _header_like(line: str) -> bool:
@@ -653,7 +641,7 @@ def _header_like(line: str) -> bool:
 def _entity_like(line: str) -> bool:
     """A heading line that names a title, a company or a place, so it can sit above another heading line."""
     return any(
-        _ROLE_WORD.search(p) or _COMPANY_WORD.search(p) or _is_place(p) or (p.isupper() and len(p) > 1)
+        names_a_title(p) or _COMPANY_WORD.search(p) or _is_place(p) or (p.isupper() and len(p) > 1)
         for p in _parts(line)
     )
 
@@ -672,7 +660,7 @@ def _parts(text: str) -> list[str]:
         if _is_place(seg):
             out.append(seg)
             continue
-        for piece in seg.split(","):
+        for piece in re.split(r"[,、،]", seg):
             piece = piece.strip(" ()[]")
             if not piece:
                 continue
@@ -690,7 +678,7 @@ def _head_fields(texts: list[str]) -> dict:
     places = [p for p in parts if _is_place(p)]
     rest = [p for p in parts if not _is_place(p)]
     legal = re.compile(rf"\b(?:{_LEGAL_SUFFIX})\b\.?\s*$", re.I)
-    role_i = next((i for i, p in enumerate(rest) if _ROLE_WORD.search(p) and not legal.search(p)), None)
+    role_i = next((i for i, p in enumerate(rest) if names_a_title(p) and not legal.search(p)), None)
     comp_i = next(
         (i for i, p in enumerate(rest) if i != role_i and (_COMPANY_WORD.search(p) or (p.isupper() and len(p) > 1))),
         None,
@@ -773,8 +761,8 @@ def _label(line: str) -> tuple[str, str, str] | None:
     return None
 
 
-def _dates_into(entry: dict, text: str) -> bool:
-    found = find_range(text)
+def _dates_into(entry: dict, text: str, us_order: bool = False) -> bool:
+    found = find_range(text, us_order)
     if found and not entry["start"]:
         entry.update({"start": found[0], "end": found[1], "current": found[2]})
     return bool(found)
@@ -829,7 +817,7 @@ def _piece_into(p: dict, seg: str) -> None:
         return
     elif " " not in seg and re.search(r"https?://|www\.|\w\.(com|io|dev|app|org|net|in|ai)\b", seg, re.I):
         p["link"] = p["link"] or seg
-    elif not p["role"] and len(seg.split()) <= 5 and _ROLE_WORD.search(seg) and not _COMPANY_WORD.search(seg):
+    elif not p["role"] and len(seg.split()) <= 5 and names_a_title(seg) and not _COMPANY_WORD.search(seg):
         p["role"] = seg
     elif ("," in seg and all(len(x.split()) <= 3 for x in seg.split(","))) or seg.lower() in _SKILL_NAMES:
         p["skills"] += [s.strip() for s in seg.split(",") if s.strip()]
@@ -933,7 +921,7 @@ def _range_text(line: str) -> str:
     return re.sub(r"[()\[\]]", " ", line[:a] + " " + line[b:]).strip(" |,–-:")
 
 
-def _parse_experience(lines: list[str]) -> tuple[list[dict], list[dict]]:
+def _parse_experience(lines: list[str], us_order: bool = False) -> tuple[list[dict], list[dict]]:
     """Roles and the projects listed under them. A role is anchored on its date range; its title, company and place
     come from that line and the heading lines just above it (or the one just below), in any order. "Project #1:" and
     "Client:" blocks under a role become projects."""
@@ -998,7 +986,7 @@ def _parse_experience(lines: list[str]) -> tuple[list[dict], list[dict]]:
         if i in anchor_set:
             texts = [lines[k] for k in heads[i] if k < i] + [_range_text(ln)] + [lines[k] for k in heads[i] if k > i]
             fields = _head_fields([t for t in texts if t])
-            start, end, cur, _ = find_range(ln) or ("", "", False, (0, 0))
+            start, end, cur, _ = find_range(ln, us_order) or ("", "", False, (0, 0))
             if not (fields["role"] or fields["company"]):
                 if block is not None:  # a project's dates
                     block.append(ln)
@@ -1028,7 +1016,7 @@ def _parse_experience(lines: list[str]) -> tuple[list[dict], list[dict]]:
                     roles.append(_new_role(""))
                 roles[-1]["role"] = lab[2]
             elif lab[0] == "dates" and roles:
-                _dates_into(roles[-1], lab[2])
+                _dates_into(roles[-1], lab[2], us_order)
             elif lab[1] in ("location", "place", "city") and roles:
                 roles[-1]["location"] = roles[-1]["location"] or lab[2]
             elif lab[2] and roles:
@@ -1106,7 +1094,7 @@ def parse_resume_text(text: str) -> dict:
     if not lines:
         return d
     p = d["personal"]
-    if m := re.search(r"[\w.+-]+@[\w-]+\.[\w.]+", text):
+    if m := re.search(r"[\w.+-]{1,64}@[\w-]{1,253}\.[\w.]+", text):
         p["email"] = m.group(0)
     p["phone"] = find_phone(text)
     # A URL wrapped onto the next line ("linkedin.com/in/maya-lindqvist-examp" / "le") is joined back.
@@ -1166,10 +1154,10 @@ def parse_resume_text(text: str) -> dict:
 
     d["summary"] = " ".join(sections.get("summary", []))[:1200]
     bullet = _LIST_MARK
-    d["experience"], job_projects = _parse_experience(sections.get("experience", []))
+    d["experience"], job_projects = _parse_experience(sections.get("experience", []), month_first(text))
     for ln in sections.get("education", []):
         yrs = re.findall(r"(?:19|20)\d{2}", ln)
-        clean = re.sub(r"\(?(?:19|20)\d{2}\)?\s*(?:-|–|to)?\s*", "", ln).strip(" ,|–-")
+        clean = re.sub(r"\(?(?:19|20)\d{2}\)?(?:年(?:\d{1,2}月)?)?\s*(?:-|–|to)?\s*", "", ln).strip(" ,|–-")
         if yrs or not d["education"]:
             parts = re.split(r"\s*(?:,|\||–| - | at )\s*", clean, maxsplit=1)
             d["education"].append(

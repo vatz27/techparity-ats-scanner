@@ -448,17 +448,6 @@ class TestReportEditsReachTheResume:
         again = hub_scan(client, user_headers, resume["id"])
         assert again["audit_id"] == audit["id"] and again["overall"] >= edited > scanned["overall"]
 
-    def test_auto_merge_round_trip_keeps_the_score(self, client, user_headers):
-        resume = create(client, user_headers)
-        scanned = hub_scan(client, user_headers, resume["id"], "Principal Architect", SAMPLE_JD)
-        merged = client.post(f"/api/audits/{scanned['audit_id']}/auto-merge", headers=user_headers).json()
-        assert merged["audit"]["resume_updated"] is True
-        saved = client.get(f"/api/resumes/{resume['id']}", headers=user_headers).json()["data"]
-        assert set(merged["added"]) <= set(saved["skills"])
-        again = hub_scan(client, user_headers, resume["id"], "Principal Architect", SAMPLE_JD)
-        assert again["audit_id"] == scanned["audit_id"]
-        assert again["overall"] >= merged["audit"]["versions"][-1]["metrics"]["overall"] > scanned["overall"]
-
     def test_bridge_and_truth_guard_lines_are_found_in_the_data(self):
         data = copy.deepcopy(ASHA)
         data["skills"] = ["Kubernetes", "Terraform", "Python"]

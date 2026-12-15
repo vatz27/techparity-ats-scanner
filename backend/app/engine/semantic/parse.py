@@ -7,6 +7,8 @@ from itertools import takewhile
 
 from app.engine import onet
 from app.engine.scan import find_terms
+from app.engine.semantic.dates import COUNT, YEAR_WORD, count_value, find_ranges, fold, month_first, without_ranges
+from app.engine.semantic.languages import STUDY, heading_section, names_a_title
 from app.engine.techkb import ARCHITECTURE, LANGUAGES, LEADERSHIP
 
 MAX_REQUIREMENTS = 40
@@ -19,8 +21,25 @@ _BULLET = re.compile(r"^\s*(?:[-*•▪◦·‣>▹►▸➤➢✓✔■□●�
 # Template decoration around a heading: "// Experience", "— EXPERIENCE —", "## Skills", "| Education |".
 _HEADING_DECORATION = re.compile(r"^[\W_]+|[^\w:]+$")
 _SENTENCE_END = re.compile(r"(?<=[.;])\s+")
-# "5+ years", "3-5 years" (group 1 is the lower bound of a range), "minimum 4 yrs".
-_YEARS = re.compile(r"(?:(\d{1,2})\s*(?:-|–|—|to)\s*)?(\d{1,2})\s*\+?\s*(?:years?|yrs?)\b", re.I)
+# "5+ years", "3-5 years" (group 1 is the lower bound of a range), "five (5) years", "ten or more years", "5-years",
+# "mindestens 3 Jahre", "3 años". Matched on folded text (lower case, no accents).
+_YEARS = re.compile(
+    rf"(?:({COUNT})\s{{0,3}}\+?\s{{0,3}}(?:-|–|—|(?:to|or|bis|oder|al?|ate|ou|tot|of|o)\b)\s{{0,3}})?"
+    rf"({COUNT})\s{{0,3}}(?:\(\s?\d{{1,2}}\s?\)\s{{0,3}})?"
+    r"(?:\+|plus\b|or more\b|(?:oder|und) mehr\b|ou plus\b|o mas\b|ou mais\b|of meer\b|o piu\b)?"
+    rf"\s{{0,3}}-?\s{{0,3}}({YEAR_WORD})\b"
+)
+# Years that are not time worked: "4-year degree", "2 year contract", "18 years of age", "in the last three years".
+_YEAR_NOUN = re.compile(
+    r"[-\s]{1,3}(?:(?:fixed|college|university|bachelor'?s?|undergraduate)[-\s]{1,3}){0,2}"
+    r"(?:degree|diploma|college|university|contract|term|warranty|plan|roadmap|programme|program|course|rotation|"
+    r"commitment|bond|visa|bachelor'?s?)\b"
+)
+_AGE_OR_AGO = re.compile(r"'?\s{1,3}(?:old|ago|of age|alt|degree)\b")
+_WINDOW = re.compile(
+    r"\b(?:next|last|past|first|coming|aged?|nachsten|letzten|derni(?:er|ere)s|prochaines|ultimos|proximos|ultimi|"
+    r"prossimi|laatste|komende)\s{1,3}$"
+)
 _ACRONYM = re.compile(r"(?<![A-Za-z0-9])([A-Z][A-Z0-9]{1,6}(?:-[A-Z0-9]{1,4})?)(?![A-Za-z0-9])")
 _LONG_FORM = re.compile(r"([A-Z][A-Za-z]+(?:[ -][A-Za-z][a-z]+){1,5})\s*\(([A-Z][A-Z0-9-]{1,8})\)")
 # "B.E." needs its dots or capitals: "must be based in Mumbai" is not a degree.
@@ -74,7 +93,7 @@ _GENERIC_PRODUCT_WORDS = {
     "tools",
     "language",
 }
-_VERSION = re.compile(r"\s?v?(\d+(?:\.\d+)*\+?)(?![\d.]|\s*\+?\s*(?:years?|yrs?|%|x\b|k\b|m\b))", re.I)
+_VERSION = re.compile(rf"\s?v?(\d+(?:\.\d+)*\+?)(?![\d.]|\s*\+?\s*-?\s*(?:{YEAR_WORD}\b|%|x\b|k\b|m\b))", re.I)
 _MS_PRODUCT = re.compile(r"(?<![/\w])MS\s+([A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+)?)")
 # List structure on a JD line: clauses, words that start a list after a head ("Python with pandas"), and separators.
 _CLAUSE = re.compile(r"[;:()\[\]]|\.\s|\s[-–—]\s")
@@ -121,38 +140,14 @@ _SECTION_LABEL = re.compile(
 )
 _META = re.compile(r"^(job title|department|employment type|location|reports to|salary|position field)\b", re.I)
 
-CENTURY = 100
-MONTHS = {
-    m: i
-    for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], start=1)
-}
-# A year with an optional month: "Jan 2020", "Sept, 2021", "03/2019", "2018/04", "2021-09", "2020.01". Groups: n (month
-# name), m/r (month number), y. A two-digit year only after an apostrophe ("Mar'21", "Mar '21") or a month name
-# ("Sep 21"), never a day ("June 30, 2022").
-_DATE = (
-    r"(?:(?P<n{p}>jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?(?:,?\s+|\s*['’]\s*(?=\d\d(?!\d)))|"
-    r"(?P<m{p}>0?[1-9]|1[0-2])\s*[/.]\s*)?"
-    r"(?P<y{p}>(?:19|20)\d\d|(?<=['’])\d\d|(?<=['’]\s)\d\d|(?(n{p})\d\d(?!\d|[:,]?\s*\d{{4}})|(?!)))"
-    r"(?:\s*/\s*(?P<r{p}>0?[1-9]|1[0-2])(?!\d)|[-.](?P<i{p}>0[1-9]|1[0-2])(?!\d))?"
-)
-_TO = r"\s*(?:-|–|—|(?:to|until|till)\b)\s*"
-_RANGE = re.compile(
-    r"(?<![\w/.])"
-    + _DATE.format(p=1)
-    + _TO
-    + r"(?:"
-    + _DATE.format(p=2)
-    + r"|(?P<yy>\d\d)|(?P<now>present|current|now|(?:(?:till|until|to)\s+)?date|today))(?![\d/])",
-    re.I,
-)
-# An open-ended start: "since 2019", "from Jan 2020" (but not "from Jan 2020 to Mar 2022").
-_SINCE = re.compile(r"\b(?:since|from)\s+" + _DATE.format(p=1) + r"(?![\d/]|" + _TO + r")", re.I)
 # Stated years count only in an experience phrase ("5+ years of experience", "3 years in/as/building", "Sales
 # executive, 3 years."), never "kids aged 12 years" or "12 years old".
 _STATED_YEARS = re.compile(
-    r"(?<!aged )(?<!age )(?<![\d.])(\d{1,2})\s*\+?\s*(?:years?|yrs?)'?(?:\s+"
-    r"(?:of\s+(?!age\b)|in\b|as\b|experience\b|exp\b|(?!during\b)[a-z]+ing\b)|(?<=[a-z])(?=\s*(?:[.;,(]|$)))",
-    re.I | re.M,
+    rf"(?<!aged )(?<!age )({COUNT})\s{{0,3}}\+?\s{{0,3}}{YEAR_WORD}\b'?(?:\s{{1,3}}"
+    r"(?:of\s{1,3}(?!age\b)|in\b|as\b|experience\b|exp\b|(?!during\b)[a-z]{1,20}ing\b|[a-z]{0,20}erfahrung\b|"
+    r"d['’]experience\b|de\s{1,3}experiencia\b|(?:werk)?ervaring\b|di\s{1,3}esperienza\b)|"
+    r"(?=\s{0,3}(?:[.;,(]|$)))",
+    re.M,
 )
 # Years that are the data a task worked on, not time worked: "Spread 3 years of financials", "Analysed 5 years of
 # sales data". A verb right before the number marks them; "worked", "served" or "required" don't.
@@ -165,18 +160,19 @@ _DATA_VERB = re.compile(
 )
 # A bare "N years" counts only right after a comma or "for"/"over" ("Social media executive, 3 years").
 _BARE_YEARS_LEAD = re.compile(r"(?:,|\b(?:for|over|nearly|almost|about|around))\s*$", re.I)
-_BARE_YEARS_END = re.compile(r"(?:years?|yrs?)'?$", re.I)
+_BARE_YEARS_END = re.compile(rf"{YEAR_WORD}'?$")
 
 
 def stated_years(text: str) -> list[int]:
     """Years of experience stated in the text: experience phrases only, not data spans or ages."""
     found = []
+    text = fold(text)
     for m in _STATED_YEARS.finditer(text):
         before = text[max(0, m.start() - 40) : m.start()]
         bare = bool(_BARE_YEARS_END.search(m[0]))
         if _DATA_VERB.search(before) or (bare and not _BARE_YEARS_LEAD.search(before)):
             continue
-        found.append(int(m[1]))
+        found.append(count_value(m[1]))
     return found
 
 
@@ -193,28 +189,46 @@ _SECTION_HEADING = re.compile(
     re.I,
 )
 WORK_SECTIONS = {"experience", "projects"}
+SECTIONS = {*WORK_SECTIONS, "summary", "skills", "education", "other"}
 # Left over around a role title once its dates are cut out: spaces, tabs (DOCX tab stops) and separators.
 _TITLE_TRIM = " \t\r\n\v\f,|()[]-–—·:"
 # A role title or heading that marks an internship rather than a job.
-INTERN = re.compile(r"\b(?:intern(?:ship)?s?|trainee|apprentice(?:ship)?|co-?op|placement)\b", re.I)
+INTERN = re.compile(
+    r"\b(?:intern(?:ship)?s?|trainee|apprentice(?:ship)?|co-?op|placement|praktik\w{1,6}|stagiaire|becari[oa]|"
+    r"practicante|est[aá]gi(?:[aá]ri[oa]|o)|stagiair|tirocin\w{1,6})\b|インターン|实习|متدرب",
+    re.I,
+)
 # A dated entry that is time away from work, not a job: never counted, so it shows as a gap.
 CAREER_BREAK = re.compile(
     r"\b(?:career (?:break|gap|pause)|sabbatical|(?:parental|maternity|paternity|medical|family) leave|"
-    r"gap year|break from work|time off|caregiv\w*|full-time (?:parent|carer|caregiver)|stay-at-home)\b",
+    r"gap year|break from work|time off|caregiv\w*|full-time (?:parent|carer|caregiver)|stay-at-home|elternzeit|"
+    r"cong[eé] (?:parental|sabbatique|maternit[eé])|excedencia|licen[cç]a (?:maternidade|paternidade)|aspettativa)\b",
     re.I,
 )
 
 
 def _years_asked(text: str) -> re.Match[str] | None:
-    """The first years phrase on a JD line that is time worked, not data worked on ("spread 3 years of financials")."""
-    return next((m for m in _YEARS.finditer(text) if not _DATA_VERB.search(text[: m.start()])), None)
+    """The first years phrase on a JD line that is time worked, not data worked on ("spread 3 years of financials"),
+    a length ("2-year contract"), an age or a window ("in the last five years")."""
+    text = fold(text)
+    for m in _YEARS.finditer(text):
+        before = text[max(0, m.start() - 40) : m.start()]
+        singular = m[3] in ("year", "yr")
+        if not (
+            _DATA_VERB.search(before)
+            or _WINDOW.search(before)
+            or _AGE_OR_AGO.match(text, m.end())
+            or (singular and _YEAR_NOUN.match(text, m.end()))
+        ):
+            return m
+    return None
 
 
 def required_years(text: str) -> int | None:
     """The years a JD line asks for: "5+ years" -> 5, "3-5 years" -> 3 (the lower bound), "0-2 years" -> 0, else
     None."""
     found = _years_asked(text)
-    return int(found.group(1) or found.group(2)) if found else None
+    return count_value(found.group(1) or found.group(2)) if found else None
 
 
 @dataclass
@@ -370,7 +384,7 @@ def _requirement_lines(jd_text: str) -> tuple[str, list[str], list[tuple[str, st
             line = rest.strip()
             if not line:
                 continue
-        elif _is_header(raw, line) and not _YEARS.search(line):
+        elif _is_header(raw, line) and not _years_asked(line):
             # "Nice to have: Docker" is a heading and its first requirement.
             head, _, line = line.partition(":")
             section = _section(head, "must")
@@ -379,7 +393,7 @@ def _requirement_lines(jd_text: str) -> tuple[str, list[str], list[tuple[str, st
                 continue
         if section == "skip":
             continue
-        if section == "intro" and not _BULLET.match(raw) and not _YEARS.search(line):
+        if section == "intro" and not _BULLET.match(raw) and not _years_asked(line):
             intro.append(line)
             continue
         out.extend(_parts(line, "nice" if section == "nice" else "must"))
@@ -643,7 +657,8 @@ class Role:
     line: int
     title: str
     end_line: int
-    # Months (year * 12 + month) of the role's dates, the end clamped to today; kind is job, intern, project or break.
+    # First and last month (year * 12 + month) of the role's dates, the end clamped to today; kind is job, intern,
+    # project or break.
     start: int | None = None
     end: int | None = None
     kind: str = "job"
@@ -666,45 +681,18 @@ class ParsedResume:
     heading_lines: list[int] = field(default_factory=list)
 
 
-def _month(m: re.Match[str], p: int, default: int) -> int:
-    if m[f"n{p}"]:
-        return MONTHS[m[f"n{p}"][:3].lower()]
-    number = m[f"m{p}"] or m[f"r{p}"] or m[f"i{p}"]
-    return int(number) if number else default
-
-
-def _year(text: str, today: date) -> int:
-    """A four-digit year, or a two-digit one ("'21") in this century unless that would be in the future."""
-    year = int(text)
-    if year >= CENTURY:
-        return year
-    return today.year - today.year % CENTURY + year - (CENTURY if year > today.year % CENTURY else 0)
-
-
-def _date_spans(line: str, today: date) -> list[tuple[int, int]]:
-    """(start, end) in months for each date range in the line; "2019 - present", "till date" and "since 2019" end
-    today."""
-    now = today.year * 12 + today.month
-    spans = []
-    for m in _RANGE.finditer(line):
-        start_year = _year(m["y1"], today)
-        if m["now"]:
-            end = now
-        elif m["yy"]:  # "2019-24"
-            end = (start_year - start_year % CENTURY + int(m["yy"])) * 12 + 12
-        else:
-            end = _year(m["y2"], today) * 12 + _month(m, 2, 12)
-        spans.append((start_year * 12 + _month(m, 1, 1), end))
-    spans.extend((_year(m["y1"], today) * 12 + _month(m, 1, 1), now) for m in _SINCE.finditer(line))
-    return [(start, end) for start, end in spans if end > start]
-
-
 def _heading(raw: str) -> str | None:
-    """The section a raw resume line starts, if it is a heading: not a bullet, in capitals or Title Case."""
-    found = None if _BULLET.match(raw) else _SECTION_HEADING.match(_HEADING_DECORATION.sub("", raw.strip()))
-    if not found or not all(w[0].isupper() for w in re.findall(r"[A-Za-z]+", raw) if w != "and"):
+    """The section a raw resume line starts, if it is a heading and nothing else: not a bullet, starting with a
+    capital ("Work experience"; scripts without capitals pass)."""
+    line = _HEADING_DECORATION.sub("", raw.strip())
+    first = next((c for c in line if c.isalpha()), "a")
+    # Japanese headings are often marked with a square: "■学歴".
+    if first.islower() or (first.isupper() and _BULLET.match(raw)):
         return None
-    return found.lastgroup
+    if found := _SECTION_HEADING.match(line):
+        return found.lastgroup
+    section = heading_section(line)
+    return section if section in SECTIONS or section is None else "other"
 
 
 def resume_sections(lines: list[str]) -> list[str]:
@@ -721,43 +709,82 @@ def _work_sections(sections: list[str]) -> set[str]:
     return WORK_SECTIONS if WORK_SECTIONS & set(sections) else set(sections) - {"education"}
 
 
-def _dated(line: str) -> bool:
-    return bool(_RANGE.search(line) or _SINCE.search(line))
+@dataclass
+class _DatedLine:
+    """A resume line with dates: its first and last month and the line without them."""
+
+    start: int
+    end: int
+    title: str
+    bullet: bool
+    # The dates are most of the line, or stand at one end of it.
+    mostly_dates: bool
+    at_edge: bool
 
 
-def _role_dates(raw: str, section: str, counted: set[str]) -> bool:
-    """True when the line's dates are a role's: in a work section, not a degree's ("BSc 2010 - 2014" with no
-    headings), and on a bullet only when they are most of it ("- Cut 2021-22 costs by 30%" is not a role)."""
+def _dated_line(raw: str, today: date, us_order: bool) -> _DatedLine | None:
     line = _clean(raw)
-    if section not in counted or not _dated(line) or (section not in WORK_SECTIONS and _DEGREE.search(line)):
-        return False
-    dates = sum(len(m[0]) for m in [*_RANGE.finditer(line), *_SINCE.finditer(line)])
-    return not _BULLET.match(raw) or dates * 2 > len(line)
-
-
-def _experience_years(lines: list[str], sections: list[str], today: date, breaks: set[int]) -> float:
-    """Years covered by dated roles, overlaps merged; a stated "N years of experience" only when nothing is dated.
-
-    Ranges count only under experience or project headings when the resume has them, never under education, and
-    never on a career break's line (`breaks`).
-    """
-    counted = _work_sections(sections)
-    spans = sorted(
-        span
-        for index, (line, section) in enumerate(zip(lines, sections, strict=True))
-        if index not in breaks and _role_dates(line, section, counted)
-        for span in _date_spans(_clean(line), today)
+    ranges = find_ranges(line, today, us_order)
+    if not ranges:
+        return None
+    title = without_ranges(line, ranges).strip(_TITLE_TRIM)
+    first, last = ranges[0].span[0], ranges[-1].span[1]
+    return _DatedLine(
+        min(r.start for r in ranges),
+        max(r.end for r in ranges),
+        title,
+        bool(_BULLET.match(raw)),
+        sum(r.span[1] - r.span[0] for r in ranges) * 2 > len(line),
+        not line[:first].strip(_TITLE_TRIM) or not line[last:].strip(_TITLE_TRIM) or not title,
     )
-    total, current_start, current_end = 0, None, None
-    for start, end in spans:
-        if current_end is None or start > current_end:
-            if current_end is not None:
-                total += current_end - current_start
-            current_start, current_end = start, end
-        else:
-            current_end = max(current_end, end)
-    if current_end is not None:
-        total += current_end - current_start
+
+
+def _bulleted_role(dated: _DatedLine) -> bool:
+    """A bullet that is a role's own line ("• Marketing Manager, Careem | Jan 2020 - Present"): its dates at one end
+    and the rest a title, every longer word capitalised."""
+    words = re.findall(r"[^\W\d_]{4,}", dated.title)
+    short = len(dated.title.split()) <= TITLE_MAX_WORDS
+    return dated.at_edge and short and bool(words) and not any(w[0].islower() for w in words)
+
+
+def _role_lines(lines: list[str], sections: list[str], today: date) -> dict[int, _DatedLine]:
+    """The lines whose dates are a role's: in a work section, not a course of study's ("BSc 2010 - 2014" with no
+    headings), and on a bullet only when they are most of it ("- Cut 2021-22 costs by 30%" is not a role) or when
+    the whole experience section writes its roles as bullets."""
+    counted = _work_sections(sections)
+    us_order = month_first("\n".join(lines))
+    dated = {
+        index: found
+        for index, (raw, section) in enumerate(zip(lines, sections, strict=True))
+        if section in counted
+        and (found := _dated_line(raw, today, us_order))
+        and (section in WORK_SECTIONS or not (_DEGREE.search(raw) or STUDY.search(fold(raw))))
+    }
+    plain = {sections[index] for index, found in dated.items() if not found.bullet or found.mostly_dates}
+    return {
+        index: found
+        for index, found in dated.items()
+        if not found.bullet
+        or found.mostly_dates
+        or (sections[index] == "experience" and "experience" not in plain and _bulleted_role(found))
+    }
+
+
+def role_span(role: Role, today: date) -> tuple[int, int] | None:
+    """The role's months as (first, the one after its last): "Jan 2019 - Dec 2019" is 12 months, and the next role can
+    start where this one ends. This month isn't over, so it counts only for a role that began in it."""
+    if role.start is None or role.end is None or role.end < role.start:
+        return None
+    return role.start, max(min(role.end + 1, today.year * 12 + today.month), role.start + 1)
+
+
+def _experience_years(lines: list[str], roles: list[Role], today: date) -> float:
+    """Years covered by dated roles, overlaps merged and career breaks left out; a stated "N years of experience" only
+    when nothing is dated."""
+    total, covered = 0, 0
+    for start, end in sorted(span for role in roles if role.kind != "break" and (span := role_span(role, today))):
+        total += max(0, end - max(start, covered))
+        covered = max(covered, end)
     if total:
         return total / 12
     return float(max(stated_years("\n".join(lines)), default=0))
@@ -771,15 +798,32 @@ def _role_kind(title: str, heading: str, section: str) -> str:
     return "intern" if INTERN.search(f"{title} {heading}") else "job"
 
 
-def _roles(lines: list[str], sections: list[str], today: date | None = None) -> list[Role]:
+def _title_above(lines: list[str], index: int) -> str:
+    """The title of a role whose own line holds only dates: the line above, after the one above that when that one
+    names the job and the nearer one only the company ("Marketing Manager" / "Careem" / "Jan 2020 - Present")."""
+    above = _clean(lines[index])
+    if index == 0 or names_a_title(above):
+        return above
+    higher = lines[index - 1].strip()
+    stacked = (
+        higher
+        and higher[0].isupper()
+        and not higher.endswith((".", ",", ";", ":"))
+        and len(higher.split()) <= TITLE_MAX_WORDS
+        and not _BULLET.match(higher)
+        and not _heading(higher)
+        and names_a_title(higher)
+    )
+    return f"{higher}, {above}" if stacked else above
+
+
+def _roles(lines: list[str], sections: list[str], today: date) -> list[Role]:
     """A dated line in a work section starts a role, which runs until the next dated line or heading.
 
-    A line holding only dates ("Jan 2020 - Present") takes its title from the line above, which then belongs to it.
+    A line holding only dates ("Jan 2020 - Present") takes its title from above, and those lines then belong to it.
     Its kind is "project" under a projects heading, "intern" when its title or heading says so, else "job".
     """
-    today = today or date.today()
-    now = today.year * 12 + today.month
-    counted = _work_sections(sections)
+    dated = _role_lines(lines, sections, today)
     roles: list[Role] = []
     in_role = False
     heading = ""
@@ -791,18 +835,14 @@ def _roles(lines: list[str], sections: list[str], today: date | None = None) -> 
         if _heading(raw):
             in_role = False
             heading = line
-        elif _role_dates(raw, section, counted):
-            title = _SINCE.sub(" ", _RANGE.sub(" ", line)).strip(_TITLE_TRIM)
+        elif found := dated.get(index):
+            title = found.title
             if not title and seen and not _heading(lines[seen[-1]]):
-                title = _clean(lines[seen[-1]])
+                title = _title_above(lines, seen[-1])
                 if in_role and roles[-1].end_line == seen[-1] != roles[-1].line:
                     roles[-1].end_line = seen[-2]
-            spans = _date_spans(line, today)
             title = title or line
-            kind = _role_kind(title, heading, section)
-            start = min((s for s, _ in spans), default=None)
-            end = min(now, max(e for _, e in spans)) if spans else None
-            roles.append(Role(index, title, index, start, end, kind))
+            roles.append(Role(index, title, index, found.start, found.end, _role_kind(title, heading, section)))
             in_role = True
         elif in_role:
             roles[-1].end_line = index
@@ -821,6 +861,7 @@ def _avatar_line(lines: list[str]) -> int | None:
 
 
 def parse_resume(resume_text: str, today: date | None = None) -> ParsedResume:
+    today = today or date.today()
     first_line: dict[str, int] = {}  # unit -> line it first appears on; a repeated line keeps its first position
     avatar = _avatar_line(resume_text.splitlines())
     for index, raw in enumerate(resume_text.splitlines()):
@@ -832,20 +873,19 @@ def parse_resume(resume_text: str, today: date | None = None) -> ParsedResume:
             if len(part.strip()) > 2:
                 first_line.setdefault(part.strip(), index)
     units = list(first_line)
-    dated = [u for u in units if _dated(u)]
+    dated = [u for u in units if find_ranges(u, today)]
     profile = " ".join([*units[:3], *dated[:4]])
     degree_units = [u for u in units if _DEGREE.search(u)]
     lines = resume_text.splitlines()
     sections = resume_sections(lines)
     headings = [index for index, line in enumerate(lines) if _heading(line)]
     roles = _roles(lines, sections, today)
-    breaks = {role.line for role in roles if role.kind == "break"}
     return ParsedResume(
         resume_text,
         units,
         list(first_line.values()),
         profile,
-        _experience_years(lines, sections, today or date.today(), breaks),
+        _experience_years(lines, roles, today),
         degree_units,
         unit_sections=[sections[index] for index in first_line.values()],
         roles=roles,

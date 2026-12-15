@@ -140,6 +140,8 @@ export interface JdTerm {
   /** Claude scans: false for experience/education gaps, which Auto-Merge can't fix with a keyword. */
   mergeable?: boolean;
   merge_term?: string;
+  /** Only in the keyword block Auto-Merge added: an ATS finds the word, but no role or project shows it. */
+  listed?: boolean;
 }
 
 export type AiStatus = "met" | "equivalent" | "partial" | "missing";
@@ -443,7 +445,7 @@ export interface Audit {
   answers: SkillAnswer[];
   /** The Resume builder resume this audit scans, if any. */
   resume_id?: number | null;
-  /** After a report edit or Auto-Merge: false when the change couldn't be placed in the linked saved resume. */
+  /** After a report edit: false when the change couldn't be placed in the linked saved resume. Auto-Merge never changes it. */
   resume_updated?: boolean | null;
   /** A rescan that would repeat the latest version says so here instead of making a new version. */
   notice?: string | null;

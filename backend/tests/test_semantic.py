@@ -225,13 +225,13 @@ class TestParsing:
     @pytest.mark.parametrize(
         ("line", "years"),
         [
-            ("Engineer 03/2019 - 05/2024", 5.17),
-            ("Engineer 2019-24", 5.92),
+            ("Engineer 03/2019 - 05/2024", 5.25),
+            ("Engineer 2019-24", 6.0),
             ("Engineer 2019 – present", 7.0),
             ("Nurse since 2019", 7.0),
-            ("Analyst, Jan 2020 to Mar 2022", 2.17),
-            ("Analyst, from Jan 2020 to Mar 2022", 2.17),
-            ("Developer 2018/04 - 2020/09", 2.42),
+            ("Analyst, Jan 2020 to Mar 2022", 2.25),
+            ("Analyst, from Jan 2020 to Mar 2022", 2.25),
+            ("Developer 2018/04 - 2020/09", 2.5),
         ],
     )
     def test_years_from_common_date_formats(self, line, years):
@@ -259,11 +259,11 @@ class TestParsing:
 
     def test_education_dates_are_not_experience(self):
         text = "EXPERIENCE\nStaff Nurse (2020 - 2022)\nEDUCATION\nB.Sc. Nursing, City College (2014 - 2018)"
-        assert parse_resume(text, today=date(2026, 1, 1)).years == pytest.approx(2.92, abs=0.01)
+        assert parse_resume(text, today=date(2026, 1, 1)).years == pytest.approx(3.0, abs=0.01)
 
     def test_education_dates_are_not_experience_without_an_experience_heading(self):
         text = "Staff Nurse (2020 - 2022)\nEducation\nCity College (2014 - 2018)"
-        assert parse_resume(text, today=date(2026, 1, 1)).years == pytest.approx(2.92, abs=0.01)
+        assert parse_resume(text, today=date(2026, 1, 1)).years == pytest.approx(3.0, abs=0.01)
 
     @pytest.mark.parametrize(
         "text",
@@ -275,7 +275,7 @@ class TestParsing:
     )
     def test_degree_dates_and_dates_inside_a_bullet_are_not_roles(self, text):
         resume = parse_resume(text, today=date(2026, 1, 1))
-        assert resume.years == pytest.approx(2.92, abs=0.01)
+        assert resume.years == pytest.approx(3.0, abs=0.01)
         assert len(resume.roles) == 1
 
     def test_research_experience_heading_counts_the_role(self):
@@ -285,15 +285,15 @@ class TestParsing:
         )
         resume = parse_resume(text, today=date(2026, 1, 1))
         assert len(resume.roles) == 1
-        assert resume.years == pytest.approx(5.92, abs=0.01)
+        assert resume.years == pytest.approx(6.0, abs=0.01)
 
     def test_scrum_master_is_a_job_title_not_a_degree(self):
         resume = parse_resume("Scrum Master, Acme 2019 - 2021", today=date(2026, 1, 1))
-        assert resume.years == pytest.approx(2.92, abs=0.01)
+        assert resume.years == pytest.approx(3.0, abs=0.01)
 
     def test_a_bullet_holding_only_dates_still_counts(self):
         resume = parse_resume("EXPERIENCE\nDev, Acme\n- 2019 - 2021", today=date(2026, 1, 1))
-        assert resume.years == pytest.approx(2.92, abs=0.01)
+        assert resume.years == pytest.approx(3.0, abs=0.01)
 
     @pytest.mark.parametrize(
         "line",

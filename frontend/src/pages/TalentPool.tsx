@@ -14,7 +14,7 @@ import { errorMessage } from "@/lib/api";
 import { CANDIDATE_STATUS_TONE } from "@/lib/hiring";
 import { hiringApi } from "@/lib/hiringApi";
 import { formatYears } from "@/lib/experience";
-import { STATUS_LABEL, daysUntil, displayName, isRevealed } from "@/lib/talent";
+import { STATUS_LABEL, daysUntil, displayName, isRevealed, uploadNote } from "@/lib/talent";
 import { MAX_UPLOAD_FILES, ORIGINS, UPLOAD_ACCEPT } from "@/lib/talentApi";
 import type { PoolResume, UploadOut } from "@/lib/talentTypes";
 import { pastelCallout } from "@/lib/reportTone";
@@ -132,7 +132,7 @@ export default function TalentPool() {
           <CardHeader>
             <CardTitle>Add resumes</CardTitle>
             <CardDescription>
-              Resumes with the same email replace the earlier copy.{jobFilter ? ` New people are linked to ${jobRole}.` : ""}
+              A resume with the same name and email replaces the copy you uploaded before.{jobFilter ? ` New people are linked to ${jobRole}.` : ""}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -192,7 +192,7 @@ export default function TalentPool() {
                       <CircleX className="mt-0.5 size-4 shrink-0 text-danger-fg" role="img" aria-label="Failed" />
                     )}
                     <span className="min-w-0 break-words">
-                      {r.file} <span className="text-muted">{r.ok ? (r.updated ? "updated (same email)" : "added") : r.error}</span>
+                      {r.file} <span className="text-muted">{uploadNote(r, blind)}</span>
                     </span>
                   </li>
                 ))}

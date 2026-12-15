@@ -234,7 +234,14 @@ function KeywordGaps({ m }: { m: Metrics }) {
             </TermChip>
           )}
         />
-        <TermList title="Missing" terms={m.missing} render={(t) => <TermChip status="missing">{t.name}</TermChip>} />
+        <TermList title="Missing" terms={m.missing.filter((t) => !t.listed)} render={(t) => <TermChip status="missing">{t.name}</TermChip>} />
+        {m.missing.some((t) => t.listed) && (
+          <TermList
+            title="Listed, no proof in a role"
+            terms={m.missing.filter((t) => t.listed)}
+            render={(t) => <TermChip status="missing">{t.name}</TermChip>}
+          />
+        )}
       </CardContent>
     </Card>
   );
@@ -418,6 +425,7 @@ function MergeDialog({
   missing,
   busy,
   nextLabel,
+  hasSavedResume,
 }: {
   open: boolean;
   onClose: () => void;
@@ -425,13 +433,14 @@ function MergeDialog({
   missing: JdTerm[];
   busy: boolean;
   nextLabel: string;
+  hasSavedResume: boolean;
 }) {
   return (
     <Dialog
       open={open}
       onClose={onClose}
       title={`Add missing keywords into ${nextLabel}`}
-      description="Appends the missing technologies to your resume, rescans it, and saves the result as a new version."
+      description="Lists the missing keywords at the end of this report's copy of your resume, rescans it, and saves a new version."
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
@@ -455,7 +464,8 @@ function MergeDialog({
         <p className={cn("flex gap-2 rounded-lg border p-3 text-sm", pastelCallout.butter)}>
           <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
           <span className="text-fg">
-            Recruiters and interviewers will ask about every skill listed. Before you send the resume, remove anything you haven't actually used.
+            This raises the ATS view only. A must-have counts as met, and the recruiter view rises, once a role shows you used it: Skill Check-in adds
+            that. Before you send the resume, remove anything you haven't actually used.{hasSavedResume && " Your saved resume doesn't change."}
           </span>
         </p>
       </div>
@@ -572,8 +582,7 @@ export default function Report() {
       const { audit: updated, added } = await autoMerge(audit.id);
       const newest = updated.versions[updated.versions.length - 1]!;
       const keywords = added.length === 1 ? "1 keyword" : `${added.length} keywords`;
-      toast.success(`${newest.label} saved: added ${keywords}, ${m.overall}% → ${newest.metrics.overall}%`);
-      warnIfResumeNotUpdated(updated);
+      toast.success(`${newest.label} saved: listed ${keywords}, ATS ${viewsOf(m).ats} → ${viewsOf(newest.metrics).ats}`);
       setMergeOpen(false);
       setParams({}, { replace: true });
     } catch (error) {
@@ -762,7 +771,7 @@ export default function Report() {
                   title={mergeable.length ? "Auto-Merge: append the missing keywords and rescan" : "Auto-Merge: nothing a keyword can fix"}
                 >
                   <GitMerge aria-hidden />
-                  {mergeable.length ? `Add ${mergeable.length} missing ${mergeable.length === 1 ? "keyword" : "keywords"}` : "No missing keywords"}
+                  {mergeable.length ? `Add ${mergeable.length} missing ${mergeable.length === 1 ? "keyword" : "keywords"}` : m.missing.some((t) => t.listed) ? "Keywords listed" : "No missing keywords"}
                 </Button>
                 <Button
                   onClick={() => setCheckinFirst("")}
@@ -978,7 +987,7 @@ export default function Report() {
         />
       )}
       {letterOpen && <CoverLetterDialog audit={audit} version={version} onClose={() => setLetterOpen(false)} />}
-      <MergeDialog open={mergeOpen} onClose={() => setMergeOpen(false)} onConfirm={runMerge} missing={mergeable} busy={busy} nextLabel={nextLabel} />
+      <MergeDialog open={mergeOpen} onClose={() => setMergeOpen(false)} onConfirm={runMerge} missing={mergeable} busy={busy} nextLabel={nextLabel} hasSavedResume={resumeId !== null} />
       <Dialog
         open={deleteOpen}
         onClose={() => setDeleteOpen(false)}

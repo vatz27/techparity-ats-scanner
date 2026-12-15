@@ -157,6 +157,68 @@ def _competencies(rows: list[dict]) -> list[dict]:
     ]
 
 
+def rows_from_bullets(bullets: list[dict]) -> list[dict]:
+    """The scan rows back from the report bullets (they keep every field the scoring reads)."""
+    return [{**b, "status": b["ai_status"], "label": b["terms"][0]["name"]} for b in bullets]
+
+
+LISTED_REASON = (
+    "Only listed in the block Auto-Merge added: a keyword filter finds the word, but no role or project shows it."
+)
+
+
+def credit_listed(metrics: dict, resume_text: str, keywords: str) -> dict:
+    """The scan of a resume without its Auto-Merge block (see merge.split_merged), with the block's `keywords` counted
+    where they count: the ATS finds the words. The requirements stay missing, so the recruiter view and the must-haves
+    met don't move, and Truth Guard flags the claims."""
+    import numpy as np
+
+    from app.engine.gain import gains
+    from app.engine.lift import lift_plan
+    from app.engine.semantic.parse import parse_resume
+    from app.engine.truth import credibility
+
+    bullets, listed = [], set()
+    for bullet in metrics["bullets"]:
+        names = bullet["keywords"] or [bullet["terms"][0]["name"]]
+        hit = None if bullet["literal"] else literal_hit(names, keywords)
+        if hit:
+            bullet = {**bullet, "literal": hit}
+            if bullet["ai_status"] == "missing":
+                bullet["reason"] = LISTED_REASON
+                listed.add(bullet["id"])
+        bullets.append(bullet)
+    rows, domain, cap = rows_from_bullets(bullets), metrics["domain"], metrics["evidence_cap"]
+    scores = score_rows(rows, domain["fit"], cap)
+    metrics = {
+        **metrics,
+        "overall": scores["overall"],
+        "keyword_exactness": scores["exact_wording"],
+        "missing": [
+            {**term, "listed": True, "mergeable": False} if term["id"] in listed else term
+            for term in metrics["missing"]
+        ],
+        "bullets": bullets,
+        "ats": ats.breakdown(rows),
+        "views": {**metrics["views"], "ats": scores["ats"]},
+        "wording_risk": wording_risk(rows),
+        "recommendations": [
+            {**r, "title": r["title"].replace(" not found", " not shown in a role or project")}
+            if listed and r["kind"] == "missing"
+            else r
+            for r in metrics["recommendations"]
+        ],
+        "gaps": gains(rows, domain["fit"], cap),
+        "lift": lift_plan(rows, domain, resume_text, cap),
+    }
+    if "credibility" in metrics:
+        copied = [f for f in metrics["credibility"]["flags"] if f["kind"] == "jd_copy"]
+        result = credibility(rows, parse_resume(resume_text), np.zeros((0, 0)), {})
+        flags = sorted([*result["flags"], *copied], key=lambda f: f["kind"] == "legacy_block")
+        metrics["credibility"] = {**result, "flags": flags}
+    return metrics
+
+
 def build_metrics(
     rows: list[dict],
     *,

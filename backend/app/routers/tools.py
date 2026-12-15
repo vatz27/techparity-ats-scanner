@@ -11,6 +11,7 @@ from app.engine import tech_web
 from app.engine.health import inspect_file
 from app.limits import TechInsightsUser, TechLookupUser, UploadUser
 from app.parsing import UnreadableFile, UnsupportedFile, extract_text
+from app.request_text import clean_text
 from app.schemas import FileTextOut, UtcDatetime
 from app.security import CurrentUser
 
@@ -89,7 +90,7 @@ def file_text(file: Annotated[UploadFile, File()], _: UploadUser) -> FileTextOut
         limit_mb = settings.max_upload_bytes // (1024 * 1024)
         raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, detail=f"File is larger than {limit_mb} MB")
     try:
-        text = extract_text(file.filename or "", data)
+        text = clean_text(extract_text(file.filename or "", data))
     except UnsupportedFile as exc:
         raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail=str(exc)) from exc
     except UnreadableFile as exc:

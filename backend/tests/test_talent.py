@@ -154,6 +154,37 @@ class TestUpload:
         rows = [r for r in pool(client, admin_headers)["resumes"] if r["email"] == "asha.rao@example.com"]
         assert len(rows) == 1 and rows[0]["file_name"] == "asha-v2.txt" and rows[0]["status"] == "shortlisted"
 
+    def test_people_who_share_an_email_stay_apart(self, client, admin_headers):
+        """DATA-2: an agency puts its own address on every resume it sends."""
+        header = "Presented by BrightHire Recruiting - talent@brighthire.example\n"
+        priya, tom = (
+            txt(name=f"{n.split()[0]}.txt", text=f"{n}\n{header}Experience\n- Built APIs")
+            for n in ("Priya Nair", "Tom Becker")
+        )
+        out = upload(client, admin_headers, priya, tom).json()
+        assert (out["added"], out["updated"]) == (2, 0)
+        assert [r["same_email_as"] for r in out["results"]] == [None, "Priya Nair"]
+        # A newer copy of Tom's resume is still Tom's, and only his.
+        again = upload(
+            client, admin_headers, txt(name="t2.txt", text=f"TOM  Becker\n{header}- Now leads a team")
+        ).json()
+        assert (again["updated"], again["results"][0]["id"]) == (1, out["results"][1]["id"])
+        assert again["results"][0]["same_email_as"] is None
+        names = [r["name"] for r in pool(client, admin_headers)["resumes"] if r["email"] == "talent@brighthire.example"]
+        assert sorted(names) == ["Priya Nair", "TOM  Becker"]
+
+    def test_a_name_that_is_not_the_persons_never_merges(self, client, admin_headers):
+        """The company at the top of every resume, or a file name, is not evidence that two resumes are one person."""
+        branded = "BrightHire Recruiting\ntalent@brighthire.example\n- Worked on project {}"
+        nameless = "cv@agency.example\n- Worked on project {}"
+        for text in (branded, nameless):
+            files = [txt(name="resume.txt", text=text.format(n)) for n in (1, 2)]
+            out = upload(client, admin_headers, *files).json()
+            assert (out["added"], out["updated"]) == (2, 0)
+            assert out["results"][1]["same_email_as"]
+            # The very same text is the same resume, whatever it says.
+            assert upload(client, admin_headers, files[0]).json()["updated"] == 1
+
     def test_consent_is_required(self, client, admin_headers):
         assert upload(client, admin_headers, txt(), consent=None).status_code == 422
         assert upload(client, admin_headers, txt(), consent="false").status_code == 422
@@ -172,6 +203,28 @@ class TestUpload:
     def test_at_most_20_files(self, client, admin_headers):
         files = [txt(name=f"{i}.txt", text=RESUME.replace("asha.rao", f"a{i}")) for i in range(21)]
         assert upload(client, admin_headers, *files).status_code == 422
+
+
+class TestUploadQuota:
+    def test_every_file_of_a_batch_counts(self, client, admin_headers, monkeypatch):
+        """SEC-1 and LOGIC-7: batches of 20 files had no daily limit at all."""
+        monkeypatch.setattr("app.limits.settings", replace(settings, daily_talent_upload_quota=3))
+        bad = ("x.exe", b"MZ", "application/octet-stream")
+        assert upload(client, admin_headers, txt(), bad).status_code == 200
+        parsed = []
+        monkeypatch.setattr("app.routers.talent.extract_text", lambda name, _: parsed.append(name) or RESUME)
+        over = upload(client, admin_headers, txt(), docx_file())
+        assert over.status_code == 429 and int(over.headers["Retry-After"]) > 0
+        assert "3 candidate resumes a day" in over.json()["detail"] and parsed == []
+        assert upload(client, admin_headers, txt()).status_code == 200  # the refused batch used nothing
+        assert upload(client, admin_headers, txt()).status_code == 429
+        other = make_recruiter(client, admin_headers)
+        assert upload(client, other, txt()).status_code == 200
+
+    def test_a_refused_request_uses_none(self, client, admin_headers, monkeypatch):
+        monkeypatch.setattr("app.limits.settings", replace(settings, daily_talent_upload_quota=1))
+        assert upload(client, admin_headers, txt(), consent=None).status_code == 422
+        assert upload(client, admin_headers, txt()).status_code == 200
 
 
 class TestPool:

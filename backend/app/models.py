@@ -23,6 +23,9 @@ from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 
 from app.db import Base, UTCDateTime
 
+# The largest id an Integer column holds. Postgres refuses to compare the column with anything larger.
+MAX_DB_ID = 2**31 - 1
+
 # The allowed values of each string "enum" column, enforced by a CHECK constraint. The API's Literal types must list
 # the same values (tests/test_schema.py checks they match).
 ROLES = ("admin", "user")
@@ -79,7 +82,9 @@ class User(Base):
     audits: Mapped[list["Audit"]] = relationship(back_populates="owner", cascade="all, delete-orphan")
     sessions: Mapped[list["UserSession"]] = relationship(back_populates="user", cascade="all, delete-orphan")
     identities: Mapped[list["UserIdentity"]] = relationship(back_populates="user", cascade="all, delete-orphan")
-    talent_resumes: Mapped[list["TalentResume"]] = relationship(cascade="all, delete-orphan", passive_deletes=True)
+    talent_resumes: Mapped[list["TalentResume"]] = relationship(
+        cascade="all, delete-orphan", passive_deletes=True, foreign_keys="TalentResume.owner_id"
+    )
     resumes: Mapped[list["Resume"]] = relationship(back_populates="owner", cascade="all, delete-orphan")
     hiring_jobs: Mapped[list["HiringJob"]] = relationship(cascade="all, delete-orphan")
 
@@ -214,14 +219,20 @@ class TalentResume(Base):
 
     __tablename__ = "talent_resumes"
     __table_args__ = (
-        UniqueConstraint("owner_id", "email", name="uq_talent_owner_email"),
+        # One row per applicant in each pool (NULLs never collide, so uploads are not limited).
+        UniqueConstraint("owner_id", "applicant_id", name="uq_talent_owner_applicant"),
         one_of("status", CANDIDATE_STATUSES, "ck_talent_resumes_status"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     owner_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(160))
-    # Unique per owner (NULLs never collide), so a re-upload of the same person updates their row.
+    # The Skora user this row was copied from: they applied, or were contacted from Suggested profiles. Only this link
+    # lets an application refresh a row; the name and email on a resume are whatever its author typed. None: uploaded.
+    applicant_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL", name="fk_talent_resumes_applicant_id_users"), nullable=True
+    )
+    # Not unique: an agency puts its own address on every resume it sends, and anyone can type anyone's address.
     email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     file_name: Mapped[str] = mapped_column(String(255))
     origin: Mapped[str] = mapped_column(String(80))
@@ -311,6 +322,10 @@ class HiringJob(Base):
     def location(self) -> str:
         return f"{self.city.strip()}, {self.country}" if self.city and self.city.strip() else self.country
 
+    def shows_to_seekers(self, today: date) -> bool:
+        """Open, posted and not past its expiry date, as Job openings lists it (routers/openings.py)."""
+        return self.status == "Open" and self.posted and (self.expiry_date is None or self.expiry_date >= today)
+
     def forget_profile_stats(self) -> None:
         """The last Suggested profiles numbers no longer describe this job (its JD or its owner's pool changed)."""
         self.ranked = self.strong = self.best_fit = None
@@ -342,6 +357,25 @@ def clear_profile_stats(db: Session, owner_ids: Collection[int]) -> None:
             .where(HiringJob.owner_id.in_(list(owner_ids)))
             .values(ranked=None, strong=None, best_fit=None)
         )
+
+
+def same_name(a: str, b: str) -> bool:
+    return " ".join(a.split()).casefold() == " ".join(b.split()).casefold()
+
+
+def lock_pool(db: Session, owner_id: int) -> None:
+    """Holds an employer's candidate pool until commit, so two requests at once can't both miss a row and add it twice.
+    SQLite has no row locks (the statement is a plain read there); uq_talent_owner_applicant still holds."""
+    db.execute(select(User.id).where(User.id == owner_id).with_for_update(key_share=True))
+
+
+def pool_row_of(pool: Collection[TalentResume], user_id: int, email: str | None, name: str) -> TalentResume | None:
+    """The pool row of a Skora user: the one linked to them, else an uploaded one with the same email and name."""
+    linked = next((row for row in pool if row.applicant_id == user_id), None)
+    if linked is not None or not email:
+        return linked
+    uploaded = (row for row in pool if row.applicant_id is None and (row.email or "").lower() == email)
+    return next((row for row in uploaded if same_name(row.name, name)), None)
 
 
 def find_user_by_email(db: Session, email: str) -> User | None:

@@ -3,13 +3,14 @@ import threading
 from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, Request, status
+from fastapi import Depends, FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.cleanup import CleanupWorker
 from app.config import settings
 from app.db import SessionLocal, engine, schema_problem
+from app.request_text import CleanRequestText, known_ids
 from app.routers import admin, audits, auth, help, hiring, jobs, openings, resumes, sso, talent, tools, triage
 from app.scanner import effective_engine
 from app.seed import seed_if_empty
@@ -86,10 +87,12 @@ def create_app() -> FastAPI:
         title="Skora API",
         version="2.0.0",
         lifespan=lifespan,
+        dependencies=[Depends(known_ids)],
         docs_url="/docs" if docs else None,
         redoc_url="/redoc" if docs else None,
         openapi_url="/openapi.json" if docs else None,
     )
+    app.add_middleware(CleanRequestText)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,

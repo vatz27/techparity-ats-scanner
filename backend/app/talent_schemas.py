@@ -43,6 +43,8 @@ class UploadResult(BaseModel):
     error: str | None = None
     id: int | None = None
     updated: bool | None = None
+    # Added although someone in the pool has the same email: their name, so the recruiter can check for a duplicate.
+    same_email_as: str | None = None
 
 
 class UploadOut(BaseModel):

@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from app.schemas import UtcDatetime
+from app.schemas import DbId, UtcDatetime
 
 # What a seeker sees of a job they applied to: still Open, past its expiry date, or Closed (anything else: the
 # employer moved it on from Open or stopped posting it).
@@ -42,7 +42,7 @@ class OpeningDetail(OpeningOut):
 
 
 class ApplyIn(BaseModel):
-    resume_id: int
+    resume_id: DbId
 
 
 class ApplicationOut(BaseModel):

@@ -217,12 +217,12 @@ def test_open_ended_roles_end_today(now):
 
 def test_overlapping_jobs_are_not_double_counted():
     block = years_block("EXPERIENCE\nDev, A (Jan 2018 - Dec 2021)\nLead, B (Jan 2020 - Dec 2022)\nDev, C (2019 - 2020)")
-    assert block["total_years"] == pytest.approx(4.9)  # Jan 2018 - Dec 2022 once
+    assert block["total_years"] == pytest.approx(5.0)  # Jan 2018 - Dec 2022 once
 
 
 def test_internships_are_counted_separately_never_in_the_total():
     block = years_block("EXPERIENCE\nSoftware Intern, G (Jun 2018 - Dec 2018)\nDeveloper, A (Jan 2019 - Jan 2021)")
-    assert (block["total_years"], block["internship_years"]) == (2.0, 0.5)
+    assert (block["total_years"], block["internship_years"]) == (2.1, 0.6)
 
 
 @pytest.mark.parametrize("dates", ["Jan 2030 - Dec 2031", "Dec 2022 - Jan 2020"])
@@ -234,7 +234,7 @@ def test_future_or_backwards_dates_add_no_years(dates):
 
 @pytest.mark.parametrize(
     ("dates", "have", "verdict", "row"),
-    [("May 2021 - Nov 2025", 4.5, "short", "partial"), ("Nov 2020 - Nov 2025", 5.0, "meets", "met")],
+    [("May 2021 - Nov 2025", 4.6, "short", "partial"), ("Nov 2020 - Nov 2025", 5.1, "meets", "met")],
 )
 def test_five_plus_years_needs_five(dates, have, verdict, row):
     jd = "Java Developer\nRequirements\n- 5+ years of Java development experience\n"
