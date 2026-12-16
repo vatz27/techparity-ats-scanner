@@ -15,6 +15,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
+from functools import partial
 
 import numpy as np
 
@@ -360,7 +361,7 @@ class Context:
     experience: dict = field(default_factory=dict)
 
 
-def _evidence(text: str) -> str:
+def short_evidence(text: str) -> str:
     return text if len(text) <= MAX_EVIDENCE_CHARS else text[: MAX_EVIDENCE_CHARS - 1].rstrip() + "…"
 
 
@@ -476,6 +477,18 @@ def _best(ctx: Context, query: str, lexical: bool = False, units: set[int] | Non
     return float(scores[index]), ctx.cv.units[ctx.match_units[index]]
 
 
+# (requirement text, how many) -> the closest resume lines, best first, each with its line number in the resume.
+Nearest = Callable[[str, int], list[tuple[str, int]]]
+
+
+def _nearest(ctx: Context, text: str, count: int) -> list[tuple[str, int]]:
+    if not len(ctx.match_vectors):
+        return []
+    order = np.argsort(-(ctx.match_vectors @ embed([expand(text)])[0]), kind="stable")
+    units = list(dict.fromkeys(ctx.match_units[i] for i in order))[:count]
+    return [(ctx.cv.units[unit], ctx.cv.unit_lines[unit]) for unit in units]
+
+
 def _match_texts(cv: ParsedResume) -> tuple[list[str], list[int]]:
     """The texts _best embeds and the unit each belongs to: every unit but a section heading ("SKILLS" is never
     evidence), for a skills list also each run of its first items ("C#, SQL, Git" -> "C#", "C#, SQL"), so the
@@ -503,7 +516,7 @@ def _match_texts(cv: ParsedResume) -> tuple[list[str], list[int]]:
 def _result(status: str, evidence: str | None, reason: str, equivalent: str = "", literal: str | None = None) -> dict:
     return {
         "status": status,
-        "evidence": [_evidence(evidence)] if evidence and status != "missing" else [],
+        "evidence": [short_evidence(evidence)] if evidence and status != "missing" else [],
         # The full resume unit, mapped to its line number by semantic_scan.
         "unit": evidence if status != "missing" else None,
         "resume_equivalent": equivalent,
@@ -1027,7 +1040,7 @@ def _refused(ctx: Context, req: JdRequirement) -> dict | None:
     for unit in ctx.cv.units:
         held = {m.lower().rstrip("s") for m in _AVAILABILITY.findall(unit)}
         if topics & held and _UNAVAILABLE.search(unit) and not find_ranges(unit, date.today()):
-            return _result("missing", None, f'The resume says otherwise: "{_evidence(unit)}".')
+            return _result("missing", None, f'The resume says otherwise: "{short_evidence(unit)}".')
     return None
 
 
@@ -1339,9 +1352,9 @@ def semantic_scan(
     jd_text: str,
     resume_text: str,
     today: date | None = None,
-    second_look: Callable[[str, list[dict], str], dict] | None = None,
+    second_look: Callable[[str, list[dict], Nearest], dict] | None = None,
 ) -> dict:
-    """`second_look(role title, rows, resume text)` may correct rows in place before anything is scored from them."""
+    """`second_look(role title, rows, nearest)` may correct rows in place before anything is scored from them."""
     started = time.perf_counter()
     jd = parse_jd(jd_text)
     cv = parse_resume(resume_text, today)
@@ -1380,7 +1393,7 @@ def semantic_scan(
                 "evidence_line": unit_line.get(unit) if unit else None,
             }
         )
-    looked = second_look(jd.title, rows, resume_text) if second_look else None
+    looked = second_look(jd.title, rows, partial(_nearest, ctx)) if second_look else None
     domain = _domain(ctx, rows)
     # Descriptive requirement lines were embedded by _assess_line, so these vectors come from the cache.
     line_reqs = [r for r in jd.requirements if r.source == "line"]

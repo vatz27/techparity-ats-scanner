@@ -12,6 +12,7 @@ log = logging.getLogger(__name__)
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 FALLBACK_MODEL_PREFIXES = ("claude-opus-5", "claude-fable-5", "claude-sonnet-5-5")
+NO_THINKING_PREFIX = "claude-haiku-5-5"
 MAX_TOKENS = 16000
 
 
@@ -32,18 +33,24 @@ def _fallback_options(model: str) -> dict:
     return {}
 
 
+def _thinking_options(model: str, quick: bool) -> dict:
+    return {"thinking": {"type": "disabled"}} if quick and model.startswith(NO_THINKING_PREFIX) else {}
+
+
 def structured_call[T: BaseModel](
-    system: str, user: str, schema: type[T], timeout: float | None = None
+    system: str, user: str, schema: type[T], timeout: float | None = None, quick: bool = False
 ) -> tuple[T, dict]:
     """Run one Claude call constrained to `schema`. Returns the parsed object and usage info. A `timeout` (seconds)
-    is for calls someone is waiting on: one shorter try, then the caller's own fallback."""
+    is for calls someone is waiting on: one shorter try, then the caller's own fallback. `quick` is for small questions:
+    least effort, and no thinking first on the models that allow that (thinking is most of a short call's cost)."""
     client = _client() if timeout is None else _client().with_options(timeout=timeout, max_retries=0)
     try:
         response = client.beta.messages.parse(
             model=settings.ai_model,
             max_tokens=MAX_TOKENS,
             **_fallback_options(settings.ai_model),
-            output_config={"effort": settings.ai_effort},
+            **_thinking_options(settings.ai_model, quick),
+            output_config={"effort": "low" if quick else settings.ai_effort},
             system=system,
             messages=[{"role": "user", "content": user}],
             output_format=schema,

@@ -135,7 +135,7 @@ For recruiter accounts and admins (an admin turns on **Is recruiter** in User ma
 |---|---|---|---|---|
 | **Local semantic (default)** | `semantic` | $0 | ~50–200 ms | any |
 | Claude | `claude` (needs `ANTHROPIC_API_KEY`) | ~$0.10 (Opus 5.5), ~$0.004 (Haiku 5.5) | ~40 s | any |
-| Local + Claude second look | `semantic` with `AI_SECOND_LOOK=true` and `ANTHROPIC_API_KEY` | not measured yet | not measured yet | any |
+| Local + Claude second look | `semantic` with `AI_SECOND_LOOK=true` and `ANTHROPIC_API_KEY` | ~$0.0001 (Haiku 5.5) | ~1.3 s | any |
 | Rule engine | `rules` | $0 | ~3 ms | tech only |
 
 Fallback order: Claude → local semantic → rules. The report says which engine ran and why.

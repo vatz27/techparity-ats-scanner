@@ -156,8 +156,8 @@ def create_audit(
     resume_id: int | None = None,
 ) -> Audit:
     audit = Audit(owner=owner, title=title, resume_id=resume_id)
-    _append_version(db, audit, jd_text, resume_text, "Initial scan", engine, file_check)
     db.add(audit)
+    _append_version(db, audit, jd_text, resume_text, "Initial scan", engine, file_check)
     db.commit()
     return audit
 

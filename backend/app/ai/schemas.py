@@ -45,8 +45,14 @@ class RequirementMatch(BaseModel):
     reason: str = Field(description="One sentence explaining the status")
 
 
+class LineMatch(BaseModel):
+    id: str
+    status: Status
+    line: int
+
+
 class SecondLook(BaseModel):
-    matches: list[RequirementMatch]
+    matches: list[LineMatch]
 
 
 class Advice(BaseModel):

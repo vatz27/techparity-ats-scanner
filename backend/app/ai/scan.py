@@ -8,9 +8,11 @@ Pipeline:
 """
 
 import hashlib
+import logging
 import time
 from collections.abc import Callable
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.ai import prompts
@@ -21,6 +23,8 @@ from app.engine.assess import DOMAIN_CAP, build_metrics, literal_hit, normalize,
 from app.models import AiCache
 
 __all__ = ["DOMAIN_CAP", "ai_scan", "literal_hit", "normalize", "quote_in_resume"]
+
+log = logging.getLogger(__name__)
 
 
 def _hash(*parts: str) -> str:
@@ -33,8 +37,11 @@ def cached(db: Session, kind: str, parts: tuple[str, ...], compute: Callable[[],
     if row is not None:
         return row.payload, True
     payload = compute()
-    db.add(AiCache(key=key, kind=kind, payload=payload))
-    db.flush()
+    try:
+        with db.begin_nested():
+            db.add(AiCache(key=key, kind=kind, payload=payload))
+    except IntegrityError:
+        log.info("The same %s answer was just saved by another request", kind)
     return payload, False
 
 

@@ -26,6 +26,8 @@ TIMEOUT_SECONDS = 45.0
 _CONTACTS = ("name", "email", "phone", "website", "linkedin", "github")
 _PLACEHOLDER = re.compile(r"\[[^\]]*\]")
 _SIGNATURE = "[Your name]"
+# "Mentored two juniors" is how a resume says "helped two juniors": a better word, not a new claim.
+_REWORDING = "mentoring"
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 
 SYSTEM = (
@@ -33,8 +35,10 @@ SYSTEM = (
     "writer. Write polished, confident, concise professional English that reads naturally to recruiters and parses "
     "cleanly in applicant tracking systems: no buzzword padding, no clichés such as 'results-driven' or 'go-getter', "
     "no first person ('I', 'my'), no emojis. Never invent facts, employers, dates, numbers or skills the person has "
-    "not given, and keep every number they wrote. Where a figure would make a line stronger but none was given, "
-    "write a [placeholder] such as [X%] or [N users] for the person to fill in. Start every experience bullet with "
+    "not given, and keep every number they wrote. Never work out a new figure from theirs, "
+    "and never add ownership, scale, reliability, quality or business results they did not state. Where a figure "
+    "would make a line stronger but none was given, write a [placeholder] such as [X%] or [N users] for the "
+    "person to fill in. Start every experience bullet with "
     "a strong past-tense action verb (Led, Built, Automated, Reduced…), say what was done, how, and the result, keep "
     "each bullet to one sentence under 30 words, and fix spelling and grammar."
 )
@@ -55,7 +59,7 @@ def _call[T: BaseModel](system: str, user: str, schema: type[T]) -> T | None:
     if not claude_enabled():
         return None
     try:
-        parsed, _ = structured_call(system, user, schema, timeout=TIMEOUT_SECONDS)
+        parsed, _ = structured_call(system, user, schema, timeout=TIMEOUT_SECONDS, quick=True)
         return parsed
     except AIUnavailable as exc:
         log.warning("Claude unavailable, using rules: %s", exc)
@@ -79,9 +83,12 @@ def _numbers(text: str) -> set[str]:
 
 def _invented(source: str, written: str) -> bool:
     """Whether `written` has a number or a technology that `source` doesn't. A [placeholder] is for the person to fill
-    in, so it isn't a claim."""
+    in, so it isn't a claim; a technology they wrote in lower case ("sql") is theirs."""
     written = _PLACEHOLDER.sub(" ", written)
-    return bool(_numbers(written) - _numbers(source)) or bool(find_terms(written).keys() - find_terms(source).keys())
+    had = find_terms(source)
+    new = [hit.spelling for term, hit in find_terms(written).items() if term not in had and term != _REWORDING]
+    named = [re.search(rf"(?<!\w){re.escape(spelling)}(?!\w)", source, re.I) for spelling in new]
+    return bool(_numbers(written) - _numbers(source)) or not all(named)
 
 
 def _shown(skill: str, resume: str) -> bool:

@@ -44,8 +44,8 @@ class Claude:
         self.answers = answers
         self.sent: list[str] = []
 
-    def __call__(self, system, user, schema, timeout=None):
-        assert timeout, "someone is waiting on this call"
+    def __call__(self, system, user, schema, timeout=None, quick=False):
+        assert timeout and quick, "someone is waiting on this call"
         self.sent.append(user)
         answer = self.answers[schema.__name__]
         if isinstance(answer, Exception):
@@ -59,7 +59,6 @@ def claude(monkeypatch):
         fake = Claude(**answers)
         monkeypatch.setattr(ai, "claude_enabled", lambda: True)
         monkeypatch.setattr(ai, "structured_call", fake)
-        monkeypatch.setattr(look, "structured_call", fake)
         return fake
 
     return use
@@ -97,6 +96,12 @@ class TestWriting:
         assert out["after"] == [good, rules.improve_bullet("Helped the support team")]
         assert out["mode"] == "claude"
 
+    def test_better_words_for_the_same_facts_are_kept(self, claude):
+        data = {"experience": [{"bullets": ["worked on slow sql query fixing", "helped juniors"]}]}
+        written = ["Optimized slow SQL queries", "Mentored junior engineers"]
+        claude(_Bullets={"bullets": written})
+        assert ai.improve("bullets", data, 0)["after"] == written
+
     def test_a_placeholder_for_a_number_is_fine(self, claude):
         asked = "Supported a team of [N] people, improving response time by [X%]"
         claude(_Bullets={"bullets": ["Built payment services in Go, cutting errors by 35%", asked]})
@@ -127,45 +132,73 @@ RESUME = (
 )
 
 
-def seen(status="met", quote=PROOF, row_id="R2"):
-    return {
-        "matches": [
-            {"id": row_id, "status": status, "evidence": [quote], "resume_equivalent": "", "reason": "Shown in sales."}
-        ]
-    }
+class SecondLook(Claude):
+    """Says the unclear line is shown by the resume line about festival sales."""
+
+    def __init__(self, status="met", line=None):
+        super().__init__()
+        self.status, self.line = status, line
+
+    def __call__(self, system, user, schema, timeout=None, quick=False):
+        number = next(int(text.split(".")[0]) for text in user.splitlines() if text.endswith(PROOF))
+        line = number if self.line is None else self.line
+        self.answers = {"SecondLook": {"matches": [{"id": "R2", "status": self.status, "line": line}]}}
+        return super().__call__(system, user, schema, timeout, quick)
 
 
 class TestSecondLook:
+    @pytest.fixture
+    def claude(self, monkeypatch):
+        def use(fake):
+            monkeypatch.setattr(look, "structured_call", fake)
+            return fake
+
+        return use
+
     def scan(self):
         metrics = semantic_scan(JD, RESUME, second_look=lambda *args: look.second_look(None, *args))
         return metrics, next(b for b in metrics["bullets"] if b["text"].startswith("Keep production"))
 
     def test_only_the_unclear_line_is_sent_without_contacts(self, claude):
         assert next(b for b in semantic_scan(JD, RESUME)["bullets"] if b["text"].startswith("Keep"))["id"] == "R2"
-        fake = claude(SecondLook=seen())
+        fake = claude(SecondLook())
         metrics, row = self.scan()
-        assert row["ai_status"] == "met" and row["evidence"] == [PROOF] and row["reason"] == "Shown in sales."
+        assert (
+            row["ai_status"] == "met"
+            and row["evidence"] == [PROOF]
+            and row["reason"] == "This resume line shows it in other words."
+        )
         assert RESUME.splitlines()[row["evidence_line"]].endswith(PROOF)
         assert metrics["second_look"] == {"checked": 1, "changed": 1}
         assert metrics["overall"] > semantic_scan(JD, RESUME)["overall"]
-        asked = fake.sent[0].split("<requirements>")[1].split("</requirements>")[0]
-        assert "Keep production" in asked and '"Go"' not in asked
+        asked = fake.sent[0].split("Resume lines:")[0]
+        assert "R2: Keep production" in asked and "R1" not in asked
         assert "pat.lee" not in fake.sent[0]
 
-    def test_a_quote_that_is_not_in_the_resume_changes_nothing(self, claude):
-        claude(SecondLook=seen(quote="Ran a 24/7 production platform"))
+    def test_a_line_that_was_never_sent_changes_nothing(self, claude):
+        claude(SecondLook(line=99))
         metrics, row = self.scan()
         assert metrics["second_look"]["changed"] == 0
         assert metrics["overall"] == semantic_scan(JD, RESUME)["overall"]
 
+    def test_weak_evidence_for_a_missing_line_changes_nothing(self, claude):
+        assert next(b for b in semantic_scan(JD, RESUME)["bullets"] if b["id"] == "R2")["ai_status"] == "missing"
+        claude(SecondLook(status="partial"))
+        metrics, row = self.scan()
+        assert metrics["second_look"]["changed"] == 0 and row["ai_status"] == "missing"
+
     def test_if_claude_fails_the_local_scan_stands(self, claude):
-        claude(SecondLook=AIUnavailable("The Claude API key was rejected"))
+
+        def rejected(*args, **kwargs):
+            raise AIUnavailable("The Claude API key was rejected")
+
+        claude(rejected)
         metrics, _ = self.scan()
         assert metrics["second_look"]["error"] == "The Claude API key was rejected"
         assert metrics["overall"] == semantic_scan(JD, RESUME)["overall"]
 
     def test_it_is_off_until_turned_on_and_a_rescan_asks_once(self, client, claude, monkeypatch):
-        fake = claude(SecondLook=seen())
+        fake = claude(SecondLook())
         with SessionLocal() as db:
             assert "second_look" not in run_scan(db, JD, RESUME) and not fake.sent
             on = dataclasses.replace(settings, ai_second_look=True, anthropic_key_set=True, scan_engine="semantic")

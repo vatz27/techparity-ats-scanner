@@ -164,7 +164,7 @@ export default function HowWeScore() {
         <p>
           We test the local engine on 202 made-up resume and job pairs with 1,042 labelled checks. On the last group of
           pairs it had never seen, it agreed with the labels on 82% of the checks. After we fixed what those pairs
-          showed, it agrees on 92% of all of them. A developer wrote the labels and no recruiter has reviewed them yet,
+          showed, it agrees on 94% of all of them. A developer wrote the labels and no recruiter has reviewed them yet,
           so treat the score as a guide, not a guarantee.
         </p>
         <p>
