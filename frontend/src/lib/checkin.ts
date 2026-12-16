@@ -2,7 +2,7 @@
 // words under the role they pick. Kept apart from the component so it can be tested without a DOM.
 
 import { bulletId, bulletStatus, viewsOf } from "./evidence";
-import type { BulletResult, GapEstimate, Metrics, ResumeEdit, ResumeMap, SkillAnswer } from "./types";
+import type { BulletResult, GapEstimate, Importance, Metrics, ResumeEdit, ResumeMap, SkillAnswer } from "./types";
 
 export const MAX_CHECKIN_CARDS = 10;
 export const WHAT_MIN = 15;
@@ -18,7 +18,7 @@ export interface CheckinCard {
   term: string;
   /** The JD line it comes from. */
   text: string;
-  importance?: "must" | "nice";
+  importance?: Importance;
   /** Named in the resume only in a skills list or summary (Truth Guard). */
   unsupported: boolean;
   kind?: BulletResult["kind"];

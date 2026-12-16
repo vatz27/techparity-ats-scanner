@@ -186,8 +186,8 @@ def _question(row: dict, rows: list[dict], normalized_resume: str) -> dict:
 
 
 def _asked(row: dict) -> bool:
-    """Met and missing must-haves, and every equivalent or partial requirement."""
-    return row["importance"] == "must" or row["status"] in _PROBED
+    """Met and missing must-haves and responsibilities, and every equivalent or partial requirement."""
+    return row["importance"] != "nice" or row["status"] in _PROBED
 
 
 def interview_prep(rows: list[dict], resume_text: str) -> dict:

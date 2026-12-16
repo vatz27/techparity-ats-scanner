@@ -27,6 +27,7 @@ from app.engine.semantic.embedder import MODEL_NAME, embed
 from app.engine.semantic.glossary import expand, meaning
 from app.engine.semantic.parse import (
     _BULLET,
+    LINK_WORD,
     WORK_SECTIONS,
     JdRequirement,
     ParsedJd,
@@ -548,6 +549,23 @@ def _in_work(ctx: Context, unit: str) -> bool:
     return any(u == unit and s in WORK_SECTIONS for u, s in zip(ctx.cv.units, ctx.cv.unit_sections, strict=True))
 
 
+_RATED_BASIC = "only as basic or coursework"
+# "Basic knowledge of SQL" is met by basic SQL.
+_ASKS_BASIC = re.compile(r"\b(?:basics?|beginner|elementary|introductory|exposure to|awareness of)\b", re.I)
+
+
+def _rates_it_basic(unit: str, spelling: str) -> bool:
+    """The level is the skill's own ("AWS (basic)", "RAG basics"), not a later item's on the same line."""
+    found = keyword_pattern(spelling).search(unit)
+    rest = unit[found.end() :] if found else ""
+    bracket = _BRACKET.match(rest)
+    return bool(_LIGHT_BRACKET.search(bracket[1]) if bracket else re.match(r"\s+basics\b", rest, re.I))
+
+
+def _in_skills(ctx: Context, unit: str) -> bool:
+    return any(u == unit and s == "skills" for u, s in zip(ctx.cv.units, ctx.cv.unit_sections, strict=True))
+
+
 def _qualified(ctx: Context, req: JdRequirement, unit: str, spelling: str) -> str | None:
     """Why a mention that is not negated is still only partial evidence, or None when it is full evidence."""
     found = keyword_pattern(spelling).search(unit)
@@ -560,8 +578,9 @@ def _qualified(ctx: Context, req: JdRequirement, unit: str, spelling: str) -> st
     before, rest = unit[: found.start()], unit[found.end() :]
     bracket = _BRACKET.match(rest)
     after = bracket.group(1) if bracket else _CLAUSE_BREAK.split(rest)[0]
-    if _LIGHT_BRACKET.search(after) if bracket else _LIGHT_CLAUSE.search(after):
-        return "only as basic or coursework"
+    light = _LIGHT_BRACKET.search(after) if bracket else _LIGHT_CLAUSE.search(after)
+    if light and not _ASKS_BASIC.search(req.text):
+        return _RATED_BASIC
     if _LIGHT_BEFORE.search(before) or (_LIGHT_USE.search(unit) and not _BASIC_LANGUAGE.search(req.text)):
         return "only as basic use or a first try"
     if _HEDGE.search(_SENTENCE_BREAK.split(before)[-1]):
@@ -583,7 +602,7 @@ def _literal(ctx: Context, req: JdRequirement, spellings: list[str]) -> dict | N
     """Met if any mention of a spelling is plain evidence (one negated line doesn't hide another that names it), unless
     the resume also says it lacks the term ("No production Go; a small Go CLI"): then partial. Partial if every mention
     is qualified (basic, familiarity, pending, a lower level or version); missing if every mention says it lacks it."""
-    negated, lacks, met, qualified = False, False, None, None
+    negated, lacks, met, qualified, rated = False, False, None, None, None
     for spelling in spellings:
         for unit in _units_with(ctx, spelling):
             negation = _negation(unit, spelling)
@@ -594,8 +613,13 @@ def _literal(ctx: Context, req: JdRequirement, spellings: list[str]) -> dict | N
             why = _qualified(ctx, req, unit, spelling)
             if why:
                 qualified = qualified or (unit, spelling, why)
+                if why == _RATED_BASIC and _in_skills(ctx, unit) and _rates_it_basic(unit, spelling):
+                    rated = (unit, spelling)
             elif met is None:
                 met = (unit, spelling)
+    if met and rated and not lacks:
+        reason = f"{req.label} is used in the resume, but its skills list rates it basic."
+        return _result("partial", met[0], reason, literal=met[1])
     if met and not lacks:
         found = f' (as "{met[1]}")' if met[1].lower() != req.label.lower() else ""
         return _result("met", met[0], f"Named in the resume{found}.", literal=met[1])
@@ -1082,6 +1106,7 @@ def _headline(ctx: Context) -> str | None:
         for piece in re.split(r"\s*[|•]\s*", unit):
             if (
                 piece
+                and not LINK_WORD.fullmatch(piece)
                 and len(piece.split()) <= _HEADLINE_WORDS * 2
                 and not re.search(r"\d|@|https?:|www\.|\.com", piece)
             ):
@@ -1091,7 +1116,7 @@ def _headline(ctx: Context) -> str | None:
 
 def _resume_field(ctx: Context) -> str:
     """What the resume's field is called in the report: its headline, else the latest job's title."""
-    latest = next((_role_name(r.title) for r in ctx.cv.roles if r.title), None)
+    latest = next((_role_name(r.title) for r in [*ctx.cv.roles, *ctx.cv.undated] if r.title), None)
     return _headline(ctx) or latest or "the resume"
 
 
@@ -1177,6 +1202,31 @@ def _accept_choices(ctx: Context, req: JdRequirement, result: dict) -> dict:
     return result
 
 
+def choice_counts(requirements: list[JdRequirement]) -> dict[str, int]:
+    """How many named requirements share each one's choice: 2 for Go and for Python in "Go or Python", 1 for most."""
+    lines: dict[str, list[JdRequirement]] = {}
+    for req in requirements:
+        if req.source != "line":
+            lines.setdefault(req.text, []).append(req)
+
+    def shares(one: JdRequirement, other: JdRequirement) -> bool:
+        names = {one.label, *one.keywords}
+        offered = _other_choices(one.text, [other.label, *other.keywords]) + _listed_examples(one.text, other)
+        return one.id == other.id or any(keyword_pattern(n).search(o) for n in names for o in offered)
+
+    return {
+        req.id: 1 if req.source == "line" else sum(shares(req, other) for other in lines[req.text])
+        for req in requirements
+    }
+
+
+def _listed_examples(text: str, req: JdRequirement) -> list[str]:
+    """The job's other examples when this requirement is one of them."""
+    examples = _examples(text)
+    mine = [e for e in examples if any(keyword_pattern(n).search(e) for n in (req.label, *req.keywords))]
+    return [e for e in examples if e not in mine] if mine else []
+
+
 def _role_name(title: str) -> str:
     """A role title without company, place or detail: "Store Manager, UrbanThreads" -> "Store Manager"."""
     return _ROLE_DETAIL.split(title, maxsplit=1)[0].strip()
@@ -1186,7 +1236,7 @@ def _title_similarity(ctx: Context) -> float:
     """How close the job title is to the resume's own role names: its headline and its two latest jobs."""
     job = _role_name(ctx.jd.title)
     head = _headline(ctx)
-    jobs = [r.title for r in ctx.cv.roles if r.kind == "job"][:2]
+    jobs = [r.title for r in [*ctx.cv.roles, *ctx.cv.undated] if r.kind in ("job", "undated")][:2]
     names = [n for n in (_role_name(t) for t in [head, *jobs] if t) if n]
     if not job or not names:
         return 0.0
@@ -1204,7 +1254,7 @@ def _domain(ctx: Context, rows: list[dict]) -> dict:
     title = _title_similarity(ctx)
     if band < len(bands) - 1 and title >= T.title_same:
         band += 1
-    musts = [row for row in rows if row["importance"] == "must"]
+    musts = [row for row in rows if row["importance"] != "nice"]  # the duties show the field as much
     shown = sum(row["status"] in ("met", "equivalent") for row in musts)
     share = (shown + sum(row["status"] == "partial" for row in musts) / 2) / max(len(musts), 1)
     if band == 1 and len(musts) >= _MIN_MUSTS and shown >= T.field_by_musts * len(musts):
@@ -1301,6 +1351,7 @@ def semantic_scan(jd_text: str, resume_text: str, today: date | None = None) -> 
         experience=experience_match(jd, cv, today, _work_matcher(jd, cv)),
     )
     unit_line = dict(zip(cv.units, cv.unit_lines, strict=True))
+    choices = choice_counts(jd.requirements)
     rows = []
     for req in jd.requirements:
         result = _accept_choices(ctx, req, ASSESSORS[req.source](ctx, req))
@@ -1313,6 +1364,8 @@ def semantic_scan(jd_text: str, resume_text: str, today: date | None = None) -> 
                 "kind": req.kind,
                 "category": requirement_category(req, KIND_LABEL[req.kind]),
                 "importance": req.importance,
+                "choices": choices[req.id],
+                "years": req.years,
                 "keywords": req.keywords,
                 # Only named terms can be added by Auto-Merge; descriptive duties would just be keyword stuffing.
                 "mergeable": req.source != "line",

@@ -140,11 +140,21 @@ _BOILERPLATE = re.compile(
     r"(?:race|religion|colou?r|creed|gender|sex|national origin|disability)\b",
     re.I,
 )
+_ASKED = re.compile(r"requirement|qualification|skills|competenc|must", re.I)
 _MUST = re.compile(
     r"requirement|qualification|responsibilit|duties|what you(?:'ll| will) do|must|skills|competenc|"
     r"you (?:have|bring)|key|experience required|role",
     re.I,
 )
+# Sections that describe the work rather than ask for something. Beside a list of requirements they weigh less.
+_DUTY = re.compile(
+    r"responsibilit|dut(?:y|ies)\b|accountabilit|your tasks|day[- ]to[- ]day|the job\b|"
+    r"what you(?:'ll| will) (?:do|be doing|work on|own|build)|(?:your|the|about the) role\b|"
+    r"you will\b(?! (?:have|bring|need))",
+    re.I,
+)
+# A job post has a list of requirements of its own from this many lines; with fewer, its duties are what it asks for.
+MIN_OWN_REQUIREMENTS = 3
 # A first line with these reads as requirement text, not a job title: years, experience, a "Label:" or a list.
 _REQUIREMENT_CUE = re.compile(r"\b(?:years?|yrs?|experience)\b|[:;]|,.*,", re.I)
 # A section word before a colon ("Requirements: 5+ years of Python") names the section, not a requirement.
@@ -329,6 +339,8 @@ def _section(line: str, current: str) -> str:
         return "nice"
     if _SKIP.search(line):
         return "skip"
+    if _DUTY.search(line) and not _ASKED.search(line):
+        return "duty"
     if _MUST.search(line):
         return "must"
     return current
@@ -432,7 +444,9 @@ def _requirement_lines(jd_text: str) -> tuple[str, list[str], list[tuple[str, st
         if section == "intro" and not _BULLET.match(raw) and not _years_asked(line):
             intro.append(line)
             continue
-        out.extend(_parts(line, "nice" if section == "nice" else "must"))
+        out.extend(_parts(line, section if section in ("nice", "duty") else "must"))
+    if sum(importance == "must" for _, importance in out) < MIN_OWN_REQUIREMENTS:
+        out = [(line, "must" if importance == "duty" else importance) for line, importance in out]
     if not out:
         out = [part for line in intro for part in _parts(line, "must")]
     return title, intro, out
@@ -648,6 +662,13 @@ def _named_requirements(
     return named + listed, covered + [req.label for req in listed]
 
 
+# What a contact line's links are called: never the person's headline.
+LINK_WORD = re.compile(
+    r"(?:my )?(?:portfolio|linkedin|github|gitlab|website|leetcode|behance|dribbble|medium|blog)", re.I
+)
+_IMPORTANCE_RANK = {"nice": 0, "duty": 1, "must": 2}
+
+
 def parse_jd(jd_text: str) -> ParsedJd:
     title, intro, lines = _requirement_lines(jd_text)
     # dict.fromkeys: a first line that is both the title and intro text is in the profile once.
@@ -661,10 +682,11 @@ def parse_jd(jd_text: str) -> ParsedJd:
             first = seen[key]
             first.asked_in.append(req.text)
             # "Good knowledge of TypeScript" says more about it than "Build REST APIs in Node.js and TypeScript".
-            if len(req.text) < len(first.text) and (req.importance == "must" or first.importance == "nice"):
+            rank, held = _IMPORTANCE_RANK[req.importance], _IMPORTANCE_RANK[first.importance]
+            if rank > held or (rank == held and len(req.text) < len(first.text)):
                 first.text, first.version = req.text, req.version or first.version
-            if req.importance == "must":
-                first.importance = "must"
+            if rank > held:
+                first.importance = req.importance
             return
         req.asked_in = [req.text]
         seen[key] = req
@@ -720,6 +742,8 @@ class ParsedResume:
     # Section of each unit (summary, experience, projects, skills, education or other), from the headings above it.
     unit_sections: list[str] = field(default_factory=list)
     roles: list[Role] = field(default_factory=list)
+    # Jobs the experience section names without dates. They count for skills and titles, never for years.
+    undated: list[Role] = field(default_factory=list)
     # Lines under a skills heading (headings themselves excluded).
     skills_lines: list[int] = field(default_factory=list)
     heading_lines: list[int] = field(default_factory=list)
@@ -772,6 +796,7 @@ def _dated_line(raw: str, today: date, us_order: bool) -> _DatedLine | None:
     if not ranges:
         return None
     title = without_ranges(line, ranges).strip(_TITLE_TRIM)
+    title += ")" * (title.count("(") - title.count(")"))  # "SDE-1 (Software Development Engineer)" keeps its bracket
     first, last = ranges[0].span[0], ranges[-1].span[1]
     return _DatedLine(
         min(r.start for r in ranges),
@@ -891,7 +916,33 @@ def _roles(lines: list[str], sections: list[str], today: date) -> list[Role]:
         elif in_role:
             roles[-1].end_line = index
         seen.append(index)
-    return roles
+    return [r for i, r in enumerate(roles) if not _company_over_roles(r, roles[i + 1 :], lines)]
+
+
+def _company_over_roles(role: Role, below: list[Role], lines: list[str]) -> bool:
+    """A company's own dated line above the roles held there ("Acme, Jan 2026 - Present" over an SDE-1 and an
+    internship): the roles say what was done and when, so the company line is not one more job."""
+    if not below or role.end_line != role.line or names_a_title(role.title):
+        return False
+    if any(line.strip() for line in lines[role.line + 1 : below[0].line]):
+        return False
+    inside = [r for r in below if r.start >= role.start and r.end <= role.end]
+    return inside[:1] == below[:1] and min(r.start for r in inside) == role.start
+
+
+def _undated_jobs(lines: list[str], sections: list[str], roles: list[Role]) -> list[Role]:
+    """Jobs written without dates: a short line over bullets in the experience section, outside every dated role."""
+    dated = {i for r in roles for i in range(r.line, r.end_line + 1)}
+    out: list[Role] = []
+    filled = [i for i, line in enumerate(lines) if line.strip()]
+    for index, below in zip(filled, [*filled[1:], len(lines)], strict=False):
+        if sections[index] != "experience" or index in dated or _heading(lines[index]):
+            continue
+        if below < len(lines) and not _BULLET.match(lines[index]) and _BULLET.match(lines[below]):
+            out.append(Role(index, _clean(lines[index]), index, kind="undated"))
+        elif out:
+            out[-1].end_line = index
+    return out
 
 
 def _avatar_line(lines: list[str]) -> int | None:
@@ -933,6 +984,7 @@ def parse_resume(resume_text: str, today: date | None = None) -> ParsedResume:
         degree_units,
         unit_sections=[sections[index] for index in first_line.values()],
         roles=roles,
+        undated=_undated_jobs(lines, sections, roles),
         skills_lines=[
             index
             for index, (line, section) in enumerate(zip(lines, sections, strict=True))

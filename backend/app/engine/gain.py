@@ -4,7 +4,7 @@ Each gap is re-scored with assess.score_rows as if the resume now named the job'
 hit), so the estimate uses the same maths as a real scan: requirement credit, the exact-wording share and the caps.
 """
 
-from app.engine.assess import CREDIT, KIND_LABEL, WEIGHT, score_rows
+from app.engine.assess import CREDIT, KIND_LABEL, as_met, row_weight, score_rows
 
 
 def category_of(row: dict) -> str:
@@ -13,14 +13,8 @@ def category_of(row: dict) -> str:
 
 def _category_score(rows: list[dict], category: str) -> int:
     members = [r for r in rows if category_of(r) == category]
-    weight = sum(WEIGHT[r["importance"]] for r in members) or 1
-    return round(100 * sum(WEIGHT[r["importance"]] * CREDIT[r["status"]] for r in members) / weight)
-
-
-def _as_met(row: dict) -> dict:
-    keyword = row["literal"] or (row["keywords"][0] if row["keywords"] else row["label"])
-    # Check-in adds the bullet under a role, so the keyword lands in the work history.
-    return {**row, "status": "met", "literal": keyword, "literal_in_role": True}
+    weight = sum(row_weight(r) for r in members) or 1
+    return round(100 * sum(row_weight(r) * CREDIT[r["status"]] for r in members) / weight)
 
 
 def gains(rows: list[dict], domain_fit: str, evidence_cap: int | None = None, health: dict | None = None) -> list[dict]:
@@ -30,7 +24,7 @@ def gains(rows: list[dict], domain_fit: str, evidence_cap: int | None = None, he
     for index, row in enumerate(rows):
         if row["status"] == "met":
             continue
-        after = [*rows[:index], _as_met(row), *rows[index + 1 :]]
+        after = as_met(rows, index)
         category = category_of(row)
         out.append(
             {

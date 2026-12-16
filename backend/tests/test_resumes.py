@@ -11,6 +11,7 @@ from docx.opc.constants import RELATIONSHIP_TYPE
 from docx.oxml.shared import OxmlElement, qn
 from sqlalchemy import select
 
+from app import services
 from app.config import settings
 from app.db import SessionLocal
 from app.models import Audit, User
@@ -379,6 +380,25 @@ class TestScan:
         empty = create(client, user_headers, data={"personal": {"name": "Pat"}})
         response = self.scan(client, user_headers, empty["id"])
         assert response.status_code == 422 and "Add more" in response.json()["detail"]
+
+    def test_a_version_number_taken_meanwhile_asks_to_retry(self, client, user_headers, monkeypatch):
+        """Two changes to one audit at the same moment: the later one gets a clear answer, not a server error."""
+        resume = create(client, user_headers)
+        self.scan(client, user_headers, resume["id"])
+        append = services._append_version
+
+        def taken(db, audit, *args, **kwargs):
+            version = append(db, audit, *args, **kwargs)
+            version.index = 0
+            return version
+
+        monkeypatch.setattr(services, "_append_version", taken)
+        data = copy.deepcopy(DATA)
+        data["skills"].append("Docker")
+        client.patch(f"/api/resumes/{resume['id']}", json={"data": data}, headers=user_headers)
+        response = self.scan(client, user_headers, resume["id"])
+        assert response.status_code == 409
+        assert "try again" in response.json()["detail"]
 
     def test_only_the_owner_scans(self, client, user_headers, admin_headers):
         resume = create(client, user_headers)

@@ -582,7 +582,9 @@ const scenarios = {
     await seeHeading(page, "Job openings");
     await page.setViewportSize({ width: 1366, height: 900 });
 
+    const ended = page.waitForResponse((r) => r.url().endsWith("/api/auth/logout"));
     await page.getByRole("button", { name: "Sign out" }).click();
+    check((await ended).status() === 204, "signing out did not end the session on the server");
     await page.waitForURL((u) => ["/", "/login"].includes(u.pathname));
     await page.waitForLoadState("networkidle");
     await visit(page, "/dashboard");

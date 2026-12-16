@@ -5,7 +5,7 @@
 import { liftView } from "@/components/LiftPlan";
 
 import { buildDocx, DOCX_TYPE, type DocxParagraph } from "./docx";
-import { bulletId, bulletStatus, engineName, resumeLines, viewsOf } from "./evidence";
+import { bulletId, bulletStatus, engineName, importanceLabel, resumeLines, viewsOf } from "./evidence";
 import { interviewTxt } from "./interview";
 import { progressHtml, progressTxt } from "./progress";
 import type { Audit, AuditVersion, HealthCheck, JdTerm, Metrics } from "./types";
@@ -104,7 +104,7 @@ function liftLines(audit: Audit, m: Metrics): { head: string; steps: string[] } 
     ? `Now ${view.now}%, already at the ${view.target}% target.`
     : `Now ${view.now}%, target ${view.target}%. ${view.steps.length ? `These steps take it to ~${view.projected}% (estimate).` : "No wording fix left moves the score."}`;
   const steps = view.steps.map(
-    (step, i) => `${i + 1}. ${step.label} (${step.importance === "must" ? "must-have" : "nice to have"}) +${step.gain} -> ~${step.projected}%: ${step.action_label}. ${step.detail}`,
+    (step, i) => `${i + 1}. ${step.label} (${importanceLabel(step.importance).toLowerCase()}) +${step.gain} -> ~${step.projected}%: ${step.action_label}. ${step.detail}`,
   );
   return { head, steps };
 }

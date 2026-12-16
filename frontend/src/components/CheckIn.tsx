@@ -22,6 +22,7 @@ import {
   type CheckinCard,
   type CheckinDraft,
 } from "@/lib/checkin";
+import { importanceLabel } from "@/lib/evidence";
 import type { ResumeEdit, ResumeMap, SkillAnswer } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -63,7 +64,7 @@ function GapCard({
         {card.category && <p className="text-xs font-semibold uppercase tracking-wide text-muted">{card.category}</p>}
         <p className="flex flex-wrap items-center gap-1.5">
           <span className="text-base font-semibold text-fg">{card.label}</span>
-          {card.importance && <Badge tone={card.importance === "must" ? "indigo" : "neutral"}>{card.importance === "must" ? "Must-have" : "Nice to have"}</Badge>}
+          {card.importance && <Badge tone={card.importance === "must" ? "indigo" : "neutral"}>{importanceLabel(card.importance)}</Badge>}
           {card.unsupported && <Badge tone="fair">Listed, not shown in a role</Badge>}
         </p>
         <p className="border-l-2 border-line-strong pl-3 text-sm text-body">{card.text}</p>

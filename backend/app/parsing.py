@@ -592,6 +592,16 @@ def extract_links(filename: str, data: bytes) -> list[str]:
     return list(dict.fromkeys(u.strip() for u in uris if isinstance(u, str) and re.match(r"https?://", u.strip())))
 
 
+# The private characters Word's Symbol and Wingdings fonts use for a bullet, and for a space. Left as they are, a bullet
+# list reads as plain lines.
+WORD_BULLETS = "\uf0b7\uf0a7\uf0a8\uf0d8\uf0fc\uf076\uf06e"
+_WORD_BULLET = re.compile(rf"^(\s*)[{WORD_BULLETS}](?=\s)", re.M)
+
+
+def _plain_symbols(text: str) -> str:
+    return _WORD_BULLET.sub(r"\1•", text.replace("\uf020", " "))
+
+
 def extract_text(filename: str, data: bytes, paragraphs: bool = False) -> str:
     """The file's text, as an ATS sees it. With `paragraphs`, the text to rebuild a resume from instead: one paragraph
     or list item per line, with its bullet, so a wrapped line is never taken for a new item."""
@@ -615,7 +625,7 @@ def extract_text(filename: str, data: bytes, paragraphs: bool = False) -> str:
     except Exception as exc:  # pdfplumber and python-docx raise many unrelated types for corrupt files
         raise UnreadableFile("The file could not be read. It may be corrupt or password protected") from exc
 
-    text = "\n".join(line.rstrip() for line in text.splitlines()).strip()
+    text = "\n".join(line.rstrip() for line in _plain_symbols(text).splitlines()).strip()
     if not text:
         raise UnreadableFile("No text found. Scanned or image-only PDFs can't be read: export a text PDF or DOCX")
     return text

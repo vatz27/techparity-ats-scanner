@@ -162,4 +162,8 @@ def evidence_cap(result: dict) -> int | None:
 
 
 def resume_map(cv: ParsedResume) -> dict:
-    return {"roles": [asdict(role) for role in cv.roles], "skills_lines": cv.skills_lines}
+    return {
+        "roles": [asdict(role) for role in cv.roles],
+        "undated": [asdict(role) for role in cv.undated],
+        "skills_lines": cv.skills_lines,
+    }

@@ -4,6 +4,7 @@ import re
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -98,9 +99,8 @@ def _with_health(metrics: dict, audit: Audit, jd_text: str, resume_text: str, fi
     metrics = {**metrics, "health": health, **({"file_check": file_check} if file_check else {})}
     if "ats" in metrics:  # requirement-based engines: the ATS view also weighs job title and readable format
         full = ats.breakdown(metrics["bullets"], health)
-        overall = ats.overall(
-            metrics["stack_parity"], full["score"], metrics["domain"]["cap"], metrics.get("evidence_cap")
-        )
+        shown_cap = min(metrics.get("evidence_cap") or 100, metrics.get("years_cap") or 100)
+        overall = ats.overall(metrics["stack_parity"], full["score"], metrics["domain"]["cap"], shown_cap)
         metrics = {**metrics, "ats": full, "overall": overall, "views": {**metrics["views"], "ats": full["score"]}}
         rows, fit, cap = rows_from_bullets(metrics["bullets"]), metrics["domain"]["fit"], metrics.get("evidence_cap")
         if "gaps" in metrics:
@@ -133,6 +133,18 @@ def _append_version(
     return version
 
 
+def _commit_version(db: Session) -> None:
+    """Two changes to one audit at the same moment both want the next version number; the later one is told to retry."""
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail="Another change to this audit was just saved. Reload the page and try again",
+        ) from None
+
+
 def create_audit(
     db: Session,
     owner: User,
@@ -160,7 +172,7 @@ def add_resume_version(
         )
     version = _append_version(db, audit, audit.latest.jd_text, resume_text, note, engine)
     version.changes = changes
-    db.commit()
+    _commit_version(db)
     return version
 
 
@@ -172,7 +184,7 @@ def add_scan_version(db: Session, audit: Audit, jd_text: str, resume_text: str, 
             detail=f"This audit has reached its limit of {settings.max_versions_per_audit} versions. Start a new audit",
         )
     version = _append_version(db, audit, jd_text, resume_text, note)
-    db.commit()
+    _commit_version(db)
     return version
 
 

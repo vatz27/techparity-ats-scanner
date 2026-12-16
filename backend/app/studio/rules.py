@@ -1148,7 +1148,7 @@ def _range_text(line: str) -> str:
 def _company_spans(
     lines: list[str], anchors: list[int], heads: dict[int, list[int]], us_order: bool
 ) -> dict[int, dict]:
-    """Roles listed under one company line with its own dates ("Globex | 2026 - Present" over "SDE-1 | Jul 2026 -
+    """Roles listed under one company line with its own dates ("Acme | 2026 - Present" over "SDE-1 | Jul 2026 -
     Present" and "Intern | Jan 2026 - Jun 2026"): each role's company fields, and {} for the company line itself."""
     found: dict[int, dict] = {}
     for n, a in enumerate(anchors[:-1]):

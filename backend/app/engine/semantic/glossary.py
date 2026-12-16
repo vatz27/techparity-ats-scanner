@@ -9,6 +9,8 @@ import re
 GLOSSARY = {
     # Healthcare
     "EHR": "electronic health record",
+    "SDE": "software development engineer",
+    "SWE": "software engineer",
     "EMR": "electronic medical record",
     "ICU": "intensive care unit",
     "ACLS": "advanced cardiovascular life support",

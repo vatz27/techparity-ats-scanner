@@ -9,6 +9,8 @@ Years of experience, leadership and soft skills are one category, Experience & R
 three small rows that each look minor, while together they are how a recruiter judges seniority and scope.
 """
 
+from collections.abc import Callable
+
 from app.engine import onet
 from app.engine.scan import find_terms
 from app.engine.semantic.parse import JdRequirement
@@ -84,17 +86,17 @@ def _largest_remainder(weights: list[float]) -> list[int]:
     return shares
 
 
-def category_scores(rows: list[dict], credit: dict[str, float], weight: dict[str, float]) -> list[dict]:
+def category_scores(rows: list[dict], credit: dict[str, float], weight: Callable[[dict], float]) -> list[dict]:
     """metrics.categories: each category's share of the job's weight, its weighted credit and its requirements."""
     groups: dict[str, list[dict]] = {}
     for row in rows:
         groups.setdefault(row["category"], []).append(row)
     if not groups:
         return []
-    raw = [sum(weight[r["importance"]] for r in members) for members in groups.values()]
+    raw = [sum(weight(r) for r in members) for members in groups.values()]
     out = []
     for (name, members), total, pct in zip(groups.items(), raw, _largest_remainder(raw), strict=True):
-        earned = sum(weight[r["importance"]] * credit[r["status"]] for r in members)
+        earned = sum(weight(r) * credit[r["status"]] for r in members)
         out.append(
             {
                 "name": name,

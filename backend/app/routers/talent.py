@@ -451,9 +451,11 @@ def match(body: MatchIn, user: TalentMatchUser, db: DbSession) -> MatchOut:
         candidates.append(item)
     if must_total is None:
         try:
+            from app.engine.semantic.engine import choice_counts
             from app.engine.semantic.parse import parse_jd
 
-            must_total = sum(r.importance == "must" for r in parse_jd(body.jd_text).requirements)
+            musts = [r for r in parse_jd(body.jd_text).requirements if r.importance == "must"]
+            must_total = round(sum(1 / n for n in choice_counts(musts).values()))
         except Exception:
             must_total = 0
     return MatchOut(

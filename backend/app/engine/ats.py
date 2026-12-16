@@ -51,9 +51,8 @@ def _label(row: dict) -> str:
 
 
 def _weighted_share(rows: list[dict], hit) -> float:
-    weight = _assess.WEIGHT
-    total = sum(weight[r["importance"]] for r in rows) or 1
-    return 100 * sum(weight[r["importance"]] for r in rows if hit(r)) / total
+    weight = _assess.row_weight
+    return 100 * sum(weight(r) for r in rows if hit(r)) / (sum(weight(r) for r in rows) or 1)
 
 
 def literal_in_role(row: dict, lines: list[str], ranges: list[tuple[int, int]]) -> bool:
@@ -97,12 +96,12 @@ def _row_parts(rows: list[dict]) -> list[dict]:
         )
     musts = [r for r in rows if r["importance"] == "must" and r.get("keywords") and r["kind"] != "soft_skill"]
     if musts:
-        found = sum(bool(r.get("literal")) for r in musts)
+        found, total = _assess.asks([r for r in musts if r.get("literal")]), _assess.asks(musts)
         missing = [_label(r) for r in musts if not r.get("literal")][:4]
-        detail = f"{found} of {_plural(len(musts), 'must-have term')} found."
+        detail = f"{found} of {_plural(total, 'must-have term')} found."
         if missing:
-            detail += f" Not found: {', '.join(missing)}{'…' if len(musts) - found > 4 else '.'}"
-        parts.append(_part("must_keywords", 100 * found / len(musts), detail))
+            detail += f" Not found: {', '.join(missing)}{'…' if total - found > 4 else '.'}"
+        parts.append(_part("must_keywords", _weighted_share(musts, lambda r: bool(r.get("literal"))), detail))
     quals = [r for r in rows if r["kind"] in QUALIFICATION_KINDS]
     if quals:
         met = sum(_status(r) in ("met", "equivalent") for r in quals)
@@ -134,7 +133,8 @@ def _health_parts(health: dict) -> list[dict]:
     title = next((c for c in checks if c["id"] == "title_match"), None)
     if title:
         detail = re.sub(r"\s+", " ", title["detail"])
-        parts.append(_part("title", 100 * _STATUS_SCORE.get(title["status"], 0.5), detail))
+        share = title.get("score", 100 * _STATUS_SCORE.get(title["status"], 0.5))  # older reports have no score
+        parts.append(_part("title", share, detail))
     readable = [c for c in checks if c.get("group") == "parse"]
     if readable:
         score = 100 * sum(_STATUS_SCORE.get(c["status"], 0.5) for c in readable) / len(readable)

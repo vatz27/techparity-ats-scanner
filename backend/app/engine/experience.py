@@ -68,7 +68,7 @@ _SHORT_FIELD = re.compile(r"(?<![\w-])(?:[A-Z]{2,3}|[a-z][A-Z]{2})(?![\w-])")
 _NOT_A_FIELD = {"US", "UK", "USA", "EU", "AND", "OR", "THE", "FOR", "TO", "IT", "OK", "NA", "ID", "AN", "OF", "IN"}
 # A years line asking for software work, and the term categories that show a role wrote code.
 _SOFTWARE = re.compile(
-    r"\b(?:software|programming|coding)\b"
+    r"\b(?:software|programming|coding|(?:full|back|front)[- ]?(?:stack|end)|(?:web|app) development)\b"
     r"(?!\s+(?:company|companies|firm|house|vendor|business|industry|sector|start-?up))",
     re.I,
 )
@@ -317,6 +317,7 @@ def experience_match(
                     "term": None,
                     "required": need,
                     "have": have,
+                    "internship_years": _round(_years([s for r, s in interns if relevant(r, req.id)])),
                     "basis": "relevant",
                     "verdict": verdict,
                     "short_by": short_by,
@@ -402,11 +403,12 @@ def experience_for_text(jd_text: str, resume_text: str, bullets: list[dict] | No
 
 def status_for(line: dict) -> str:
     """The status of the JD row a years line judges: met when it meets; partial when short but at least half
-    the need is there or the skill is shown (listed, or an equivalent used); otherwise missing."""
+    the need is there, internships included, or the skill is shown (listed, or an equivalent used); else missing."""
     if line["verdict"] in ("meets", "exceeds"):
         return "met"
     shown = line["basis"] == "skill" and (line.get("listed_only") or line.get("equivalent_years", 0) > 0)
-    return "partial" if line["have"] >= line["required"] / 2 or shown else "missing"
+    have = line["have"] + line.get("internship_years", 0)
+    return "partial" if have >= line["required"] / 2 or shown else "missing"
 
 
 def _y(years: float) -> str:
@@ -418,6 +420,8 @@ def reason_for(line: dict, block: dict) -> str:
     need = f"the job asks for {line['required']}+"
     if line["basis"] == "relevant":
         found = f"{_y(line['have'])} relevant experience found ({_y(block['total_years'])} total)"
+        if line.get("internship_years"):
+            found += f" plus {_y(line['internship_years'])} as an intern"
         if block["source"] == "stated":
             found = f"{_y(line['have'])} of experience stated (no dated roles)"
         elif block["source"] == "none":

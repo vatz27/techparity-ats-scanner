@@ -1,5 +1,8 @@
 // Mirrors backend/app/schemas.py and the metrics dicts built by backend/app/engine/assess.py and scan.py.
 
+/** "duty": asked only under the job's responsibilities, beside a list of requirements; it weighs half a must-have. */
+export type Importance = "must" | "duty" | "nice";
+
 export type Role = "admin" | "user";
 
 /** admin and member have no time limit; trial ends at expiry_date; expired can read reports but not scan. */
@@ -155,7 +158,7 @@ export interface BulletResult {
   /** 0-based index into the resume's lines; null when there is no evidence or the engine keeps no quotes. */
   evidence_line?: number | null;
   // Requirement-based engines (Claude, local semantic) only:
-  importance?: "must" | "nice";
+  importance?: Importance;
   kind?: string;
   keywords?: string[];
   mergeable?: boolean;
@@ -258,7 +261,7 @@ export interface GapEstimate {
   id: string;
   label: string;
   category: string;
-  importance: "must" | "nice";
+  importance: Importance;
   gain_overall: number;
   category_before: number;
   category_after: number;
@@ -269,7 +272,7 @@ export interface LiftStep {
   id: string;
   label: string;
   category: string;
-  importance: "must" | "nice";
+  importance: Importance;
   /** The requirement's status now. */
   status: AiStatus;
   action: "checkin" | "exact_word" | "add_evidence" | "qualification";
@@ -285,7 +288,7 @@ export interface LiftStrength {
   id: string;
   label: string;
   category: string;
-  importance: "must" | "nice";
+  importance: Importance;
   proof: string | null;
   proof_line: number | null;
 }
@@ -300,7 +303,7 @@ export interface LiftPlan {
   ceiling: number;
   projected: number;
   reached: boolean;
-  limit: "domain" | "evidence" | null;
+  limit: "domain" | "evidence" | "years" | null;
   /** Why the target is below 85, kindly; null when it isn't. */
   note: string | null;
   steps: LiftStep[];
@@ -312,7 +315,7 @@ export interface InterviewQuestion {
   id: string;
   label: string;
   category: string;
-  importance: "must" | "nice";
+  importance: Importance;
   status: AiStatus;
   /** experience: a met must-have; probe: equivalent or partial; gap: a missing must-have (never claimed). */
   type: "experience" | "probe" | "gap";
@@ -375,6 +378,8 @@ export interface Metrics {
   bridges?: Bridge[];
   /** Set when a resume with no roles had its overall score capped. */
   evidence_cap?: number | null;
+  /** Set when less than half the years the job requires are shown. */
+  years_cap?: number | null;
   competencies: Competency[];
   /** Category Scorecard, sorted by weight; missing on versions saved before it. */
   categories?: CategoryScore[];

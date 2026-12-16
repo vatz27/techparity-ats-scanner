@@ -1,6 +1,6 @@
 """Requirement categories and the per-category scorecard (metrics.categories)."""
 
-from app.engine.assess import CREDIT, WEIGHT, build_metrics
+from app.engine.assess import CREDIT, build_metrics, row_weight
 from app.engine.categories import ROLE_SCOPE, category_scores, row_category
 from app.engine.scan import scan
 from app.engine.semantic.engine import semantic_scan
@@ -130,12 +130,12 @@ Requirements
 class TestCategoryScores:
     def test_weights_sum_to_100_with_largest_remainder(self):
         rows = [row("A", "X"), row("B", "Y"), row("C", "Z")]
-        cats = category_scores(rows, CREDIT, WEIGHT)
+        cats = category_scores(rows, CREDIT, row_weight)
         assert sum(c["weight_pct"] for c in cats) == 100
         assert sorted(c["weight_pct"] for c in cats) == [33, 33, 34]
 
     def test_must_weighs_twice_nice_and_sorted_by_weight(self):
-        cats = category_scores([row("A", "Frontend"), row("B", "Cloud", "nice")], CREDIT, WEIGHT)
+        cats = category_scores([row("A", "Frontend"), row("B", "Cloud", "nice")], CREDIT, row_weight)
         assert [(c["name"], c["weight_pct"]) for c in cats] == [("Frontend", 67), ("Cloud", 33)]
 
     def test_score_lists_and_must_missing(self):
@@ -146,7 +146,7 @@ class TestCategoryScores:
             row("Svelte", "Frontend", status="missing"),
             row("Lit", "Frontend", "nice", "missing"),
         ]
-        (cat,) = category_scores(rows, CREDIT, WEIGHT)
+        (cat,) = category_scores(rows, CREDIT, row_weight)
         # (2*1 + 2*0.8 + 1*0.5 + 0 + 0) / 8
         assert cat["score"] == 51
         assert cat["present"] == ["Angular", "React"]
@@ -162,12 +162,12 @@ class TestCategoryScores:
             row("Playwright", "Testing", status="missing"),
             row("Terraform", "Cloud", "nice"),
         ]
-        cats = {c["name"]: c for c in category_scores(rows, CREDIT, WEIGHT)}
+        cats = {c["name"]: c for c in category_scores(rows, CREDIT, row_weight)}
         assert [n for n, c in cats.items() if c["biggest_gap"]] == ["Testing"]
 
     def test_no_biggest_gap_when_every_category_scores_60_or_more(self):
         rows = [row("Angular", "Frontend", status="met"), row("xUnit", "Testing", status="equivalent")]
-        assert not any(c["biggest_gap"] for c in category_scores(rows, CREDIT, WEIGHT))
+        assert not any(c["biggest_gap"] for c in category_scores(rows, CREDIT, row_weight))
 
     def test_no_rows_gives_no_categories(self):
-        assert category_scores([], CREDIT, WEIGHT) == []
+        assert category_scores([], CREDIT, row_weight) == []

@@ -14,6 +14,7 @@ export const chipTone: Record<Tone, "success" | "warning" | "danger"> = { good: 
 /** Why the overall score is held down by a cap, in plain words; null when no cap applies. */
 export function capReason(m: Metrics): string | null {
   if (m.evidence_cap != null) return `Capped at ${m.evidence_cap}%: no dated roles back up the skills`;
+  if (m.years_cap != null && m.overall <= m.years_cap) return `Held at ${m.years_cap}% at most: less than half the required years are shown`;
   const d = m.domain;
   if (d && d.fit !== "same" && m.overall <= d.cap) return `Capped at ${d.cap}%: ${d.fit} field (${d.resume_domain} vs ${d.jd_domain})`;
   return null;

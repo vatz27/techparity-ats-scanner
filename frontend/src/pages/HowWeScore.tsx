@@ -60,7 +60,8 @@ export default function HowWeScore() {
       <Section id="two-lenses" title="Two lenses, one resume">
         <p>
           The job description is split into requirements. Section headings decide whether each one is a must-have (it
-          counts double) or a nice-to-have. Each requirement is then scored two ways:
+          counts double), a responsibility or a nice-to-have. A choice like "Go or Python" counts as one requirement.
+          Each requirement is then scored two ways:
         </p>
         <ul className="list-disc space-y-1 pl-5">
           <li>
@@ -99,7 +100,7 @@ export default function HowWeScore() {
         <p>Years come from the dates of your roles, and three numbers are shown side by side:</p>
         <ul className="list-disc space-y-1 pl-5">
           <li>
-            <strong>Total</strong>: all dated work. Internships are counted separately.
+            <strong>Total</strong>: all dated work. Internships are counted separately, and can earn part marks.
           </li>
           <li>
             <strong>Relevant</strong>: the roles that match this job's field.

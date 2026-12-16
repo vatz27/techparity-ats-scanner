@@ -5,7 +5,7 @@ import { BridgeAllDialog, BridgeDiff } from "@/components/BridgeAllDialog";
 import { Button } from "@/components/ui/button";
 import { SectionHeader } from "@/components/ReportCard";
 import { Badge, Card, CardContent } from "@/components/ui/primitives";
-import { bulletId, bulletStatus, evidenceLine, resumeLines, supportedBy } from "@/lib/evidence";
+import { bulletId, bulletStatus, evidenceLine, importanceLabel, resumeLines, supportedBy } from "@/lib/evidence";
 import type { AiStatus, AuditVersion, Bridge, BulletResult } from "@/lib/types";
 import { addedLines, cn } from "@/lib/utils";
 
@@ -80,7 +80,7 @@ function Requirement({
           <span className="text-sm font-semibold text-fg">{bullet.terms[0]?.name ?? bullet.text}</span>
           <Badge tone={status.tone}>{status.label}</Badge>
           {bullet.importance && (
-            <Badge tone={bullet.importance === "must" ? "indigo" : "neutral"}>{bullet.importance === "must" ? "Must-have" : "Nice to have"}</Badge>
+            <Badge tone={bullet.importance === "must" ? "indigo" : "neutral"}>{importanceLabel(bullet.importance)}</Badge>
           )}
           {risky && <span className="text-xs font-medium text-warning-fg">ATS can't see it</span>}
           {gap && (
@@ -176,7 +176,7 @@ export function EvidenceMap({
 
   const shown = m.bullets
     .map((bullet, index) => ({ bullet, index, id: bulletId(bullet, index) }))
-    .filter(({ bullet, id }) => (!mustOnly || bullet.importance !== "nice") && (!riskOnly || risk.has(id)));
+    .filter(({ bullet, id }) => (!mustOnly || !bullet.importance || bullet.importance === "must") && (!riskOnly || risk.has(id)));
 
   return (
     <Card id="evidence-map">

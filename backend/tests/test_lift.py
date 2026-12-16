@@ -1,7 +1,7 @@
 """Path to 85% (metrics.lift): a greedy, cumulative plan to a target the scoring can actually give."""
 
-from app.engine.assess import score_rows
-from app.engine.gain import _as_met, gains
+from app.engine.assess import as_met, score_rows
+from app.engine.gain import gains
 from app.engine.lift import MAX_STEPS, MAX_STRENGTHS, TARGET, lift_plan
 from app.engine.semantic.engine import semantic_scan
 
@@ -39,12 +39,19 @@ ROWS = [
 ]
 
 
+def _done(rows: list[dict], done: set[str]) -> list[dict]:
+    for index, r in enumerate(rows):
+        if r["id"] in done:
+            rows = as_met(rows, index)
+    return rows
+
+
 def replay(rows: list[dict], steps: list[dict], fit: str = "same") -> list[int]:
     """Each step's overall, re-scored from scratch with every step so far met."""
     done, out = set(), []
     for step in steps:
         done.add(step["id"])
-        out.append(score_rows([_as_met(r) if r["id"] in done else r for r in rows], fit)["overall"])
+        out.append(score_rows(_done(rows, done), fit)["overall"])
     return out
 
 
@@ -177,6 +184,6 @@ def test_after_resume_health_the_plan_starts_at_the_reported_overall():
     done = set()
     for step in lift["steps"]:
         done.add(step["id"])
-        after = [_as_met(r) if r["id"] in done else r for r in rows]
+        after = _done(rows, done)
         assert step["overall_after"] == score_rows(after, fit, cap, metrics["health"])["overall"]
     assert metrics["gaps"] == gains(rows, fit, cap, metrics["health"])

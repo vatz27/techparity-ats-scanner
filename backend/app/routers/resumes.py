@@ -336,6 +336,8 @@ def scan(resume_id: int, body: ScanIn, user: SeekerUser, db: DbSession) -> ScanO
     if len(resume_text) < MIN_SCAN_CHARS:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Add more to your resume before scanning it")
     require_access(user)
+    # One scan of a resume at a time, so a double click finds the first scan's result instead of adding a second one.
+    db.execute(select(Resume.id).where(Resume.id == resume.id).with_for_update(key_share=True))
     query = select(Audit).where(Audit.resume_id == resume.id, Audit.owner_id == user.id)
     audits = db.scalars(query.order_by(Audit.updated_at.desc(), Audit.id.desc()))
     audit = next(

@@ -5,6 +5,7 @@ import { Eyebrow, ScoreMeter, SectionHeader } from "@/components/ReportCard";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Badge, Card, CardContent } from "@/components/ui/primitives";
 import { BUILDER_STEPS } from "@/lib/resumeData";
+import { importanceLabel } from "@/lib/evidence";
 import type { LiftStep, Metrics } from "@/lib/types";
 import { pastelCallout } from "@/lib/reportTone";
 import { cn } from "@/lib/utils";
@@ -151,7 +152,7 @@ export function LiftPlan({
                           <span className="font-semibold text-fg">{step.label}</span>
                           <Badge>{step.category}</Badge>
                           <Badge tone={step.importance === "must" ? "indigo" : "neutral"}>
-                            {step.importance === "must" ? "Must-have" : "Nice to have"}
+                            {importanceLabel(step.importance)}
                           </Badge>
                         </p>
                         <p className="flex items-center gap-2 text-sm tabular-nums">

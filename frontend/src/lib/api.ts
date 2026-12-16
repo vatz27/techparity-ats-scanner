@@ -97,7 +97,8 @@ export const api = {
   /** Local dev and QA only (providers.dev_login): sets the session cookie for this email. `created` is true for a new
    * account; an older server answers 204 with no body (undefined). */
   devLogin: (email: string, name: string) => request<{ created: boolean } | undefined>("/api/auth/dev/login", json("POST", { email, name })),
-  logout: () => request<void>("/api/auth/logout", json("POST")),
+  /** keepalive: the sign-out still reaches the server when the tab is closed or reloaded right after the click. */
+  logout: () => request<void>("/api/auth/logout", { ...json("POST"), keepalive: true }),
   me: () => request<User>("/api/auth/me"),
   updateMe: (data: ProfileInput) => request<User>("/api/auth/me", json("PUT", data)),
   requestEmployerAccess: (company: string) => request<User>("/api/auth/me/employer-request", json("POST", { company })),

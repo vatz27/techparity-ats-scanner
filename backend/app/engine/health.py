@@ -14,11 +14,16 @@ import zipfile
 from collections import Counter
 
 from app.engine.semantic.languages import unread_language
-from app.engine.semantic.parse import WORK_SECTIONS, parse_resume, resume_sections
-from app.parsing import TEXT_BOXES, column_gutter, file_kind
+from app.engine.semantic.parse import LINK_WORD, WORK_SECTIONS, _heading, parse_resume, resume_sections
+from app.parsing import TEXT_BOXES, WORD_BULLETS, column_gutter, file_kind
 
 # Similarity by local embeddings above which two titles are "close" (warn) rather than different (fail).
 TITLE_SIMILAR = 0.82
+# Part marks for a title in other words, by similarity: none at TITLE_UNLIKE (a nurse for an engineer's job), the most
+# at TITLE_ALIKE. Only the job's own words score 100, since a keyword ATS looks for them.
+TITLE_UNLIKE, TITLE_ALIKE, TITLE_MOST = 0.55, 0.85, 80
+# Below this a title is called different, not related.
+TITLE_RELATED = 20
 MIN_BULLET_WORDS, MAX_BULLET_WORDS = 5, 35
 NUMBERS_PASS = 0.4
 REPEATED_VERB = 3
@@ -49,7 +54,7 @@ _CONTACT_SEPARATORS = re.compile(r"\s*[|•·;]\s*|\s{3,}")
 _PAGE_NUMBER = re.compile(r"[\W_]*(?:page\s*)?#(?:\s*(?:of|/)\s*#)?[\W_]*")
 _YEAR = re.compile(r"\b(?:19[5-9]\d|20\d\d)\b")
 # Bullet markers, including the check marks and arrows Word offers as bullets; as markers they are fine for an ATS.
-_BULLET_GLYPHS = "✓✔➢➤►❖◆◇"
+_BULLET_GLYPHS = "✓✔➢➤►❖◆◇" + WORD_BULLETS
 _BULLET = re.compile(rf"^\s*(?:[-*•▪◦·‣●○■□{_BULLET_GLYPHS}]|\d{{1,2}}[.)])\s+")
 _GLYPH_MARKER = re.compile(rf"^\s*[{_BULLET_GLYPHS}]\s", re.M)
 _WEAK = re.compile(r"^(responsible for|worked on|helped|assisted|involved in|tasked with|duties included)\b", re.I)
@@ -116,7 +121,7 @@ def small_font_share(sizes: list[tuple[float, int]]) -> float:
 
 
 def _icon_check(text: str) -> dict:
-    icons = _ICONS.findall(_GLYPH_MARKER.sub(" ", text))
+    icons = _ICONS.findall(_GLYPH_MARKER.sub(" ", text.replace("\uf020", " ")))
     if icons:
         return check(
             "icons",
@@ -440,6 +445,7 @@ def _dates_check(lines: list[str], sections: list[str], role_lines: set[int]) ->
         for index, (line, section) in enumerate(zip(lines, sections, strict=True))
         if section in WORK_SECTIONS
         and index not in role_lines
+        and index + 1 not in role_lines  # a company's own dates, right above the roles held there
         and _YEAR.search(line)
         and not _BULLET.match(line)
         and len(line.split()) <= 12
@@ -539,38 +545,51 @@ def _headline(units: list[str]) -> str:
     """The resume's role line: the first short line after the name, without contact details after a separator."""
     for unit in units[1:4]:
         first = _CONTACT_SEPARATORS.split(unit)[0].strip()
+        if LINK_WORD.fullmatch(first) or _heading(unit):
+            continue
         if first and len(first.split()) <= 8 and not any(ch.isdigit() for ch in first) and not _EMAIL.search(first):
             return first
     return ""
+
+
+# "Developer (Intern) - Acme Labs": an undated role's line still has its company.
+_COMPANY_AFTER = re.compile(r"\s+[-–—|]\s+")
 
 
 def title_match(jd_title: str, headline: str, role_titles: list[str]) -> dict:
     candidates = list(dict.fromkeys(t for t in [headline, *role_titles] if t))
     near = next((c for c in candidates if _near(jd_title, c)), None)
     if near:
-        return {"jd_title": jd_title, "resume_title": near, "status": "pass"}
-    scores = _similarity(jd_title, candidates) if candidates else []
-    best = max(range(len(scores)), key=scores.__getitem__, default=None)
-    if best is not None and scores[best] >= TITLE_SIMILAR:
-        return {"jd_title": jd_title, "resume_title": candidates[best], "status": "warn"}
-    return {"jd_title": jd_title, "resume_title": headline or (role_titles[0] if role_titles else ""), "status": "fail"}
+        return {"jd_title": jd_title, "resume_title": near, "status": "pass", "score": 100}
+    if not candidates:
+        return {"jd_title": jd_title, "resume_title": "", "status": "fail", "score": 0}
+    likeness, best = max(zip(_similarity(jd_title, candidates), candidates, strict=True), key=lambda pair: pair[0])
+    score = round(TITLE_MOST * min(1.0, max(0.0, (likeness - TITLE_UNLIKE) / (TITLE_ALIKE - TITLE_UNLIKE))))
+    if likeness >= TITLE_SIMILAR:
+        return {"jd_title": jd_title, "resume_title": best, "status": "warn", "score": score}
+    closest = best if likeness else headline or role_titles[0]
+    return {"jd_title": jd_title, "resume_title": closest, "status": "fail", "score": score}
 
 
 def _title_check(match: dict) -> dict:
     jd, cv = match["jd_title"], match["resume_title"]
     if match["status"] == "pass":
-        return check("title_match", "title", "Job title match", "pass", f"'{cv}' matches the job's title '{jd}'.")
+        detail = f"'{cv}' matches the job's title '{jd}'."
+        return {**check("title_match", "title", "Job title match", "pass", detail), "score": match["score"]}
     fix = (
         f"If it describes your role, use the job's exact title '{jd}' in your headline. "
         "Never claim a title you haven't held: keep role titles as they were."
     )
     if match["status"] == "warn":
         detail = f"'{cv}' is close to the job's title '{jd}' but not the same words, which a keyword ATS may miss."
+    elif match["score"] >= TITLE_RELATED:
+        detail = f"'{cv}' is related to the job's title '{jd}', so it gets part marks."
     else:
         detail = f"The job's title '{jd}' isn't in your headline or role titles" + (
             f" (closest: '{cv}')." if cv else "."
         )
-    return check("title_match", "title", "Job title match", match["status"], detail, fix)
+    found = check("title_match", "title", "Job title match", match["status"], detail, fix)
+    return {**found, "score": match["score"]}
 
 
 # ---- Bullets ----
@@ -713,7 +732,8 @@ def resume_health(resume_text: str, jd_text: str, title: str = "", file_check: d
     sections = resume_sections(lines)
     cv = parse_resume(resume_text)
     role_lines = {role.line for role in cv.roles}
-    match = title_match(jd_title(title, jd_text), _headline(cv.units), [role.title for role in cv.roles])
+    titles = [role.title for role in cv.roles] + [_COMPANY_AFTER.split(role.title)[0] for role in cv.undated]
+    match = title_match(jd_title(title, jd_text), _headline(cv.units), titles)
     bullet_checks, bullets = _bullet_checks(_bullet_lines(lines, sections, role_lines | set(cv.heading_lines)))
     checks = [
         *(file_check or {}).get("checks", []),

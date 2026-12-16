@@ -6,6 +6,7 @@ from datetime import date
 import pytest
 
 from app.engine import onet
+from app.engine.assess import asks
 from app.engine.semantic.engine import _negated, semantic_scan
 from app.engine.semantic.glossary import expand
 from app.engine.semantic.parse import _heading, is_synonym, parse_jd, parse_resume, resume_sections
@@ -121,7 +122,7 @@ class TestEvidenceMap:
         views = metrics["views"]
         assert views["ats"] == metrics["ats"]["score"]
         assert views["recruiter"] == min(metrics["domain"]["cap"], metrics["stack_parity"])
-        assert views["must_total"] == sum(b["importance"] == "must" for b in metrics["bullets"])
+        assert views["must_total"] == asks([b for b in metrics["bullets"] if b["importance"] == "must"])
         assert 0 <= views["must_met"] <= views["must_total"]
         assert metrics["domain"]["explanation"].startswith("Scores are capped at 35")
 

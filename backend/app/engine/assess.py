@@ -19,7 +19,9 @@ from app.engine.scan import NOT_A_SHORT_NAME, case_sensitive
 from app.engine.scan import seniority as seniority_signals
 
 CREDIT = {"met": 1.0, "equivalent": 0.8, "partial": 0.5, "missing": 0.0}
-WEIGHT = {"must": 2.0, "nice": 1.0}
+YEARS_CAP, YEARS_CAP_JUNIOR = 55, 70
+# "duty": asked only under the job's responsibilities, beside a list of requirements of its own.
+WEIGHT = {"must": 2.0, "duty": 1.0, "nice": 1.0}
 DOMAIN_CAP = {"same": 100, "adjacent": 75, "different": 35}
 MIN_QUOTE_CHARS = 4
 
@@ -96,13 +98,46 @@ def literal_hit(keywords: list[str], resume_text: str) -> str | None:
     return None
 
 
+def row_weight(row: dict) -> float:
+    """What a requirement weighs. "Go or Python" is one ask: its rows (`choices` of them) share one weight."""
+    return WEIGHT[row["importance"]] / (row.get("choices") or 1)
+
+
+def asks(rows: list[dict]) -> int:
+    """How many things the rows ask for, alternatives counted once."""
+    return round(sum(1 / (r.get("choices") or 1) for r in rows))
+
+
+def as_met(rows: list[dict], index: int) -> list[dict]:
+    """The rows as if this requirement were met, and with it the other choices on its line."""
+    row = rows[index]
+    together = {r["id"] for r in rows if (r.get("choices") or 1) > 1 and r["text"] == row["text"]}
+    chosen = {row["id"]} | (together if (row.get("choices") or 1) > 1 else set())
+
+    def met(r: dict) -> dict:
+        keyword = r["literal"] or (r["keywords"][0] if r["keywords"] else r["label"])
+        # Check-in adds the bullet under a role, so the keyword lands in the work history.
+        return {**r, "status": "met", "literal": keyword, "literal_in_role": True}
+
+    return [met(r) if r["id"] in chosen else r for r in rows]
+
+
+def years_cap(rows: list[dict]) -> int | None:
+    """The most a resume scores when less than half the required years are shown: recruiters and ATS filters both treat
+    years as a first check. Softer for a job asking only a year, which newcomers do apply to."""
+    short = [r["years"] for r in rows if r["importance"] == "must" and r["status"] == "missing" and r.get("years")]
+    if not short:
+        return None
+    return YEARS_CAP_JUNIOR if max(short) <= 1 else YEARS_CAP
+
+
 def score_rows(rows: list[dict], domain_fit: str, evidence_cap: int | None = None, health: dict | None = None) -> dict:
     """Scores from the rows. Overall is capped by domain fit and, for a resume with no roles, by `evidence_cap`.
     With `health` (Resume health), the ATS view also weighs the job title and readable-format parts."""
-    total_weight = sum(WEIGHT[r["importance"]] for r in rows) or 1
-    requirement_match = round(100 * sum(WEIGHT[r["importance"]] * CREDIT[r["status"]] for r in rows) / total_weight)
+    total_weight = sum(row_weight(r) for r in rows) or 1
+    requirement_match = round(100 * sum(row_weight(r) * CREDIT[r["status"]] for r in rows) / total_weight)
     musts = [r for r in rows if r["importance"] == "must"]
-    must_coverage = round(100 * sum(r["status"] in ("met", "equivalent") for r in musts) / len(musts)) if musts else 100
+    must_met, must_total = asks([r for r in musts if r["status"] in ("met", "equivalent")]), asks(musts)
     keyworded = [r for r in rows if r["keywords"]]
     exact_wording = round(100 * sum(bool(r["literal"]) for r in keyworded) / len(keyworded)) if keyworded else 0
     experience_rows = [r for r in rows if r["kind"] in EXPERIENCE_KINDS]
@@ -111,19 +146,21 @@ def score_rows(rows: list[dict], domain_fit: str, evidence_cap: int | None = Non
     )
     # Without `health` the ATS view uses the requirements alone; services re-scores once Resume health ran.
     ats_score = ats.breakdown(rows, health)["score"]
-    cap = DOMAIN_CAP[domain_fit]
+    cap, short_years = DOMAIN_CAP[domain_fit], years_cap(rows)
+    shown_cap = min(evidence_cap or 100, short_years or 100)
     return {
-        "overall": ats.overall(requirement_match, ats_score, cap, evidence_cap),
+        "overall": ats.overall(requirement_match, ats_score, cap, shown_cap),
         "ats": ats_score,
         "requirement_match": requirement_match,
-        "must_coverage": must_coverage,
-        "must_met": sum(r["status"] in ("met", "equivalent") for r in musts),
-        "must_total": len(musts),
+        "must_coverage": round(100 * must_met / must_total) if must_total else 100,
+        "must_met": must_met,
+        "must_total": must_total,
         "exact_wording": exact_wording,
         "experience_fit": experience_fit,
         "domain_cap": cap,
         "evidence_cap": evidence_cap,
-        "recruiter": min(cap, evidence_cap or 100, requirement_match),
+        "years_cap": short_years,
+        "recruiter": min(cap, shown_cap, requirement_match),
     }
 
 
@@ -242,11 +279,12 @@ def build_metrics(
     rows = [{**row, "category": row.get("category") or row_category(row, KIND_LABEL[row["kind"]])} for row in rows]
     # Whether each found keyword sits in a dated role (the ATS's "keywords in work history").
     lines = resume_text.splitlines()
-    roles = (extra or {}).get("resume_map", {}).get("roles")
-    if roles is None:
-        ranges = [(r.line, r.end_line) for r in parse_resume(resume_text).roles]
+    resume_map = (extra or {}).get("resume_map")
+    if resume_map is None:
+        cv = parse_resume(resume_text)
+        ranges = [(r.line, r.end_line) for r in [*cv.roles, *cv.undated]]
     else:
-        ranges = ats.role_ranges(roles)
+        ranges = ats.role_ranges([*resume_map["roles"], *resume_map["undated"]])
     rows = [{**row, "literal_in_role": ats.literal_in_role(row, lines, ranges)} for row in rows]
     scores = score_rows(rows, domain["fit"], evidence_cap)
     senior_score, signals = seniority_signals(resume_text)
@@ -271,7 +309,9 @@ def build_metrics(
                 "score": round(100 * CREDIT[row["status"]]),
                 "terms": [{"name": row["label"], "status": CHIP_STATUS[row["status"]]}],
                 "importance": row["importance"],
+                "choices": row.get("choices", 1),
                 "kind": row["kind"],
+                "years": row.get("years"),
                 "category": row["category"],
                 "keywords": row["keywords"],
                 "mergeable": row.get("mergeable", row["kind"] in MERGEABLE_KINDS),
@@ -295,12 +335,13 @@ def build_metrics(
         },
         "wording_risk": wording_risk(rows),
         "competencies": _competencies(rows),
-        "categories": category_scores(rows, CREDIT, WEIGHT),
+        "categories": category_scores(rows, CREDIT, row_weight),
         "seniority_signals": signals,
         "seniority_signal_score": senior_score,
         "recommendations": recommendations,
         "domain": {**domain, "cap": scores["domain_cap"], "explanation": DOMAIN_EXPLANATION[domain["fit"]]},
         "evidence_cap": scores["evidence_cap"],
+        "years_cap": scores["years_cap"],
         "evidence_rejected": sum(row.get("rejected", False) for row in rows),
         "resume_word_count": len(resume_text.split()),
         "duration_ms": round((time.perf_counter() - started) * 1000, 2),

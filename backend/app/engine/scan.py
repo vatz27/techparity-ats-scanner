@@ -294,7 +294,7 @@ def _categories(jd_terms: list[dict]) -> list[dict]:
         for t in jd_terms
     ]
     credit = {_SCORECARD_STATUS[status]: weight for status, weight in WEIGHTS.items()}
-    return category_scores(rows, credit, {"must": 1.0})
+    return category_scores(rows, credit, lambda _row: 1.0)
 
 
 def _category_score(jd_terms: list[dict], category: str) -> int:

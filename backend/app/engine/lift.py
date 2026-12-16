@@ -11,8 +11,8 @@ or the no-roles cap. The plan says which, rather than promising a number the sco
 Every step is phrased "if you have …": the plan only shows where a true fact is missing from the resume.
 """
 
-from app.engine.assess import DOMAIN_CAP, MERGEABLE_KINDS, normalize, score_rows
-from app.engine.gain import _as_met, category_of
+from app.engine.assess import DOMAIN_CAP, MERGEABLE_KINDS, as_met, normalize, score_rows, years_cap
+from app.engine.gain import category_of
 from app.engine.interview import CUT, equivalent_name, proof_quotes, requirement_name
 
 TARGET = 85
@@ -79,7 +79,7 @@ def _best_step(rows: list[dict], domain_fit: str, evidence_cap: int | None, heal
     for index, row in enumerate(rows):
         if row["status"] == "met":
             continue
-        after = [*rows[:index], _as_met(row), *rows[index + 1 :]]
+        after = as_met(rows, index)
         overall = score_rows(after, domain_fit, evidence_cap, health)["overall"]
         if overall > before and (best is None or overall > best[2]):
             best = (index, after, overall)
@@ -137,12 +137,12 @@ def _strengths(rows: list[dict], normalized_resume: str) -> list[dict]:
     ]
 
 
-def _limit(domain_fit: str, evidence_cap: int | None) -> str | None:
+def _limit(domain_fit: str, evidence_cap: int | None, short_years: int | None) -> str | None:
     if DOMAIN_CAP[domain_fit] < TARGET and DOMAIN_CAP[domain_fit] <= (evidence_cap or 100):
         return "domain"
     if evidence_cap is not None and evidence_cap < TARGET:
         return "evidence"
-    return None
+    return "years" if short_years else None
 
 
 def _note(limit: str | None, domain_fit: str, ceiling: int, resume_domain: str) -> str | None:
@@ -162,6 +162,12 @@ def _note(limit: str | None, domain_fit: str, ceiling: int, resume_domain: str) 
             f"No dated role or project was found, so the match is capped at {ceiling}%. Adding your roles with "
             "their dates comes first; every fix below counts for more after that."
         )
+    if limit == "years":
+        return (
+            f"Your resume shows less than half the years this job requires, so the match is held at {ceiling}% at "
+            "most. If you have them, put dates on those roles first; if not, jobs asking for fewer years will score "
+            "higher."
+        )
     return None
 
 
@@ -176,7 +182,9 @@ def lift_plan(
     start = score_rows(rows, fit, evidence_cap, health)["overall"] if rows else 0
     steps = _plan(rows, fit, evidence_cap, health, start, target) if rows else []
     projected = steps[-1]["overall_after"] if steps else start
-    limit = _limit(fit, evidence_cap)
+    short_years = years_cap(rows)
+    limit = _limit(fit, evidence_cap, short_years)
+    held_at = short_years if limit == "years" else ceiling
     return {
         "start": start,
         "target": target,
@@ -184,7 +192,7 @@ def lift_plan(
         "projected": projected,
         "reached": projected >= target,
         "limit": limit,
-        "note": _note(limit, fit, ceiling, (domain.get("resume_domain") or "").strip()),
+        "note": _note(limit, fit, held_at, (domain.get("resume_domain") or "").strip()),
         "steps": steps,
         "strengths": _strengths(rows, normalize(resume_text)),
     }
