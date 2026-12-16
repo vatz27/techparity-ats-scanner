@@ -566,7 +566,7 @@ class TestParsing:
         )
         roles = [(e["role"], e["company"], e["bullets"]) for e in parse_resume_text(text)["experience"]]
         assert roles == [
-            ("Developer", "Acme", ["Built APIs", "that scale"]),
+            ("Developer", "Acme", ["Built APIs that scale"]),
             ("Tester", "Beta", ["Wrote tests", "QA Lead", "Gamma Corp", "Ran releases"]),
         ]
         assert [e["role"] for e in parse_resume_text(PLATFORM_RESUME)["experience"]] == [

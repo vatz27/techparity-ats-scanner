@@ -612,6 +612,47 @@ SECTION_RE = {
 }
 
 
+# "AI PROJECTS", "Internship Experience": any short qualifier before a section's name.
+_QUALIFIED = re.compile(r"(?:[\w./+-]+ ){1,3}(?P<name>projects|experience|skills|certifications)")
+
+
+def _qualified_section(line: str) -> str | None:
+    """The section of a heading like "AI PROJECTS", in a line written as one: no bullet, all words capitalised."""
+    line = line.strip()
+    m = _QUALIFIED.fullmatch(line.lower().rstrip(": "))
+    if not m or _LIST_MARK.match(line) or not all(w[0].isupper() or w[0].isdigit() for w in line.split()):
+        return None
+    return None if names_a_title(line) else m["name"]
+
+
+def _joined_sections(line: str) -> list[str]:
+    """The sections a shared heading opens: "ACHIEVEMENTS & LANGUAGES" -> ["achievements", "languages"]."""
+    if len(line) > 60 or _LIST_MARK.match(line.strip()):
+        return []
+    parts = [re.sub(r"^\W+|\W+$", "", x).lower() for x in re.split(r"\s*(?:&|/|,|\+|\band\b)\s*", line, flags=re.I)]
+    keys = [next((k for k, pat in SECTION_RE.items() if re.fullmatch(pat, x)), "") for x in parts]
+    return keys if len(keys) > 1 and all(keys) else []
+
+
+_LANGUAGE = re.compile(
+    r"\b(?:english|hindi|tamil|telugu|kannada|malayalam|marathi|bengali|gujarati|punjabi|urdu|odia|sanskrit|arabic|french"
+    r"|german|spanish|portuguese|italian|dutch|russian|polish|turkish|japanese|chinese|mandarin|cantonese|korean|malay"
+    r"|indonesian|bahasa|thai|vietnamese|tagalog|filipino|swedish|danish|norwegian|finnish|greek|hebrew|persian|farsi"
+    r"|swahili|sinhala|nepali|ukrainian|czech|romanian|hungarian)\b",
+    re.I,
+)
+
+
+def _section_for(line: str, keys: list[str]) -> str:
+    """Which of a shared heading's sections a line under it belongs to."""
+    items = [x for x in re.split(r"[,;|•·]", _LIST_MARK.sub("", line)) if x.strip()]
+    if "languages" in keys and items and all(_LANGUAGE.search(x) and len(x.split()) <= 5 for x in items):
+        return "languages"
+    if "certifications" in keys and re.search(r"\bcertifi", line, re.I):
+        return "certifications"
+    return next((k for k in keys if k != "languages"), keys[0])
+
+
 def _section_of(line: str) -> str | None:
     """The section a heading line opens ("WORK EXPERIENCE", "// Projects", "— SKILLS —", "Key Projects:",
     "Berufserfahrung"), or None."""
@@ -619,7 +660,7 @@ def _section_of(line: str) -> str | None:
     s = re.sub(r"(?<=\b\w) (?=\w\b)", "", s)  # letter-spaced "E X P E R I E N C E"
     s = re.sub(r"\s+", " ", s)
     return next((k for k, pat in SECTION_RE.items() if re.fullmatch(pat, s)), None) or (
-        None if _LIST_MARK.match(line.strip()) else heading_section(line)
+        None if _LIST_MARK.match(line.strip()) else heading_section(line) or _qualified_section(line)
     )
 
 
@@ -668,7 +709,7 @@ _PLACE = re.compile(
     r"bangalore|bengaluru|chennai|hyderabad|pune|mumbai|delhi|noida|gurgaon|gurugram|kolkata|ahmedabad|kochi|cochin|"
     r"coimbatore|trivandrum|thiruvananthapuram|mysore|mysuru|jaipur|chandigarh|indore|bhubaneswar|nagpur|vizag|"
     r"visakhapatnam|madurai|trichy|tiruchirappalli|lucknow|mangalore|mangaluru|vadodara|surat|thane|hosur|salem|"
-    r"vijayawada|warangal|bhopal|patna|ranchi|guwahati|goa|remote|hybrid|onsite|india|usa|uk|uae|singapore|dubai|"
+    r"puducherry|pondicherry|vijayawada|warangal|bhopal|patna|ranchi|guwahati|goa|remote|hybrid|onsite|india|usa|uk|uae|singapore|dubai|"
     r"canada|australia|germany|netherlands|ireland|london|toronto|sydney|karnataka|kerala|telangana|maharashtra|"
     r"gujarat|rajasthan|haryana|punjab|odisha|bihar|new delhi|navi mumbai|tamil nadu|andhra pradesh|west bengal|"
     r"uttar pradesh|madhya pradesh|united states|united kingdom|new york|san francisco",
@@ -678,13 +719,15 @@ _PLACE = re.compile(
 _US_PLACE = re.compile(
     r"(?<!\w)[A-ZÀ-ÖØ-Þ][^\W\d_]{1,30}\.?(?: [A-ZÀ-ÖØ-Þ][^\W\d_]{1,30}\.?){0,4},\s{0,3}[A-Z]{2}(?!\w)"
 )
+_NOT_A_STATE = re.compile(r",\s*(?:AI|ML|UI|UX|QA|BI|HR)$")  # "LLM Apps, AI"
+_NOTE = re.compile(r"\s*\([^()]*\)\s*$")  # "Puducherry, India (open to relocate)"
 _PIN = re.compile(r"[\s,\-–]*\b\d{5,6}\b\s*$")
 
 
 def _is_place(text: str) -> bool:
     """A place on its own: "Chennai", "Bengaluru, India", "Portland, OR", "Remote"."""
     text = _PIN.sub("", text).strip(" ,.")
-    if _US_PLACE.fullmatch(text):
+    if _US_PLACE.fullmatch(text) and not _NOT_A_STATE.search(text):
         return True
     parts = [p.strip().lower() for p in text.split(",")]
     return bool(text) and all(_PLACE.fullmatch(p) for p in parts)
@@ -738,19 +781,33 @@ def _entity_like(line: str) -> bool:
 _SPLIT = re.compile(r"\s+(?:at|@)\s+|\s*[|·•]\s*|\s+[–—-]\s+|\t|\s{3,}", re.I)
 
 
+def _unbracket(text: str) -> str:
+    """Text without brackets around all of it or left half open; "SDE-1 (Software Engineer)" keeps its own."""
+    text = text.strip(" ,:;")
+    if text.count("(") != text.count(")") or text.count("[") != text.count("]"):
+        return re.sub(r"\s{2,}", " ", re.sub(r"[()\[\]]", " ", text)).strip(" ,:;")
+    while re.fullmatch(r"\([^()]*\)|\[[^\[\]]*\]", text):
+        text = text[1:-1].strip(" ,:;")
+    return text
+
+
+def _place_out(m: re.Match) -> str:
+    return f" | {m[1]}" if _is_place(m[1]) else m[0]
+
+
 def _parts(text: str) -> list[str]:
     """A heading split into its pieces: "Software Engineer, Paytm, Noida" -> ["Software Engineer", "Paytm", "Noida"].
     A place keeps its commas ("Bengaluru, India") and a legal suffix stays on its company ("Acme, Inc.")."""
     out: list[str] = []
-    for seg in _SPLIT.split(text):
-        seg = seg.strip(" ,:;()[]")
+    for seg in _SPLIT.split(re.sub(r"\(([^()]+)\)", _place_out, text)):  # "Acme (Chennai)"
+        seg = _unbracket(seg)
         if not seg:
             continue
         if _is_place(seg):
             out.append(seg)
             continue
-        for piece in re.split(r"[,、،]", seg):
-            piece = piece.strip(" ()[]")
+        for piece in re.split(r"[,、،](?![^()]*\))", seg):
+            piece = _unbracket(piece)
             if not piece:
                 continue
             if out and re.fullmatch(rf"(?:{_LEGAL_SUFFIX})\.?", piece, re.I):
@@ -941,7 +998,9 @@ def _has_body(p: dict) -> bool:
 
 
 def _title_like(line: str) -> bool:
-    return _header_like(line) or bool(re.match(r"^[^:]{2,50}:\s", line) and len(line.split(":")[0].split()) <= 6)
+    return _header_like(_range_text(line)) or bool(
+        re.match(r"^[^:]{2,50}:\s", line) and len(line.split(":")[0].split()) <= 6
+    )
 
 
 def _ends_project(cur: dict, duties: bool, rest: list[str]) -> bool:
@@ -953,15 +1012,46 @@ def _ends_project(cur: dict, duties: bool, rest: list[str]) -> bool:
     return (opens and (_has_body(cur) or bool(cur["org"]))) or (written and not duties)
 
 
+# "SmartGuru (Python, Flutter): AI learning app for school students", a whole project in one list item.
+_PROJECT_LINE = re.compile(
+    r"^(?P<name>[^\W_][^:()]{1,80}?)\s*(?:\((?P<note>[^()]{2,120})\))?\s*:\s+(?P<text>\S.{19,})$"
+)
+
+
+def _project_line(raw: str) -> re.Match | None:
+    line = _LIST_MARK.sub("", raw).strip()
+    m = _PROJECT_LINE.match(line)
+    return m if m and len(m["name"].split()) <= 8 and not _label(line) and not _verb_start(line) else None
+
+
+def _one_line_project(m: re.Match) -> dict:
+    p = _new_project(m["name"].strip())
+    note = m["note"] or ""
+    if note and not _dates_into(p, note):
+        if any(_named_in(s, note) for s in SKILL_DICT):
+            p["skills"] = [s.strip() for s in re.split(r",|\band\b" if "," in note else r"$", note) if s.strip()]
+        else:
+            p["name"] += f" ({note})"
+    text = m["text"].strip()
+    _add_desc(p, text[0].upper() + text[1:] if text.split()[0].islower() else text)
+    return p
+
+
 def _parse_projects(lines: list[str], titles: bool = True) -> list[dict]:
     """Projects from their lines: "Project: X" / "Client: Y" / "Duration:" / "Technologies:" labels, bullets as
     responsibilities, and (with titles) a short heading line after a project's body as the next project."""
     projects: list[dict] = []
     duties = False
+    # A section that opens with a one-line project lists them all that way, all with bullets or all without.
+    one_line = bool(titles and lines and _project_line(lines[0]))
     for i, raw in enumerate(lines):
         marked = bool(_LIST_MARK.match(raw))
         line = _LIST_MARK.sub("", raw).strip()
         if not line:
+            continue
+        if one_line and marked == bool(_LIST_MARK.match(lines[0])) and (m := _project_line(raw)):
+            projects.append(_one_line_project(m))
+            duties = False
             continue
         cur = projects[-1] if projects else None
         if lab := _label(line):
@@ -1001,8 +1091,10 @@ def _parse_projects(lines: list[str], titles: bool = True) -> list[dict]:
             if cur is None:
                 cur = _new_project()
                 projects.append(cur)
-            if line[0].islower() and cur["responsibilities"]:  # a wrapped line
+            if line[0].islower() and not marked and cur["responsibilities"]:  # a wrapped line
                 cur["responsibilities"][-1] += " " + line
+            elif line[0].islower() and not marked and cur["desc"]:
+                _add_desc(cur, line)
             elif marked or duties or _verb_start(line) or cur["responsibilities"]:
                 cur["responsibilities"].append(line)
             else:
@@ -1055,8 +1147,41 @@ def _range_text(line: str) -> str:
     if not found:
         return line
     a, b = found[3]
-    rest = re.sub(r"[()\[\]]", " ", line[:a] + " " + _LENGTH.sub("", line[b:]))
+    rest = re.sub(r"\(\s*\)|\[\s*\]", " ", line[:a] + " " + _LENGTH.sub("", line[b:]))
+    if rest.count("(") != rest.count(")") or rest.count("[") != rest.count("]"):
+        rest = re.sub(r"[()\[\]]", " ", rest)
     return rest.strip(" |,–-:·")
+
+
+def _company_spans(
+    lines: list[str], anchors: list[int], heads: dict[int, list[int]], us_order: bool
+) -> dict[int, dict]:
+    """Roles listed under one company line with its own dates ("Globex | 2026 - Present" over "SDE-1 | Jul 2026 -
+    Present" and "Intern | Jan 2026 - Jun 2026"): each role's company fields, and {} for the company line itself."""
+    found: dict[int, dict] = {}
+    for n, a in enumerate(anchors[:-1]):
+        company = _range_text(lines[a])
+        if a in found or heads[a] or not company or names_a_title(company) or heads[anchors[n + 1]]:
+            continue
+        if anchors[n + 1] - a > 1 and not (anchors[n + 1] - a == 2 and _is_place(lines[a + 1])):
+            continue
+        outer = find_range(lines[a], us_order)
+        inner: list[int] = []
+        for b in anchors[n + 1 :]:
+            dates, text = find_range(lines[b], us_order), _range_text(lines[b])
+            fields = _head_fields([text])
+            within = dates[0][:4] >= outer[0][:4] and (outer[2] or (dates[1] or "9999")[:4] <= outer[1][:4])
+            if heads[b] or not names_a_title(text) or fields["company"] or not within:
+                break
+            inner.append(b)
+        if inner:
+            parts = _parts(company)
+            places = [p for p in parts + ([lines[a + 1]] if anchors[n + 1] - a == 2 else []) if _is_place(p)]
+            fields = {"company": ", ".join(p for p in parts if not _is_place(p)), "location": ", ".join(places)}
+            found.update({a: {}, **dict.fromkeys(inner, fields)})
+            if anchors[n + 1] - a == 2:
+                heads[a].append(a + 1)
+    return found
 
 
 def _parse_experience(lines: list[str], us_order: bool = False) -> tuple[list[dict], list[dict]]:
@@ -1101,7 +1226,11 @@ def _parse_experience(lines: list[str], us_order: bool = False) -> tuple[list[di
         claimed.update(back)
         last = a
         complete = bool(fields["role"] and fields["company"])
+    grouped = _company_spans(lines, anchors, heads, us_order)
+    claimed.update(k for a in grouped for k in heads[a])
     for a in anchors:
+        if a in grouped:
+            continue
         fields = _head_fields([lines[k] for k in heads[a]] + [_range_text(lines[a])])
         nxt = a + 1
         if (
@@ -1147,6 +1276,10 @@ def _parse_experience(lines: list[str], us_order: bool = False) -> tuple[list[di
             texts = [lines[k] for k in heads[i] if k < i] + [_range_text(ln)] + [lines[k] for k in heads[i] if k > i]
             fields = _head_fields([t for t in texts if t])
             start, end, cur, _ = find_range(ln, us_order) or ("", "", False, (0, 0))
+            if i in grouped:
+                if not grouped[i]:
+                    continue
+                fields = {**fields, **{k: v for k, v in grouped[i].items() if v}}
             if not (fields["role"] or fields["company"]):
                 if block is not None:  # a project's dates
                     block.append(ln)
@@ -1181,12 +1314,31 @@ def _parse_experience(lines: list[str], us_order: bool = False) -> tuple[list[di
                 roles[-1]["location"] = roles[-1]["location"] or lab[2]
             elif lab[2] and roles:
                 roles[-1]["bullets"].append(lab[2] if lab[0] == "duties" else _LIST_MARK.sub("", ln))
+        elif roles and roles[-1]["bullets"] and ln[0].islower():  # a wrapped line
+            roles[-1]["bullets"][-1] += " " + ln
         elif roles:
             roles[-1]["bullets"].append(_LIST_MARK.sub("", ln))
         else:
             roles.append(_new_role(ln))
     flush()
+    _share_company(roles)
     return roles, projects
+
+
+def _months(ym: str) -> int:
+    year, _, month = ym.partition("-")
+    return int(year) * 12 + int(month or 1)
+
+
+def _share_company(roles: list[dict]) -> None:
+    """A promotion prints the company once, above the newest title: an older role with a title only, which ended as the
+    role above it began, was at the same company."""
+    for above, role in zip(roles, roles[1:], strict=False):
+        if role["company"] or not above["company"] or not names_a_title(role["role"]):
+            continue
+        if role["end"] and above["start"] and 0 <= _months(above["start"]) - _months(role["end"]) <= 1:
+            role["company"] = above["company"]
+            role["location"] = role["location"] or above["location"]
 
 
 _DEGREE = re.compile(
@@ -1211,6 +1363,14 @@ _PASSED = re.compile(r"\s*\b(?:year of passing|passed out|graduated|batch)\b\s*(
 _EDU_YEARS = re.compile(r"\(?(?:19|20)\d{2}\)?(?:年(?:\d{1,2}月)?)?\s*(?:-|–|to)?\s*")
 
 
+_STUDY = re.compile(
+    r"\b(?:sciences?|engineering|business|commerce|arts|management|mathematics|maths|statistics|physics|chemistry|biology"
+    r"|economics|finance|accounting|marketing|law|design|electronics|electrical|mechanical|civil|computers?|information"
+    r"|communications?|technology|systems|data|cse|ece|eee|mech|it)\b",
+    re.I,
+)
+
+
 def _parse_education(lines: list[str], us_order: bool = False) -> list[dict]:
     """Courses from their lines, on one line ("B.E. CSE, Anna University, 2016, 8.1 CGPA") or stacked (degree, school,
     years, score each on their own line), with the degree or the school first."""
@@ -1232,6 +1392,15 @@ def _parse_education(lines: list[str], us_order: bool = False) -> list[dict]:
         clean = re.sub(r"[\s,·]+(?:in|with)?\s*$", "", clean)
         parts = [p.strip(" ,") for p in re.split(r"\s*(?:,|\||–| - | at | from )\s*", clean, maxsplit=1)]
         degree, school = parts[0], (parts[1] if len(parts) > 1 else "")
+        if _SCHOOL.search(clean) and not _DEGREE.search(clean):  # "University of Texas at Austin | Austin, TX"
+            degree, school = "", re.sub(r"\s*\|\s*", ", ", clean)
+        while (
+            school and _DEGREE.search(degree) and not _SCHOOL.search(degree)
+        ):  # "B.Tech, Computer Science, Anna University"
+            field, _, rest = (x.strip() for x in school.partition(","))
+            if not _STUDY.search(field) or _SCHOOL.search(field) or field.isupper() and len(field) > 4:
+                break
+            degree, school = f"{degree}, {field}", rest
         if out and out[-1]["school"] and not out[-1]["degree"] and _DEGREE.search(degree) and not _SCHOOL.search(clean):
             degree, school = clean, ""  # under its school: "Bachelor of Technology - BTech, Computer Science"
         if _SCHOOL.search(degree) and not _DEGREE.search(degree) and (not school or _DEGREE.search(school)):
@@ -1258,9 +1427,35 @@ def _parse_education(lines: list[str], us_order: bool = False) -> list[dict]:
 _SKILL_GROUP = re.compile(r"^[A-Za-z][A-Za-z &/+.\-]{1,40}?(?:\s*:\s*|\s+[–-]\s+(?=[^,]+,))(?=\S)")
 
 
+_SKILL_LEVEL = re.compile(r"basics?|beginner|intermediate|advanced|expert|proficient|familiar|working knowledge", re.I)
+
+
+# A label column's name run into its values, as plain PDF text prints it: "Languages Go, Python".
+_SKILL_COLUMN = re.compile(
+    r"^(?:(?:programming )?languages|back-?end|front-?end(?: (?:&|and) mobile)?|ai ?/ ?(?:llm|ml)|databases?|frameworks"
+    r"|(?:testing|cloud|devops|developer) (?:&|and) (?:tools|devops|testing|cloud)|(?:developer )?tools|libraries)\s+"
+    r"(?!(?:development|engineering|design|testing|frameworks|management|architecture|apis?)\b)(?=[A-Za-z][^,]*,)",
+    re.I,
+)
+
+
 def _listed_skills(lines: list[str]) -> list[str]:
+    rows: list[str] = []
+    for ln in lines:
+        if rows and ln[0].islower() and len(rows[-1]) > 60:  # a wrapped line
+            rows[-1] += " " + ln
+        else:
+            rows.append(ln)
+    lines = rows
+    if sum(bool(_SKILL_COLUMN.match(ln)) for ln in lines) > 1:
+        lines = [_SKILL_COLUMN.sub("", ln) for ln in lines]
     text = " , ".join(_SKILL_GROUP.sub("", _LIST_MARK.sub("", ln)) for ln in lines)
-    return [s.strip(" •-*·") for s in re.split(r"[,;|•·\n()]", text) if 1 < len(s.strip(" •-*·")) <= 40]
+    items = [s.strip(" •-*·") for s in re.split(r"[,;|•·\n()]", text)]
+    out: list[str] = []
+    for item in items:
+        pair = [s.strip() for s in item.split("/")]
+        out += pair if len(pair) > 1 and all(s.lower() in _SKILL_NAMES for s in pair) else [item]
+    return [s for s in out if 1 < len(s) <= 40 and not _SKILL_LEVEL.fullmatch(s)]
 
 
 def _named_in(skill: str, text: str) -> bool:
@@ -1311,11 +1506,11 @@ def _find_location(header: list[str], extra: list[str], skip: set[str]) -> str:
             return _location_from_label(m.group(1))
     for ln in header:
         for seg in re.split(r"\s*[|•·]\s*|\s{2,}", ln):
-            seg = _PIN.sub("", seg.strip(" ,;")).strip(" ,;")
+            seg = _PIN.sub("", _NOTE.sub("", seg).strip(" ,;")).strip(" ,;")
             if seg and seg not in skip and _looks_like_location(seg):
                 return seg
     for ln in header:
-        if (m := _US_PLACE.search(ln)) and m.group(0) not in skip:
+        if (m := _US_PLACE.search(ln)) and m.group(0) not in skip and not _NOT_A_STATE.search(m.group(0)):
             return m.group(0)
     return ""
 
@@ -1393,18 +1588,18 @@ def parse_resume_text(text: str) -> dict:
             break
         elif re.match(r"^[A-Za-z ]{2,20}:\s", ln):
             continue  # "Location: Pune", "Email: ..."
-        candidate = next(
-            (
-                s
-                for s in segments
-                if s
-                and len(s) <= 80
-                and "@" not in s
-                and not re.search(r"\d{4}|https?:|www\.|linkedin|github", s, re.I)
-                and not _looks_like_location(s)
-            ),
-            "",
-        )
+        wordy = [
+            s
+            for s in segments
+            if s
+            and len(s) <= 80
+            and "@" not in s
+            and not re.search(r"\d{4}|https?:|www\.|linkedin|github", s, re.I)
+            and not _looks_like_location(_NOTE.sub("", s))
+        ]
+        candidate = wordy[0] if wordy else ""
+        if len(wordy) == len(segments) > 1 and ln != lines[0] and len(ln) <= 100:
+            candidate = ln  # nothing but the headline: "AI Engineer · LLM Apps, Go & React"
         if candidate:
             p["headline"] = candidate
             break
@@ -1412,15 +1607,19 @@ def parse_resume_text(text: str) -> dict:
     sections: dict[str, list[str]] = {}
     current = None
     # A line of its own ends the rail, so the name and headline below it don't join the rail's last list.
+    shared: list[str] = []
     for ln in [*rail, "References", *lines[1:]] if rail else lines[1:]:
+        if joined := _joined_sections(ln):
+            shared, current = joined, joined[0]
+            continue
         key = _section_of(ln)
         if key == "skills" and current in ("projects", "experience") and _label(ln):
             key = None  # "Technologies:" inside a project is its label, not the skills heading
         if key:
-            current = key
+            current, shared = key, []
             sections.setdefault(key, [])
         elif current:
-            sections[current].append(ln)
+            sections.setdefault(_section_for(ln, shared) if shared else current, []).append(ln)
 
     p["location"] = _find_location(header, sections.get("other", []), {p["name"], p["headline"]})
 

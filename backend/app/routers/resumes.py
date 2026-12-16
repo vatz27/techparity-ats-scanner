@@ -131,7 +131,7 @@ def import_upload(user: SeekerUser, file: Annotated[UploadFile, File()]) -> Impo
         limit_mb = settings.max_upload_bytes // (1024 * 1024)
         raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, detail=f"File is larger than {limit_mb} MB")
     try:
-        text = clean_text(extract_text(file.filename or "resume", data))[: settings.max_text_chars]
+        text = clean_text(extract_text(file.filename or "resume", data, paragraphs=True))[: settings.max_text_chars]
     except UnsupportedFile as exc:
         raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail=str(exc)) from exc
     except UnreadableFile as exc:

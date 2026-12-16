@@ -378,6 +378,8 @@ export default function ResumeBuilder() {
         <F id="b4" label="Phone" value={p.phone} onChange={setP("phone")} placeholder="+91 98765 43210" />
         <F id="b5" label="Location" value={p.location} onChange={setP("location")} placeholder="Chennai, India" />
         <F id="b6" label="LinkedIn" value={p.linkedin} onChange={setP("linkedin")} placeholder="linkedin.com/in/your-name" />
+        <F id="b9" label="GitHub" value={p.github} onChange={setP("github")} placeholder="github.com/your-name" />
+        <F id="b10" label="Website / portfolio" value={p.website} onChange={setP("website")} placeholder="your-name.dev" />
         <Field id="b7" label="Domain / department">
           <Input
             id="b7"

@@ -264,11 +264,11 @@ def _logical_order(text: str) -> str:
     return "\n".join(get_display(line, base_dir=base) if _RTL.search(line) else line for line in text.split("\n"))
 
 
-def _page_text(page) -> str:
-    """A page's text in reading order: above a column gutter, the left column, the right column, then below it."""
+def _page_regions(page) -> list:
+    """A page in reading order: above a column gutter, the left column, the right column, then below it."""
     gutter = column_gutter(page.extract_words(), page.width)
     if gutter is None:
-        return page.extract_text() or ""
+        return [page]
     x, top, bottom = gutter
 
     def middle(obj: dict) -> tuple[float, float]:
@@ -280,8 +280,163 @@ def _page_text(page) -> str:
         lambda o: top <= middle(o)[1] <= bottom and middle(o)[0] >= x,
         lambda o: middle(o)[1] > bottom,
     ]
-    parts = (page.filter(region).extract_text() for region in regions)
-    return "\n".join(part for part in parts if part)
+    return [page.filter(region) for region in regions]
+
+
+def _page_text(page) -> str:
+    return "\n".join(text for region in _page_regions(page) if (text := region.extract_text()))
+
+
+# ---- PDF, as a resume's paragraphs ----
+
+# A bullet as a character: the usual ones, a symbol font's private character, or a glyph with no known letter.
+_BULLET_GLYPH = re.compile(r"[•●◦▪■□·‣➢➤►▸✓✔❖◆*\-–\ue000-\uf8ff]|\(cid:\d+\)")
+_DOT_SIZE = (1.5, 8)  # points across a bullet drawn as a shape
+_DOT_REACH = 30  # points between a bullet and its text
+_BOLD = re.compile(r"bold|black|heavy|semibold|demi", re.I)
+_YEAR = re.compile(r"\b(?:19|20)\d{2}\b")
+# Gaps between words, in font sizes: a space is about a quarter.
+_LABEL_GAP = 0.5
+_CELL_GAP = 1.5
+_LINE_PITCH = 1.8  # font sizes from one line of a paragraph to the next, at most
+_EDGE_SLACK = 2  # points
+_NARROW = 0.45  # share of the page: a side column, whose short lines are list entries rather than full lines
+_LONG_LINE = 0.75  # a line this full may wrap even if the next word seems to fit
+
+
+def _is_bold(word: dict) -> bool:
+    return bool(_BOLD.search(word["fontname"]))
+
+
+def _word_lines(region) -> list[list[dict]]:
+    """The region's words by line, top to bottom."""
+    lines: list[list[dict]] = []
+    words = region.extract_words(extra_attrs=["fontname", "size"])
+    for word in sorted(words, key=lambda w: (w["top"] + w["bottom"]) / 2):
+        middle = (word["top"] + word["bottom"]) / 2
+        if lines and abs(middle - (lines[-1][0]["top"] + lines[-1][0]["bottom"]) / 2) <= 0.4 * word["size"]:
+            lines[-1].append(word)
+        else:
+            lines.append([word])
+    return [sorted(line, key=lambda w: w["x0"]) for line in lines]
+
+
+def _dots(region) -> list[dict]:
+    """Small square or round shapes: how Chrome, Canva and others draw list bullets."""
+    low, high = _DOT_SIZE
+    shapes = [*region.curves, *region.rects, *region.images]
+    return [
+        s
+        for s in shapes
+        if low <= s["x1"] - s["x0"] <= high and 0.7 <= (s["bottom"] - s["top"]) / (s["x1"] - s["x0"]) <= 1.4
+    ]
+
+
+def _cells(words: list[dict]) -> list[list[dict]]:
+    """A line's words split where the space between them is a column's rather than a word's (dates on the right, a
+    label and its value). Justified text stretches every space alike, so a gap must also stand out on its line."""
+    gaps = [b["x0"] - a["x1"] for a, b in zip(words, words[1:], strict=False)]
+    usual = sorted(gaps)[len(gaps) // 2] if len(gaps) > 2 else 0
+    cells = [[words[0]]]
+    for word, gap in zip(words[1:], gaps, strict=True):
+        before = cells[-1][-1]
+        size = word["size"]
+        label = len(cells) == 1 and gap >= _LABEL_GAP * size and _is_bold(before) and not _is_bold(word)
+        if label or (gap >= _CELL_GAP * size and gap > 3 * usual):
+            cells.append([word])
+        else:
+            cells[-1].append(word)
+    return cells
+
+
+def _joined(words: list[dict]) -> str:
+    """Words as text; two fonts inside one word ("**Go**,") leave no space between them."""
+    text = words[0]["text"]
+    for a, b in zip(words, words[1:], strict=False):
+        text += ("" if b["x0"] - a["x1"] < 0.1 * b["size"] else " ") + b["text"]
+    return text
+
+
+def _cut_link(prev: dict, line: dict) -> bool:
+    """A web address or email too long for its column, cut mid-word onto a line of its own."""
+    link = prev["words"][-1]["text"]
+    return bool(re.search(r"\w[./@]\w", link)) and (len(line["words"]) == 1 or link.endswith(("-", "/")))
+
+
+def _wraps(prev: dict, line: dict, right: float, narrow: bool) -> bool:
+    """Whether a line carries on the paragraph of the line above: same indent and size, close below it, and its first
+    word would not have fitted on that line."""
+    first, last = line["words"][0], prev["words"][-1]
+    size = first["size"]
+    if re.match(r"https?:|www\.", first["text"]) and len(prev["words"]) == 1:
+        return False  # a list of contact details
+    if line["bullet"] or len(line["cells"]) > 1 or not prev["wrappable"] or abs(size - last["size"]) > 0.5:
+        return False
+    if not 0 < first["top"] - last["top"] <= _LINE_PITCH * size or _is_bold(first) != _is_bold(last):
+        return False
+    if not prev["left"] - _EDGE_SLACK <= first["x0"] <= prev["text_left"] + _EDGE_SLACK:
+        return False
+    # A line can also break after a hyphen, so only the part before it had to fit.
+    piece = re.match(r"[^-]*-?", first["text"])[0]
+    width = (first["x1"] - first["x0"]) * len(piece) / len(first["text"])
+    if last["x1"] + 0.2 * size + width > right - _EDGE_SLACK:
+        carries_on = prev["bullet"] or not first["text"][0].isupper() or last["text"].endswith(",")
+        return carries_on or not narrow
+    return first["text"][0].islower() and last["x1"] - prev["left"] >= _LONG_LINE * (right - prev["left"])
+
+
+def _region_lines(region) -> list[str]:
+    """The region's paragraphs, one per line: list items start with "•", wrapped lines are rejoined, a label beside its
+    value reads "Label: value" and other cells of a row are separated by " | "."""
+    dots = _dots(region)
+    lines: list[dict] = []
+    for words in _word_lines(region):
+        left = words[0]["x0"]
+        bullet = len(words) > 1 and bool(_BULLET_GLYPH.fullmatch(words[0]["text"]))
+        if bullet:
+            words = words[1:]
+        else:
+            top, bottom = words[0]["top"], words[0]["bottom"]
+            bullet = any(
+                0 <= left - d["x1"] <= _DOT_REACH and top < (d["top"] + d["bottom"]) / 2 < bottom for d in dots
+            )
+        lines.append({"words": words, "cells": _cells(words), "bullet": bullet, "left": left})
+    if not lines:
+        return []
+    right = max(line["words"][-1]["x1"] for line in lines)
+    narrow = right - min(line["left"] for line in lines) < _NARROW * region.width
+    # A value column starts at the same place on two rows or more; right-aligned dates and cities do not.
+    starts = Counter(round(line["cells"][1][0]["x0"]) for line in lines if len(line["cells"]) == 2)
+    out: list[str] = []
+    prev: dict | None = None
+    for line in lines:
+        cells = [_joined(cell) for cell in line["cells"]]
+        line["text_left"] = line["cells"][-1][0]["x0"]
+        labelled = (
+            len(cells) == 2
+            and starts[round(line["text_left"])] > 1
+            and len(cells[0].split()) <= 5
+            and not _YEAR.search(cells[1])
+        )
+        line["wrappable"] = labelled or len(cells) == 1
+        if prev is not None and _wraps(prev, line, right, narrow):
+            hyphen = re.search(r"[A-Za-z]-$", out[-1]) and cells[0][0].islower()
+            joint = "" if hyphen or _cut_link(prev, line) else " "
+            out[-1] = out[-1].removesuffix("\u00ad") + ("" if out[-1].endswith("\u00ad") else joint) + cells[0]
+            line.update(
+                {"bullet": prev["bullet"], "left": prev["left"], "text_left": prev["text_left"], "wrappable": True}
+            )
+        else:
+            text = f"{cells[0].rstrip(' :')}: {cells[1]}" if labelled else " | ".join(cells)
+            out.append(("• " if line["bullet"] else "") + text)
+        prev = line
+    return out
+
+
+def _page_paragraphs(page) -> str:
+    if any(_RTL.search(char["text"]) for char in page.chars):
+        return _page_text(page)  # still in drawn order here, so its lines can't be joined yet
+    return "\n".join(line for region in _page_regions(page) for line in _region_lines(region)).replace("\u00ad", "")
 
 
 def _join_hyphen_wraps(text: str) -> str:
@@ -299,7 +454,7 @@ def _join_hyphen_wraps(text: str) -> str:
     return "\n".join(out).replace("­", "")
 
 
-def _pdf(data: bytes) -> str:
+def _pdf(data: bytes, read_page=_page_text) -> str:
     try:
         with pdfplumber.open(io.BytesIO(data)) as pdf:
             if len(pdf.pages) > MAX_PDF_PAGES:
@@ -311,7 +466,7 @@ def _pdf(data: bytes) -> str:
                 if chars > MAX_PDF_CHARS:
                     raise UnreadableFile(_TOO_COMPLEX)
                 _normalise_chars(page)
-                parts.append(_page_text(page))
+                parts.append(read_page(page))
             text = _logical_order("\n".join(parts))
     except PdfminerException as exc:
         if exc.args and isinstance(exc.args[0], PDFPasswordIncorrect):
@@ -323,6 +478,35 @@ def _pdf(data: bytes) -> str:
 
 
 # ---- DOCX ----
+
+
+def _mark_list_items(doc) -> None:
+    """Writes the "•" Word draws itself in front of each bulleted paragraph, which is not part of its text."""
+    try:
+        numbering = doc.part.numbering_part.element
+    except (KeyError, NotImplementedError):
+        numbering = None
+    for p in doc.element.body.iter(f"{{{_NS['w']}}}p"):
+        paragraph = Paragraph(p, doc)
+        if paragraph.text.strip() and _is_bulleted(paragraph, numbering):
+            paragraph.runs[0].text = "• " + paragraph.runs[0].text if paragraph.runs else ""
+
+
+def _is_bulleted(paragraph: Paragraph, numbering) -> bool:
+    style = paragraph.style
+    if style is not None and (style.name or "").startswith("List Bullet"):
+        return True
+    levels = paragraph._p.xpath("./w:pPr/w:numPr")
+    if not levels or numbering is None or levels[0].numId is None:
+        return False
+    level = levels[0].ilvl.val if levels[0].ilvl is not None else 0
+    abstract = numbering.xpath(f"./w:num[@w:numId='{levels[0].numId.val}']/w:abstractNumId/@w:val")
+    if not abstract:
+        return False
+    formats = numbering.xpath(
+        f"./w:abstractNum[@w:abstractNumId='{abstract[0]}']/w:lvl[@w:ilvl='{level}']/w:numFmt/@w:val"
+    )
+    return formats == ["bullet"]
 
 
 def _paragraph_lines(paragraph: Paragraph) -> list[str]:
@@ -378,12 +562,14 @@ def _header_footer_lines(doc) -> tuple[list[str], list[str]]:
     return headers, footers
 
 
-def _docx(data: bytes) -> str:
+def _docx(data: bytes, mark_lists: bool = False) -> str:
     # A DOCX is a zip; check the unpacked size before python-docx inflates it (zip bomb guard).
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         if sum(info.file_size for info in archive.infolist()) > MAX_DOCX_UNPACKED_BYTES:
             raise UnreadableFile("The DOCX file is too large once unpacked")
     doc = Document(io.BytesIO(data))
+    if mark_lists:
+        _mark_list_items(doc)
     headers, footers = _header_footer_lines(doc)
     return "\n".join([*headers, *_block_lines(doc), *footers])
 
@@ -406,7 +592,9 @@ def extract_links(filename: str, data: bytes) -> list[str]:
     return list(dict.fromkeys(u.strip() for u in uris if isinstance(u, str) and re.match(r"https?://", u.strip())))
 
 
-def extract_text(filename: str, data: bytes) -> str:
+def extract_text(filename: str, data: bytes, paragraphs: bool = False) -> str:
+    """The file's text, as an ATS sees it. With `paragraphs`, the text to rebuild a resume from instead: one paragraph
+    or list item per line, with its bullet, so a wrapped line is never taken for a new item."""
     suffix = Path(filename).suffix.lower()
     if suffix not in SUPPORTED:
         raise UnsupportedFile(f"Unsupported file type {suffix or '(none)'}. Use .pdf, .docx, .txt or .md")
@@ -417,9 +605,9 @@ def extract_text(filename: str, data: bytes) -> str:
             if kind == ".md":
                 text = _markdown_text(text)
         elif kind == ".pdf":
-            text = _pdf(data)
+            text = _pdf(data, _page_paragraphs if paragraphs else _page_text)
         else:
-            text = _docx(data)
+            text = _docx(data, mark_lists=paragraphs)
     except UnicodeDecodeError as exc:
         raise UnreadableFile("The file is not valid UTF-8 text") from exc
     except UnreadableFile:
