@@ -135,6 +135,7 @@ For recruiter accounts and admins (an admin turns on **Is recruiter** in User ma
 |---|---|---|---|---|
 | **Local semantic (default)** | `semantic` | $0 | ~50–200 ms | any |
 | Claude | `claude` (needs `ANTHROPIC_API_KEY`) | ~$0.10 (Opus 5.5), ~$0.004 (Haiku 5.5) | ~40 s | any |
+| Local + Claude second look | `semantic` with `AI_SECOND_LOOK=true` and `ANTHROPIC_API_KEY` | not measured yet | not measured yet | any |
 | Rule engine | `rules` | $0 | ~3 ms | tech only |
 
 Fallback order: Claude → local semantic → rules. The report says which engine ran and why.
@@ -307,7 +308,8 @@ cd frontend && npm run typecheck && npm test && npm run build
 | `ENV` | `production` | `dev`, `development`, `local` or `test` for local use. Anything else gets the production checks (see Security) |
 | `SCAN_ENGINE` | `semantic` | `semantic`, `claude` or `rules` |
 | `ANTHROPIC_API_KEY` | none | Needed only for `SCAN_ENGINE=claude`. Put it in `backend/.env` (see `.env.example`) |
-| `AI_MODEL` / `AI_EFFORT` | `claude-opus-5-5` / `high` | |
+| `AI_MODEL` / `AI_EFFORT` | `claude-haiku-5-5` / `medium` | |
+| `AI_SECOND_LOOK` | `false` | Claude checks only the scan lines the local engine is unsure about. Names and contact details are not sent |
 | `AI_TIMEOUT_SECONDS` | `180` | |
 | `SECRET_KEY` | random per process in dev | Required, 32+ characters, outside dev. Signs the short-lived Google sign-in attempt cookie (sessions are stored server-side) |
 | `SESSION_TTL_HOURS` | `168` | How long a sign-in lasts (the `tp_session` cookie and its server-side row) |

@@ -145,7 +145,16 @@ function SampleMatch() {
 
 const textLink = cn("rounded-sm font-medium text-link hover:underline", focusRing);
 
-/** Whether the server scans offline (deterministic note) or with Claude. */
+const CLAUDE_SCANS =
+  "This server uses the Claude engine: the resume and job text are sent to Anthropic's API. Our code checks every quote against your resume and computes the scores.";
+const SECOND_LOOK =
+  "Our own engine scores every scan. The lines it is unsure about go to Claude for a second look, with your resume text but without your name and contact details. Our code checks every quote and computes the scores.";
+const LOCAL_SCANS =
+  "Deterministic: the same resume and job description always give the same score. This server scans offline, so a scan sends no data to third parties.";
+const CLAUDE_WRITES =
+  " Writing help in the Resume builder uses Claude when you ask for it, without your name and contact details.";
+
+/** What this server scans and writes with, and so what leaves it. */
 function useEngineNote(): string {
   const [note, setNote] = useState("Deterministic: the same resume and job description always give the same score.");
   useEffect(() => {
@@ -154,8 +163,8 @@ function useEngineNote(): string {
       .then((h) =>
         setNote(
           h.scan_engine === "claude"
-            ? "This server uses the Claude engine: the resume and job text are sent to Anthropic's API. Our code checks every quote against your resume and computes the scores."
-            : "Deterministic: the same resume and job description always give the same score. This server's engine runs offline, with no data sent to third parties.",
+            ? CLAUDE_SCANS
+            : (h.ai_second_look ? SECOND_LOOK : LOCAL_SCANS) + (h.ai_writing ? CLAUDE_WRITES : ""),
         ),
       )
       .catch(() => undefined);

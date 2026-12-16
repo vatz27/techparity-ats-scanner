@@ -118,7 +118,14 @@ export const api = {
     request<CoverLetter>(`/api/audits/${id}/versions/${encodeURIComponent(label)}/cover-letter`),
   triageScan: (input: TriageInput) => request<TriageResult>("/api/triage/scan", json("POST", input)),
   health: () =>
-    request<{ status: string; scan_engine: string; ai_model: string | null; demo_mode: boolean }>("/api/health"),
+    request<{
+      status: string;
+      scan_engine: string;
+      ai_model: string | null;
+      ai_second_look: boolean;
+      ai_writing: boolean;
+      demo_mode: boolean;
+    }>("/api/health"),
 
   listUsers: () => request<AdminUser[]>("/api/admin/users"),
   getUser: (id: number) => request<AdminUser>(`/api/admin/users/${id}`),

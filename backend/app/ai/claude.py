@@ -32,10 +32,14 @@ def _fallback_options(model: str) -> dict:
     return {}
 
 
-def structured_call[T: BaseModel](system: str, user: str, schema: type[T]) -> tuple[T, dict]:
-    """Run one Claude call constrained to `schema`. Returns the parsed object and usage info."""
+def structured_call[T: BaseModel](
+    system: str, user: str, schema: type[T], timeout: float | None = None
+) -> tuple[T, dict]:
+    """Run one Claude call constrained to `schema`. Returns the parsed object and usage info. A `timeout` (seconds)
+    is for calls someone is waiting on: one shorter try, then the caller's own fallback."""
+    client = _client() if timeout is None else _client().with_options(timeout=timeout, max_retries=0)
     try:
-        response = _client().beta.messages.parse(
+        response = client.beta.messages.parse(
             model=settings.ai_model,
             max_tokens=MAX_TOKENS,
             **_fallback_options(settings.ai_model),

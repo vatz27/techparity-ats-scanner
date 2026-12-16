@@ -12,6 +12,7 @@ Domain fit maps the JD and the resume to their closest O*NET occupations. Scorin
 
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -1334,7 +1335,13 @@ def _recommendations(rows: list[dict], domain: dict, ctx: Context) -> list[dict]
     return recs[:MAX_RECOMMENDATIONS]
 
 
-def semantic_scan(jd_text: str, resume_text: str, today: date | None = None) -> dict:
+def semantic_scan(
+    jd_text: str,
+    resume_text: str,
+    today: date | None = None,
+    second_look: Callable[[str, list[dict], str], dict] | None = None,
+) -> dict:
+    """`second_look(role title, rows, resume text)` may correct rows in place before anything is scored from them."""
     started = time.perf_counter()
     jd = parse_jd(jd_text)
     cv = parse_resume(resume_text, today)
@@ -1373,6 +1380,7 @@ def semantic_scan(jd_text: str, resume_text: str, today: date | None = None) -> 
                 "evidence_line": unit_line.get(unit) if unit else None,
             }
         )
+    looked = second_look(jd.title, rows, resume_text) if second_look else None
     domain = _domain(ctx, rows)
     # Descriptive requirement lines were embedded by _assess_line, so these vectors come from the cache.
     line_reqs = [r for r in jd.requirements if r.source == "line"]
@@ -1389,7 +1397,8 @@ def semantic_scan(jd_text: str, resume_text: str, today: date | None = None) -> 
         started=started,
         evidence_cap=truth.evidence_cap(credibility),
         extra={
-            "usage": [],
+            "usage": looked["usage"] if looked else [],
+            **({"second_look": {k: v for k, v in looked.items() if k != "usage"}} if looked else {}),
             "experience": ctx.experience,
             "credibility": credibility,
             "resume_map": truth.resume_map(cv),

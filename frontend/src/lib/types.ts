@@ -357,6 +357,8 @@ export interface Metrics {
   domain?: DomainFit;
   evidence_rejected?: number;
   ai_error?: string;
+  /** Set when Claude checked the lines the local engine was unsure about. */
+  second_look?: { checked: number; changed: number; error?: string };
   low_confidence?: boolean;
   overall: number;
   stack_parity: number;

@@ -46,8 +46,11 @@ class Settings:
     # Scan engine: "semantic" (local and free, the default), "claude" (needs ANTHROPIC_API_KEY) or "rules" (tech only).
     scan_engine: str = os.getenv("SCAN_ENGINE", "semantic")
     anthropic_key_set: bool = bool(os.getenv("ANTHROPIC_API_KEY"))
-    ai_model: str = os.getenv("AI_MODEL", "claude-opus-5-5")
-    ai_effort: str = os.getenv("AI_EFFORT", "high")
+    ai_model: str = os.getenv("AI_MODEL", "claude-haiku-5-5")
+    ai_effort: str = os.getenv("AI_EFFORT", "medium")
+    # Claude checks the few lines of a scan the local engine is unsure about (app/ai/second_look.py). Needs
+    # ANTHROPIC_API_KEY. Off by default: turn it on only once `evals.run_eval --engine hybrid` shows it helps.
+    ai_second_look: bool = os.getenv("AI_SECOND_LOOK", "false").lower() == "true"
     ai_timeout_seconds: float = float(os.getenv("AI_TIMEOUT_SECONDS", "180"))
     # Abuse limits, counted in process memory (per worker, reset on restart). See app/limits.py.
     # Google sign-in start and callback requests, per client IP.

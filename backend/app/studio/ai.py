@@ -1,5 +1,6 @@
-"""Resume writing help: Claude when it is the configured scan engine (SCAN_ENGINE=claude with ANTHROPIC_API_KEY),
-the rule engine otherwise or whenever Claude fails. Results are suggestions: nothing is saved until the user accepts.
+"""Resume writing help: Claude when ANTHROPIC_API_KEY is set, the rule engine otherwise or whenever Claude fails.
+Results are suggestions: nothing is saved until the user accepts. Names and contact details are not sent, and text
+with a number or technology the person never wrote is thrown away (_invented) for the rule engine's version.
 """
 
 import copy
@@ -10,13 +11,22 @@ import re
 from pydantic import BaseModel
 
 from app.ai.claude import AIUnavailable, structured_call
+from app.ai.privacy import mask_contacts
 from app.config import settings
+from app.engine.scan import find_terms
 from app.studio import rules, skill_list
 from app.studio.catalog import infer_level
 from app.studio.readiness import achievement_lines, dicts
 from app.studio.text import lines_of, plain, plain_data
 
 log = logging.getLogger(__name__)
+
+# Someone is watching a spinner, and the rule engine answers at once, so Claude gets this long.
+TIMEOUT_SECONDS = 45.0
+_CONTACTS = ("name", "email", "phone", "website", "linkedin", "github")
+_PLACEHOLDER = re.compile(r"\[[^\]]*\]")
+_SIGNATURE = "[Your name]"
+_NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 
 SYSTEM = (
     "You are the resume writing assistant inside Skora, writing like a senior recruiter and professional resume "
@@ -45,7 +55,7 @@ def _call[T: BaseModel](system: str, user: str, schema: type[T]) -> T | None:
     if not claude_enabled():
         return None
     try:
-        parsed, _ = structured_call(system, user, schema)
+        parsed, _ = structured_call(system, user, schema, timeout=TIMEOUT_SECONDS)
         return parsed
     except AIUnavailable as exc:
         log.warning("Claude unavailable, using rules: %s", exc)
@@ -55,7 +65,37 @@ def _call[T: BaseModel](system: str, user: str, schema: type[T]) -> T | None:
 
 
 def _resume_json(data: dict) -> str:
-    return json.dumps(plain_data(data), ensure_ascii=False, sort_keys=True)[:30000]
+    """The resume as Claude sees it: without the person's name and contact details."""
+    clean = plain_data(data)
+    personal = clean.get("personal") if isinstance(clean.get("personal"), dict) else {}
+    clean["personal"] = {key: value for key, value in personal.items() if key not in _CONTACTS}
+    text = json.dumps(clean, ensure_ascii=False, sort_keys=True)
+    return mask_contacts(text, plain(personal.get("name")))[:30000]
+
+
+def _numbers(text: str) -> set[str]:
+    return {number.replace(",", "") for number in _NUMBER.findall(text)}
+
+
+def _invented(source: str, written: str) -> bool:
+    """Whether `written` has a number or a technology that `source` doesn't. A [placeholder] is for the person to fill
+    in, so it isn't a claim."""
+    written = _PLACEHOLDER.sub(" ", written)
+    return bool(_numbers(written) - _numbers(source)) or bool(find_terms(written).keys() - find_terms(source).keys())
+
+
+def _shown(skill: str, resume: str) -> bool:
+    terms = find_terms(skill).keys()
+    return skill.lower() in resume.lower() or (bool(terms) and terms <= find_terms(resume).keys())
+
+
+def _bullets_kept(before: list[str], after: list[str]) -> tuple[list[str], bool]:
+    """Claude's bullets, with the rule engine's for any that claims something new; and whether any of them stayed."""
+    made_up = [not new.strip() or _invented(old, new) for old, new in zip(before, after, strict=True)]
+    bullets = [
+        rules.improve_bullet(old) if bad else new.strip() for old, new, bad in zip(before, after, made_up, strict=True)
+    ]
+    return bullets, not all(made_up)
 
 
 class _Summary(BaseModel):
@@ -100,11 +140,13 @@ def improve(kind: str, data: dict, index: int | None) -> dict:
             SYSTEM,
             f"Improve these resume bullets for the role '{plain(entry.get('role'))}' at "
             f"'{plain(entry.get('company'))}'. Return the same number of bullets in the same order."
-            "\n\nBullets:\n" + "\n".join(f"- {b}" for b in before),
+            "\n\nBullets:\n" + mask_contacts("\n".join(f"- {b}" for b in before), _name(data)),
             _Bullets,
         )
-        ok = out is not None and len(out.bullets) == len(before)
-        after = out.bullets if ok else [rules.improve_bullet(b) for b in before]
+        if out is not None and len(out.bullets) == len(before):
+            after, ok = _bullets_kept(before, out.bullets)
+        else:
+            after, ok = [rules.improve_bullet(b) for b in before], False
         return {"before": before, "after": after, "mode": "claude" if ok else "rules"}
 
     if kind == "skills":
@@ -118,14 +160,19 @@ def improve(kind: str, data: dict, index: int | None) -> dict:
             _Skills,
         )
         own = skill_list.suggest(data)
-        suggested = out.skills if out else own["found"]
-        after = [s for s in dict.fromkeys(plain(x).strip() for x in suggested) if s and s.lower() not in have]
+        listed = [s for s in dict.fromkeys(plain(x).strip() for x in (out.skills if out else own["found"])) if s]
+        # Claude's guesses at what the person "very likely has" are offered as related, never as found in the resume.
+        resume = _resume_json(data)
+        guessed = [s for s in listed if out and not _shown(s, resume)]
+        after = [s for s in listed if s.lower() not in have and s not in guessed]
         return {
             "before": lines_of(data.get("skills")),
             "after": after[: skill_list.MAX_SUGGESTED],
             "mode": "claude" if out else "rules",
             "reasons": own["reasons"],
-            "related": [s for s in own["related"] if s not in after],
+            "related": [
+                s for s in dict.fromkeys([*own["related"], *guessed]) if s not in after and s.lower() not in have
+            ],
             "role": own["role"],
         }
 
@@ -145,31 +192,48 @@ def improve(kind: str, data: dict, index: int | None) -> dict:
             if len(achievement_lines(e)) < 3:
                 e["bullets"] = [part for b in lines_of(e.get("bullets")) for part in _sentences(b)]
         payload = [{"role": plain(e.get("role")), "bullets": lines_of(e.get("bullets"))} for e in exps]
+        bullets = [b for p in payload for b in p["bullets"]]
         prompt = (
             "Improve every experience bullet in this resume. Keep the same number of experiences and the same number "
             "of bullets in each, in order. Lines that are labels (such as 'Client: Acme' or 'Environment: AWS') stay "
-            "exactly as written.\n\n" + json.dumps(payload, ensure_ascii=False)
+            "exactly as written.\n\n" + mask_contacts(json.dumps(payload, ensure_ascii=False), _name(data))
         )
-        out = _call(SYSTEM, prompt, _AllBullets) if exps else None
+        out = _call(SYSTEM, prompt, _AllBullets) if bullets else None
         ok = (
             out is not None
             and len(out.experiences) == len(exps)
             and all(len(o.bullets) == len(p["bullets"]) for o, p in zip(out.experiences, payload, strict=True))
         )
+        kept = False
         for i, e in enumerate(exps):
-            bullets = payload[i]["bullets"]
-            e["bullets"] = out.experiences[i].bullets if ok else [rules.improve_bullet(b) for b in bullets]
-        if exps:
-            modes.add("claude" if ok else "rules")
+            own = payload[i]["bullets"]
+            if ok:
+                e["bullets"], one_kept = _bullets_kept(own, out.experiences[i].bullets)
+                kept = kept or one_kept
+            else:
+                e["bullets"] = [rules.improve_bullet(b) for b in own]
+        if bullets:
+            modes.add("claude" if kept else "rules")
         return {"before": data, "after": fixed, "mode": "claude" if modes == {"claude"} else "rules"}
     raise ValueError("Unknown improvement")
 
 
+def _name(data: dict) -> str:
+    personal = data.get("personal")
+    return plain(personal.get("name")) if isinstance(personal, dict) else ""
+
+
+def _facts(data: dict) -> str:
+    """Everything Claude may write from: the resume, and the years its dates add up to."""
+    return f"Years of experience: {rules.years_experience(data)}\n\nResume JSON:\n{_resume_json(data)}"
+
+
 def _summary(data: dict) -> tuple[str, str]:
     """(summary, mode): Claude's paragraph, or the rule writer's when Claude isn't configured or fails."""
-    prompt = SUMMARY_PROMPT.format(level=infer_level(data)) + "\n\nResume JSON:\n" + _resume_json(data)
+    facts = _facts(data)
+    prompt = SUMMARY_PROMPT.format(level=infer_level(data)) + "\n\n" + facts
     out = _call(SYSTEM, prompt, _Summary)
-    if out is not None and out.summary.strip():
+    if out is not None and out.summary.strip() and not _invented(facts, out.summary):
         return out.summary.strip(), "claude"
     return rules.improve_summary(data), "rules"
 
@@ -244,36 +308,44 @@ class _Resume(BaseModel):
 
 def extract_resume(text: str, links: list[str] | None = None) -> tuple[dict, str]:
     """Structured resume data from resume text: (data, "claude" | "rules"). links are the URLs the file carries behind
-    its text; a LinkedIn or GitHub one fills that contact field when the text doesn't show it."""
+    its text; a LinkedIn or GitHub one fills that contact field when the text doesn't show it. The contact details are
+    read here and kept back from Claude."""
+    read = rules.parse_resume_text(text)
+    contacts = {key: read["personal"].get(key, "") for key in _CONTACTS}
     out = _call(
         "You convert resumes into structured JSON accurately. Dates are YYYY-MM or YYYY, empty if unknown.",
         "Extract this resume into the JSON structure. Copy the person's own wording; do not add anything "
         "that is not in the text. Use empty strings or empty lists for missing fields. A project's org is the client "
         'or organisation it was done for; projects listed under a job ("Project #1: ...", "Client: ...") go in '
-        "projects too. personal.location is the person's city or region and personal.linkedin their LinkedIn URL."
-        "\n\n<resume>\n" + text[:60000] + "\n</resume>",
+        "projects too. personal.location is the person's city or region. Contact details were taken out: leave those "
+        "fields empty."
+        "\n\n<resume>\n" + mask_contacts(text[:60000], contacts["name"]) + "\n</resume>",
         _Resume,
     )
     if out is not None:
         data = rules.blank_data()
         data.update(out.model_dump())
+        data["personal"].update(contacts)
         if data["level"] not in ("Fresher", "Experienced", "Manager", "Director & Executive"):
             data["level"] = infer_level(data)
         rules.links_into(data["personal"], links or [])
         return skill_list.limit(data), "claude"
-    data = rules.parse_resume_text(text)
-    rules.links_into(data["personal"], links or [])
-    return skill_list.limit(data), "rules"
+    rules.links_into(read["personal"], links or [])
+    return skill_list.limit(read), "rules"
 
 
 def cover_letter(data: dict, company: str, role: str) -> dict:
+    facts = _facts(data)
     out = _call(
         SYSTEM,
         f"Write a concise cover letter (180–260 words) for the role '{role or 'the open role'}' at "
-        f"'{company or '[Company]'}' using only facts from this resume. Plain text, no markdown."
-        f"\n\n{_resume_json(data)}",
+        f"'{company or '[Company]'}' using only facts from this resume. Plain text, no markdown. End with "
+        f"'Sincerely,' and then '{_SIGNATURE}' on its own line.\n\n{facts}",
         _Letter,
     )
-    if out is not None and out.text.strip():
-        return {"text": out.text.strip(), "mode": "claude"}
+    if out is not None and out.text.strip() and not _invented(f"{role} {company} {facts}", out.text):
+        personal = data.get("personal") if isinstance(data.get("personal"), dict) else {}
+        contact = " · ".join(x for key in ("email", "phone") if (x := plain(personal.get(key)).strip()))
+        signed = "\n".join(x for x in (_name(data).strip() or _SIGNATURE, contact) if x)
+        return {"text": out.text.strip().replace(_SIGNATURE, signed), "mode": "claude"}
     return {"text": rules.cover_letter(data, company, role), "mode": "rules"}

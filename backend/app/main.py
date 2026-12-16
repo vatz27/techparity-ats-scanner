@@ -12,8 +12,9 @@ from app.config import settings
 from app.db import SessionLocal, engine, schema_problem
 from app.request_text import CleanRequestText, known_ids
 from app.routers import admin, audits, auth, help, hiring, jobs, openings, resumes, sso, talent, tools, triage
-from app.scanner import effective_engine
+from app.scanner import effective_engine, second_look_on
 from app.seed import seed_if_empty
+from app.studio.ai import claude_enabled
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -123,6 +124,9 @@ def create_app() -> FastAPI:
             "status": "ok",
             "scan_engine": engine,
             "ai_model": settings.ai_model if engine == "claude" else None,
+            # What else goes to Anthropic's API: unclear scan lines, and writing help when the user asks for it.
+            "ai_second_look": second_look_on(),
+            "ai_writing": claude_enabled(),
             # The web app shows the one-click demo sign-in only when the demo accounts exist.
             "demo_mode": settings.seed_demo_data,
         }

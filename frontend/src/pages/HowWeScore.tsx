@@ -162,14 +162,15 @@ export default function HowWeScore() {
 
       <Section id="accuracy" title="How accurate is it?">
         <p>
-          On our own eval set, the local engine agreed with the labels on 24 of 25 held-out checks (96%). That set is
-          small (15 cases, 61 checks, synthetic people) and the labels were written by a developer, not reviewed by a
-          recruiter yet. Treat it as a sanity check, not a guarantee.
+          We test the local engine on 202 made-up resume and job pairs with 1,042 labelled checks. On the last group of
+          pairs it had never seen, it agreed with the labels on 82% of the checks. After we fixed what those pairs
+          showed, it agrees on 92% of all of them. A developer wrote the labels and no recruiter has reviewed them yet,
+          so treat the score as a guide, not a guarantee.
         </p>
         <p>
           The default engine runs on our server, offline after its first download, and gives the same score for the same
-          input. A server can instead be set to use the Claude engine, which sends the resume and job text to Anthropic's
-          API; the home page says which engine this server runs.
+          input. A server can also ask Claude, through Anthropic's API, for a second look at the lines the local engine
+          is unsure about, or use Claude for the whole scan. The home page says what this server does and what it sends.
         </p>
       </Section>
 

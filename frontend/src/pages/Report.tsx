@@ -135,8 +135,9 @@ function EngineNotice({ m }: { m: Metrics }) {
           <Sparkles className="size-4 text-pastel-sky-ink" aria-hidden />
           {m.engine === "semantic" ? (
             <>
-              Analysed locally (open-source engine, no AI cost) · {m.jd_term_count} {m.jd_term_count === 1 ? "requirement" : "requirements"} · every match shows the
-              resume line it came from
+              Analysed locally (open-source engine) · {m.jd_term_count} {m.jd_term_count === 1 ? "requirement" : "requirements"} · every match shows the resume
+              line it came from
+              {!!m.second_look?.checked && ` · Claude took a second look at ${m.second_look.checked} unclear ${m.second_look.checked === 1 ? "line" : "lines"}`}
             </>
           ) : (
             <>

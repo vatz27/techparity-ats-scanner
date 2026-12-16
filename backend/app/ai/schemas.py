@@ -45,6 +45,10 @@ class RequirementMatch(BaseModel):
     reason: str = Field(description="One sentence explaining the status")
 
 
+class SecondLook(BaseModel):
+    matches: list[RequirementMatch]
+
+
 class Advice(BaseModel):
     kind: Literal["terminology", "missing", "seniority", "domain", "impact"]
     title: str

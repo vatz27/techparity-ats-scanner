@@ -1,11 +1,13 @@
 """Chooses the scan engine and falls back gracefully: Claude -> local semantic -> rules."""
 
 import logging
+from functools import partial
 
 from sqlalchemy.orm import Session
 
 from app.ai.claude import AIUnavailable
 from app.ai.scan import ai_scan
+from app.ai.second_look import second_look
 from app.config import settings
 from app.engine import assess
 from app.engine import scan as rules
@@ -27,9 +29,15 @@ def effective_engine() -> str:
     return settings.scan_engine if settings.scan_engine in ENGINES else "semantic"
 
 
-def _semantic_or_rules(jd_text: str, resume_text: str) -> dict:
+def second_look_on() -> bool:
+    return settings.ai_second_look and settings.anthropic_key_set and effective_engine() == "semantic"
+
+
+def _semantic_or_rules(jd_text: str, resume_text: str, db: Session | None = None) -> dict:
+    """With a db (a person's own scan, not a list of jobs or candidates being ranked), Claude may take a second look."""
+    look = partial(second_look, db) if db is not None and second_look_on() else None
     try:
-        return semantic_scan(jd_text, resume_text)
+        return semantic_scan(jd_text, resume_text, second_look=look)
     # The local engine can fail in many ways (model download, ONNX runtime, O*NET download); the scan must not.
     except Exception as exc:
         log.exception("Local semantic scan failed, using the rule engine")
@@ -85,4 +93,4 @@ def _run_scan(db: Session | None, jd_text: str, resume_text: str, engine: str | 
             metrics = _semantic_or_rules(jd_text, resume_text)
             metrics["ai_error"] = str(exc)
             return metrics
-    return _semantic_or_rules(jd_text, resume_text)
+    return _semantic_or_rules(jd_text, resume_text, db)
