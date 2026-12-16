@@ -15,6 +15,7 @@ is used (source "stated"), else nothing (source "none"). A resume in a language 
 
 import math
 import re
+from collections.abc import Callable
 from datetime import date
 
 from app.engine.scan import PARITY, find_terms
@@ -59,12 +60,18 @@ _TITLE_FIELDS = {"account executive": "sales", "business development": "sales"}
 _REPORTS_TO = re.compile(r"\s+(?:reporting\s+)?to\s+", re.I)
 NOT_ASSESSED = "Years not assessed: this resume's language isn't supported yet, so its dates can't be read reliably."
 MIN_INITIALS = 3
+# The name and headline are in this many lines at the top.
+_HEADER_LINES = 4
 _LEVEL_WORDS = {"senior", "junior", "lead", "staff", "principal", "associate", "assistant", "head", "chief", "sr", "jr"}
 # Short field names in capitals ("HR", "QA", "SAP") or with a lower-case prefix ("iOS"), which stems drop.
 _SHORT_FIELD = re.compile(r"(?<![\w-])(?:[A-Z]{2,3}|[a-z][A-Z]{2})(?![\w-])")
 _NOT_A_FIELD = {"US", "UK", "USA", "EU", "AND", "OR", "THE", "FOR", "TO", "IT", "OK", "NA", "ID", "AN", "OF", "IN"}
 # A years line asking for software work, and the term categories that show a role wrote code.
-_SOFTWARE = re.compile(r"\b(?:software|programming|coding)\b", re.I)
+_SOFTWARE = re.compile(
+    r"\b(?:software|programming|coding)\b"
+    r"(?!\s+(?:company|companies|firm|house|vendor|business|industry|sector|start-?up))",
+    re.I,
+)
 _CODE_CATEGORIES = {LANGUAGES, FRONTEND, BACKEND}
 
 
@@ -137,10 +144,14 @@ def _needs(jd: ParsedJd) -> list[tuple[JdRequirement, str | None, int]]:
     for req in jd.requirements:
         if req.source != "line" or req.kind != "experience" or req.years is None:
             continue
-        # The first term named, the longest at that spot: "React Native", not the "React" inside it.
+        # The first term named, the longest at that spot: "React Native", not the "React" inside it. With a choice
+        # ("DevOps or SRE experience") the years are the role's, not one named term's.
         hits = sorted(jd_terms(req.text).items(), key=lambda item: (item[1].position, -len(item[1].spelling)))
         terms = [t for t, hit in hits if hit.term.category != LEADERSHIP]
-        out.append((req, terms[0] if terms else None, req.years))
+        choice = any(TERMS_BY_ID[t].category not in (LANGUAGES, FRONTEND, BACKEND) for t in terms[:1]) and bool(
+            re.search(r"\bor\b", req.text)
+        )
+        out.append((req, terms[0] if terms and not choice else None, req.years))
     return out
 
 
@@ -161,6 +172,11 @@ def _initialism(title: str) -> str:
     return "".join(w if _SHORT_FIELD.fullmatch(w) else w[0] for w in words).upper()
 
 
+def _role_name(title: str) -> str:
+    """A title without its company: "Senior Consultant, Brightpath Consulting" -> "Senior Consultant"."""
+    return re.split(r"\s+[-–|]\s+|\s*[|,(]", title, maxsplit=1)[0]
+
+
 def _same_title(one: str, other: str) -> bool:
     """One title is the other's initials: "HRBP" for "HR Business Partner", "SDE II" for "Software Development
     Engineer"."""
@@ -171,9 +187,23 @@ def _same_title(one: str, other: str) -> bool:
     return False
 
 
+# Where the years were worked and what would be a bonus, not the work: "in a software company", "preferably in edtech".
+_SETTING = re.compile(
+    r",?\s*\b(?:preferably|ideally)\b.*|\b(?:in|at|for|within) an? [\w\s/&-]*?"
+    r"(?:company|firm|organi[sz]ation|environment|start-?up|setting|business)\b",
+    re.I,
+)
+
+
+def about_work(text: str) -> str:
+    """A years line without the setting it asks for: "3+ years of product management"."""
+    return _SETTING.sub("", text)
+
+
 def _line_relevance(text: str, named: dict[int, set[str]]):
     """Extra relevance a years line gives a role: its title shares a field word with the line ("Legal Associate" for
     "2+ years as a paralegal or legal associate"), or the line asks for software work and the role names code."""
+    text = about_work(text)
     field = _field_words(text) - _GENERIC_TITLE - _YEARS_FILLER
     software = bool(_SOFTWARE.search(text))
 
@@ -203,8 +233,14 @@ def _not_assessed(needs: list[tuple[JdRequirement, str | None, int]]) -> dict:
     }
 
 
-def experience_match(jd: ParsedJd, cv: ParsedResume, today: date | None = None) -> dict:
-    """The years block for one JD and resume; see the module docstring."""
+def experience_match(
+    jd: ParsedJd,
+    cv: ParsedResume,
+    today: date | None = None,
+    similar_work: Callable[..., bool] | None = None,
+) -> dict:
+    """The years block for one JD and resume; see the module docstring. `similar_work(role line, text)` adds roles whose
+    work means the same as the job post or a years line, when the caller can compare meanings."""
     if unread_language(cv.text):
         return _not_assessed(_needs(jd))
     today = today or date.today()
@@ -220,16 +256,20 @@ def experience_match(jd: ParsedJd, cv: ParsedResume, today: date | None = None) 
     # "Executive Assistant", "Consultant": nothing but generic words, so a role is near when it has all of them.
     generic_title = set() if title_stems else _field_words(jd_job) - _LEVEL_STEMS
     named = {role.line: role_terms(role, lines) for role, _ in dated}
+    first_heading = min(cv.heading_lines, default=0)
+    headline_terms = {t for line in lines[1 : min(first_heading, _HEADER_LINES)] for t in find_terms(line)}
 
     def near_jd(role: Role) -> bool:
         if not jd_terms and not title_stems:
             return True  # nothing to judge relevance by
         role_job = _field_words(_REPORTS_TO.split(role.title)[0])
+        shares_skill = bool(named[role.line] & jd_terms)
         return bool(
-            named[role.line] & jd_terms
-            or _field_words(role.title) & title_stems
+            (shares_skill and (similar_work is None or similar_work(role.line, jd.text, True)))
+            or _field_words(re.split(r"\s*[|,(]", role.title, maxsplit=1)[0]) & title_stems
             or (generic_title and generic_title <= role_job)
             or _same_title(jd.title, role.title)
+            or (similar_work is not None and similar_work(role.line, jd.text))
         )
 
     needs = _needs(jd)
@@ -238,8 +278,13 @@ def experience_match(jd: ParsedJd, cv: ParsedResume, today: date | None = None) 
     governing = max(overall_needs, key=lambda item: item[1], default=None)
     by_line = {req.id: _line_relevance(req.text, named) for req, _ in overall_needs}
 
+    line_text = {req.id: req.text for req, _ in overall_needs}
+
     def relevant(role: Role, req_id: str | None = governing[0].id if governing else None) -> bool:
-        return near_jd(role) or (req_id is not None and by_line[req_id](role))
+        return near_jd(role) or (
+            req_id is not None
+            and (by_line[req_id](role) or (similar_work is not None and similar_work(role.line, line_text[req_id])))
+        )
 
     total = _years([s for _, s in jobs])
     relevant_years = _years([s for r, s in jobs if relevant(r)])
@@ -279,7 +324,14 @@ def experience_match(jd: ParsedJd, cv: ParsedResume, today: date | None = None) 
             )
             continue
         name = TERMS_BY_ID[term_id].name
-        using = [s for r, s in jobs if term_id in named[r.line]]
+        # "Senior Consultant" under the headline "SAP FI/CO Consultant": a title of only generic words takes its field
+        # from the headline.
+        using = [
+            s
+            for r, s in jobs
+            if term_id in named[r.line]
+            or (term_id in headline_terms and not _field_words(_role_name(r.title)) - _GENERIC_TITLE)
+        ]
         parity = PARITY.get(term_id, ())
         similar = [s for r, s in jobs if named[r.line] & set(parity)]
         have = _round(_years(using))

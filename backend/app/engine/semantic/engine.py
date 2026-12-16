@@ -20,11 +20,13 @@ import numpy as np
 from app.engine import bridge, onet, truth
 from app.engine.assess import KIND_LABEL, build_metrics, keyword_pattern
 from app.engine.categories import requirement_category
-from app.engine.experience import experience_match, reason_for, role_terms, status_for
+from app.engine.experience import about_work, experience_match, reason_for, role_terms, status_for
 from app.engine.scan import PARITY, find_terms
+from app.engine.semantic.dates import find_ranges
 from app.engine.semantic.embedder import MODEL_NAME, embed
 from app.engine.semantic.glossary import expand, meaning
 from app.engine.semantic.parse import (
+    _BULLET,
     WORK_SECTIONS,
     JdRequirement,
     ParsedJd,
@@ -52,8 +54,26 @@ class Thresholds:
     term_equivalent: float = 0.80
     term_partial: float = 0.72
     relevant: float = 0.68
+    # One role's title and bullets against the whole job post or one years line.
+    relevant_work: float = 0.76
+    # How close a role's title is to the job's title or to what a years line names, to count its years; and, for a
+    # role that shares a named skill with the job, how close at least.
+    role_title: float = 0.69
+    role_related: float = 0.645
+    # Share of must-haves shown (met or equivalent) at which the resume is in the job's field or next to it.
+    field_by_musts: float = 0.6
     domain_same: float = 0.69
     domain_adjacent: float = 0.60
+    # Same field on the text alone; between domain_same and this, the title or the must-haves have to agree.
+    domain_sure: float = 0.72
+    # Job titles this close are at least related fields; below title_other they are different jobs.
+    title_related: float = 0.68
+    title_other: float = 0.61
+    # Share of the must-haves shown (a partial counts half) that keeps a resume in a field despite its titles.
+    shown_same: float = 0.5
+    shown_adjacent: float = 0.35
+    shown_some: float = 0.15
+    shown_any: float = 0.02
     # Job title vs the resume's own role names: same-role pairs 0.83-1.0 ("IT Support Specialist" / "IT Support
     # Analyst"), neighbouring roles up to 0.79 ("Software Development Engineer" / "Software Engineer Intern").
     title_same: float = 0.81
@@ -90,6 +110,13 @@ _ASPIRATION = re.compile(
 # clause ("Kafka basics through coursework"): partial, not met.
 _LIGHT_BRACKET = re.compile(r"\b(?:basics?|beginner|elementary|introductory|coursework|academic|learning)\b", re.I)
 _LIGHT_CLAUSE = re.compile(r"\b(?:basics|coursework)\b", re.I)
+# The word right before a term: "basic SQL queries", "introductory Java".
+_LIGHT_BEFORE = re.compile(r"\b(?:basic|beginner|elementary|introductory|entry-level|some)\s+$", re.I)
+# Tried, not used: a course, a hackathon or something never released shows a start, not the skill a job asks for.
+_LIGHT_USE = re.compile(
+    r"\b(?:hackathon|online course|tutorials?|to-?do app|not (?:yet )?(?:published|released|in production|deployed))\b",
+    re.I,
+)
 _BRACKET = re.compile(r"\s*\(([^)]*)\)")
 # Only familiarity, said earlier in the term's sentence: "Familiar with Terraform", "exposure to Kafka, Flink".
 _HEDGE = re.compile(
@@ -113,6 +140,64 @@ _PENDING_BEFORE = re.compile(
     re.I,
 )
 _CREDENTIAL_KINDS = {"certification", "education"}
+# Professional certificates known by their initials, so "CFA Level 2 cleared" is a credential row too.
+_CERT_NAME = re.compile(
+    r"^(?:CFA|CPA|ACCA|CMA|CIA|CISA|CISM|CISSP|CRISC|CEH|OSCP|FRM|PMP|CAPM|PRINCE2|CSM|PSM|CPC|CCS|CCNA|CCNP|CKA|CKAD|CKS"
+    r"|ITIL|SHRM-CP|SHRM-SCP|CIPD|ACLS|BLS|PALS|NEBOSH|IOSH|CSCP|CPIM|TOGAF|ISTQB|CTET|RHCE|RHCSA)$"
+)
+# Degree levels, lowest first.
+_DEGREE_LEVELS = [
+    re.compile(p, re.I)
+    for p in (
+        r"\b(?:diploma|polytechnic|associate degree|higher national)\b",
+        r"\b(?:bachelor\w*|undergraduate|graduate|b\.?\s?(?:tech|e|sc|com|a|s|eng|pharm|arch|ed|des)|bca|bba|llb|mbbs"
+        r"|btech|bsc|bsn|bcom|beng|bpharm)\b",
+        r"\b(?:master\w*|post-?graduate|m\.?\s?(?:tech|e|sc|com|a|s|eng|pharm|arch|ed|des)|mca|mba|llm|pgdm|mtech"
+        r"|msc|msn|mcom|meng|pharm\.?\s?d)\b",
+        r"\b(?:ph\.?\s?d|doctorate|doctoral|d\.?phil)\b",
+    )
+]
+# Languages people speak. A job asking for one is judged on that language, not on the customers or places it names.
+_SPOKEN = re.compile(
+    r"\b(english|mandarin|chinese|cantonese|malay|bahasa|tamil|hindi|telugu|kannada|malayalam|marathi|bengali|gujarati"
+    r"|punjabi|urdu|arabic|french|german|spanish|portuguese|italian|dutch|japanese|korean|thai|vietnamese|tagalog"
+    r"|russian|polish|turkish|swedish|danish|norwegian|finnish)\b",
+    re.I,
+)
+_SPEAKS = re.compile(r"\b(?:fluen\w*|bilingual|speak\w*|spoken|native|languages?|proficien\w*|conversational)\b", re.I)
+_SPEAKS_LEVEL = re.compile(r"\b(?:[abc][12]|n[1-5]|business level|working level|written)\b", re.I)
+# "Arabic is an advantage", "Hindi or Tamil preferred": the line is about the language.
+_JUST_A_LANGUAGE = re.compile(
+    rf"\s*(?:{_SPOKEN.pattern}|or|and|is|an?|[,/]|\s)+(?:advantage|plus|preferred|required|desirable|bonus|asset)\b",
+    re.I,
+)
+_BASIC_LANGUAGE = re.compile(r"\b(?:basic|beginner|elementary|a1|a2|learning)\b", re.I)
+# Hours and travel the person says they can't do, against a job that asks for them.
+_AVAILABILITY = re.compile(r"\b(?:shifts?|weekends?|overtime|travel|relocat\w*|on-?call|nights?)\b", re.I)
+_UNAVAILABLE = re.compile(
+    r"\bonly\b|\b(?:cannot|can't|unable|unavailable|not (?:able|available|willing|open))\b"
+    r"|\bno (?:night|weekend|travel)",
+    re.I,
+)
+# Taking part in work someone else owns.
+_HELPED = re.compile(
+    r"^\W*(?:assisted|helped|supported|shadowed|observed|participated in|exposure to"
+    r"|worked (?:with|alongside) (?:the|a|our) [\w -]{2,30}team\b)",
+    re.I,
+)
+_HELPING_JOB = re.compile(r"\b(?:assist|support|help|participat|coordinat|collaborat|work with|liais)\w*", re.I)
+# "Lead audit engagements" asks for leading; "Own" and "Manage" are used too loosely to judge by.
+_LEADING_JOB = re.compile(r"^\W*(?:lead|head|direct|supervise|oversee)\b", re.I)
+_LED = re.compile(
+    r"\b(?:led|lead|leads|leading|head(?:ed|s)?|direct(?:ed|s)?|supervis\w+|overs(?:ee|aw|ees|eeing)|manag\w+|own(?:ed|s)?"
+    r"|chaired|ran|drove|mentor\w*|in charge|responsible for)\b",
+    re.I,
+)
+# Share of the requirement's own words on one line, and how many, for a close match to count in full.
+_LISTED_ITEMS = 4
+_FULL_SHARE = 0.5
+_FULL_SHARED = 2
+_TITLE_SHARE = 0.5
 # Words that show a line is about a credential, not only the skill it covers.
 _CERT_WORD = re.compile(r"\b(?:certif\w*|licen[cs]\w*|accredit\w*|credential|qualified|registered|member)\b", re.I)
 # The term as the name of someone else's team ("APIs from the Java team's services"): not the candidate's own use.
@@ -145,9 +230,74 @@ _MIN_SPELLED_ACRONYM = 3
 # names there.
 _TITLE_CASE_MIN = 3
 _TITLE_CASE_SHARE = 0.75
+_CERT_NAME_CASE = re.compile(r"\bCertif(?:ied|icate|ication)\b")
 # Capitalised words that are not names of things a resume must repeat.
-_NOT_NAMES = {"i", "a", "an", "the", "and", "or", "of", "in", "on", "for", "to", "with", "must", "should", "plus"}
+_NOT_NAMES = {
+    "i",
+    "a",
+    "an",
+    "the",
+    "and",
+    "or",
+    "of",
+    "in",
+    "on",
+    "for",
+    "to",
+    "with",
+    "must",
+    "should",
+    "plus",
+} | set(
+    [
+        "it",
+        "indian",
+        "singaporean",
+        "american",
+        "british",
+        "european",
+        "german",
+        "french",
+        "emirati",
+        "asian",
+        "apac",
+        "emea",
+        "india",
+        "english",
+        "b.tech",
+        "m.tech",
+        "b.e",
+        "m.e",
+        "b.sc",
+        "m.sc",
+        "bachelor",
+        "bachelor's",
+        "master",
+        "master's",
+        "phd",
+        "ph.d",
+        "monday",
+        "friday",
+        "saturday",
+        "sunday",
+        "b2b",
+        "b2c",
+        "d2c",
+        "saas",
+    ]
+)
+# The wording around what a years line names: "At least 4 years of professional experience in X" -> "X".
+_YEARS_WORDING = re.compile(
+    r"\b(?:\d+\s*(?:\+|plus)?\s*(?:(?:-|–|to)\s*\d+\s*\+?\s*)?)?(?:years?|yrs?)\b'?|\d+\s*\+|"
+    r"\b(?:at least|minimum|experienced?|professional|relevant|proven|hands-on|commercial|solid)\b|"
+    r"\byou (?:have|should have)\b",
+    re.I,
+)
+# A standard the work follows ("GD&T per ASME Y14.5", "as per UGC norms") is detail, like a bracket.
+_PER_STANDARD = re.compile(r"\b(?:as per|per|according to|in line with|compliant with)\b.*?(?=\band\b|[,;]|$)", re.I)
 # Wording that offers alternatives, so one named thing is enough.
+_EXAMPLES = re.compile(r"\b(?:such as|e\.g\.?|like|including|for example)\b", re.I)
+_ALT_NAME = r"(?:[A-Z][\w.+#&-]*(?: [A-Z][\w.+#&-]*){0,2}|[a-z][\w.+#&-]*)"
 _ALTERNATIVES = re.compile(r"\bor\b|\bsuch as\b|\be\.g\.|\blike\b|\bsimilar\b|\bequivalent\b|\bany\b|/", re.I)
 # A negated phrase in the resume ("no direct reports", "never wrote modules"); "with no customer impact" is a result.
 _DENIAL = re.compile(r"(?<!\bwith )\b(?:no|never|not)\s+(?!only\b|just\b|merely\b)((?:[\w-]+\s*){1,4})", re.I)
@@ -167,6 +317,7 @@ _NOT_A_FIELD = (
 # "Lab Technician | Kochi", "Payroll Executive (Singapore)".
 _ROLE_DETAIL = re.compile(r"\s+[-–|]\s+|\s*[|,(]")
 _HEADLINE_WORDS = 8
+_MIN_MUSTS = 4
 # Word overlap: tokens, suffixes dropped before stemming, and words too generic to show a match.
 _WORD = re.compile(r"[a-z0-9][a-z0-9+#/'-]*[a-z0-9+#]|[a-z0-9]")
 _SUFFIX = re.compile(r"(?:ing|ings|ed|es|s|ers?|ions?|ments?|al|ally|ly|ity)$")
@@ -280,6 +431,30 @@ def words(text: str) -> set[str]:
     return out
 
 
+def _work_matcher(jd: ParsedJd, cv: ParsedResume):
+    """Whether a dated role is work like the job's (or like one years line), by the meaning of its title and bullets:
+    "Process Excellence Engineer" for "6+ years in manufacturing operations or quality". A role that only shares a
+    named skill with the job still needs a related title: a teacher who uses Excel has no years in sales."""
+    lines = cv.text.splitlines()
+    blocks = {r.line: f"{r.title}. " + " ".join(lines[r.line + 1 : r.end_line + 1]) for r in cv.roles}
+    vectors = dict(zip(blocks, embed([b[:DOMAIN_CHARS] for b in blocks.values()]), strict=True)) if blocks else {}
+
+    names = {r.line: _role_name(r.title) for r in cv.roles}
+    titles = dict(zip(names, embed([expand(n or "role") for n in names.values()]), strict=True)) if names else {}
+    job = embed([expand(_role_name(jd.title) or "role")])[0]
+
+    def similar(line: int, text: str, shares_skill: bool = False) -> bool:
+        if line not in vectors or not names[line]:
+            return shares_skill
+        asked = embed([expand(_YEARS_WORDING.sub(" ", about_work(text[:DOMAIN_CHARS])).strip() or jd.title)])[0]
+        title = max(float(titles[line] @ job), float(titles[line] @ asked) if text != jd.text else 0.0)
+        if title >= (T.role_related if shares_skill else T.role_title):
+            return True
+        return not shares_skill and float(vectors[line] @ asked) >= T.relevant_work
+
+    return similar
+
+
 def _best(ctx: Context, query: str, lexical: bool = False, units: set[int] | None = None) -> tuple[float, str | None]:
     """Closest resume line by meaning; with `lexical`, plus a bonus for sharing the requirement's words. With `units`,
     only those units (by index) can be the match."""
@@ -387,12 +562,17 @@ def _qualified(ctx: Context, req: JdRequirement, unit: str, spelling: str) -> st
     after = bracket.group(1) if bracket else _CLAUSE_BREAK.split(rest)[0]
     if _LIGHT_BRACKET.search(after) if bracket else _LIGHT_CLAUSE.search(after):
         return "only as basic or coursework"
+    if _LIGHT_BEFORE.search(before) or (_LIGHT_USE.search(unit) and not _BASIC_LANGUAGE.search(req.text)):
+        return "only as basic use or a first try"
     if _HEDGE.search(_SENTENCE_BREAK.split(before)[-1]):
         return "only as familiarity"
-    if req.kind in _CREDENTIAL_KINDS and _pending(before, after):
+    credential = req.kind in _CREDENTIAL_KINDS or bool(_CERT_NAME.match(req.label))
+    if credential and bracket:
+        after += " " + _CLAUSE_BREAK.split(rest[bracket.end() :])[0]  # "CPC (AAPC) - exam scheduled for Jan 2027"
+    if credential and _pending(before, after):
         return "but as pending, in progress or expired"
     segment = next(s for s in re.split(r"[;|]", unit[found.start() :]) if s.strip())
-    if req.kind in _CREDENTIAL_KINDS and _lower_level(req.text, segment):
+    if credential and _lower_level(req.text, segment):
         return "but at a lower level than the job asks for"
     if _older_version(req, unit, spelling):
         return "but only in an older version than the job asks for"
@@ -433,7 +613,7 @@ def _literal(ctx: Context, req: JdRequirement, spellings: list[str]) -> dict | N
 def _semantic_term(ctx: Context, req: JdRequirement) -> dict:
     # A named tool or acronym is matched by its name or spelled-out form only, never by the rest of the JD line:
     # "ONNX" must not be credited because the resume mentions related model work.
-    score, unit = _best(ctx, req.long_form or meaning(req.label) or req.label)
+    score, unit = _best_shown(ctx, req, req.long_form or meaning(req.label) or req.label)
     if score >= T.term_equivalent:
         return {
             **_result(
@@ -556,10 +736,15 @@ def _names(text: str) -> tuple[list[str], list[str]]:
     when that word is part of the name ("Registered Nurse"), which _in_resume allows for. Brackets usually hold
     examples or detail ("Service mesh (Istio or Linkerd)", "based in Bengaluru (Whitefield)"). A title-case line
     names nothing."""
-    text = _OPTIONAL_TAIL.split(text, maxsplit=1)[0]
+    text = _PER_STANDARD.sub("", _OPTIONAL_TAIL.split(text, maxsplit=1)[0])
     long_words = [w for w in re.findall(r"[A-Za-z][\w'-]*", text)[1:] if len(w) > 3]
     capitalised = sum(w[0].isupper() for w in long_words)
-    if capitalised >= _TITLE_CASE_MIN and capitalised / len(long_words) >= _TITLE_CASE_SHARE:
+    # A certificate's own name is in title case too ("AWS Certified DevOps Engineer"), and it is what is asked for.
+    if (
+        not _CERT_NAME_CASE.search(text)
+        and capitalised >= _TITLE_CASE_MIN
+        and capitalised / len(long_words) >= _TITLE_CASE_SHARE
+    ):
         return [], []
     runs: list[tuple[list[str], int, int]] = []  # (words, bracket depth, index of the first word)
     depth, end = 0, -1
@@ -573,7 +758,7 @@ def _names(text: str) -> tuple[list[str], list[str]]:
             else:
                 runs.append(([word], depth, index))
             end = token.end()
-    named = [(" ".join(run), depth) for run, depth, first in runs if first or len(run) > 1]
+    named = [(" ".join(run), depth) for run, depth, first in runs if first or len(run) > 1 or not run[0][1:].islower()]
     return [n for n, d in named if not d], [n for n, d in named if d]
 
 
@@ -644,10 +829,60 @@ def _credential_gap(req: JdRequirement, unit: str) -> str | None:
     return None
 
 
+_LOCATED = re.compile(
+    r"\b(?:based|locat\w*|resid\w*|live|living|permit|citizen\w*|national\w*|relocat\w*|commut\w*|onsite)\b", re.I
+)
+
+
 def _in_header(ctx: Context, unit: str) -> bool:
-    """The unit is above the resume's first section heading: the name, headline and contact lines."""
+    """The unit is above the resume's first section heading: the name, headline and contact lines, not a bullet."""
     first_heading = min(ctx.cv.heading_lines, default=_HEADER_LINES)
-    return any(u == unit and line < first_heading for u, line in zip(ctx.cv.units, ctx.cv.unit_lines, strict=True))
+    lines = ctx.cv.text.splitlines()
+    return any(
+        u == unit and line < first_heading and not _BULLET.match(lines[line])
+        for u, line in zip(ctx.cv.units, ctx.cv.unit_lines, strict=True)
+    )
+
+
+def _only_a_title(ctx: Context, req: JdRequirement, unit: str) -> bool:
+    """The evidence is just a job title, headline or contact line ("Cloud Engineer" for "Chaos engineering"), which
+    shows nothing unless it repeats the requirement's own words ("Chennai" for "Based in Chennai")."""
+    titles = {r.title for r in ctx.cv.roles} | {
+        u for u, i in zip(ctx.cv.units, ctx.cv.unit_lines, strict=True) if i in {r.line for r in ctx.cv.roles}
+    }
+    if unit not in titles and not (_in_header(ctx, unit) and len(unit.split()) <= _HEADLINE_WORDS):
+        return False
+    names = sum(_names(req.text), [])
+    # A place in the header answers "Based in Singapore", not "Knowledge of Singapore employment law".
+    if any(keyword_pattern(name).search(unit) for name in names) and (unit in titles or _LOCATED.search(req.text)):
+        return False
+    wanted = words(req.text)
+    return bool(wanted) and len(wanted & words(unit)) / len(wanted) < _TITLE_SHARE
+
+
+def _best_shown(ctx: Context, req: JdRequirement, query: str, lexical: bool = False) -> tuple[float, str | None]:
+    """The closest resume line that shows something: when only a job title is closest, the best line of real content."""
+    score, unit = _best(ctx, query, lexical)
+    if unit is None or score < T.line_partial or not _only_a_title(ctx, req, unit):
+        return score, unit
+    shown = {i for i, u in enumerate(ctx.cv.units) if not _only_a_title(ctx, req, u)}
+    return _best(ctx, query, lexical, shown)
+
+
+def _same_words(name: str, unit: str) -> bool:
+    """The certificate line itself has every word of the name, or its initials."""
+    parts = name.split()
+    initials = "".join(w[0] for w in parts).upper()
+    return all(keyword_pattern(w).search(unit) for w in parts) or bool(
+        len(parts) > 1 and re.search(rf"\b{re.escape(initials)}\b", unit)
+    )
+
+
+def _repeats(req: JdRequirement, unit: str) -> bool:
+    """The line has most of the requirement's own words: near enough in meaning, this is the same work."""
+    wanted = words(req.text)
+    shared = wanted & words(unit)
+    return len(shared) >= _FULL_SHARED and len(shared) / len(wanted) >= _FULL_SHARE
 
 
 def _downgrade(result: dict, reason: str) -> dict:
@@ -662,7 +897,7 @@ def _checked(ctx: Context, req: JdRequirement, result: dict) -> dict:
         return result
     # A degree's field is judged by _assess_degree; its capitals ("Degree in Nursing") are not product names.
     gap = _named_gap(ctx, req) if req.kind != "education" else None
-    if gap == "none":
+    if gap == "none" and not (result["status"] == "partial" and _EXAMPLES.search(req.text)):
         return _downgrade(result, "Related, but nothing the requirement names is in the resume.")
     if result["status"] == "partial":
         return result
@@ -671,14 +906,35 @@ def _checked(ctx: Context, req: JdRequirement, result: dict) -> dict:
         return _downgrade(result, "Related, but the resume doesn't name everything the requirement does.")
     if _in_header(ctx, unit) and len(unit.split()) <= _SHORT_EVIDENCE_WORDS < len(req.text.split()):
         return _downgrade(result, "Only a short line (a title or heading) relates to this requirement.")
+    held = [_same_words(n, unit) for n in sum(_names(req.text), [])] if req.kind == "certification" else []
+    required = len(_names(req.text)[0])
+    if held and not (any(held) if _ALTERNATIVES.search(req.text) else all(held[:required])):
+        return _downgrade(result, "Related, but the certificate held is not the one the job names.")
     credential = _credential_gap(req, unit)
     if credential:
         return _downgrade(result, f"Related, but {credential}.")
     if _denied(ctx, req):
         return _downgrade(result, "Related, but the resume says it lacks part of this requirement.")
+    if _covers_few(req.text, unit):
+        return _downgrade(result, "Related, but the resume shows only part of what the requirement lists.")
+    if _HELPED.search(unit) and not _HELPING_JOB.search(req.text):
+        return _downgrade(result, "Related, but the resume shows helping with this, not doing it.")
+    if _LEADING_JOB.search(req.text) and not _LED.search(unit):
+        return _downgrade(result, "Related, but the resume doesn't show leading it.")
     if _smaller_scale(req.text, unit):
         return _downgrade(result, "Related, but on a smaller scale than the job asks for.")
     return result
+
+
+def _covers_few(wanted: str, unit: str) -> bool:
+    """The job lists three or more things ("Prepare bills of lading, packing lists, commercial invoices and customs
+    declarations") and the line shows fewer than half of them."""
+    if _ALTERNATIVES.search(wanted):
+        return False
+    items = [words(i) for i in re.split(r",|\band\b", wanted)]
+    items = [i for i in items if i]
+    shown = words(unit)
+    return len(items) >= _LISTED_ITEMS and sum(bool(i & shown) for i in items) < len(items) / 2
 
 
 def _smaller_scale(wanted: str, unit: str) -> bool:
@@ -689,15 +945,84 @@ def _smaller_scale(wanted: str, unit: str) -> bool:
     return bool(need and counts) and max(counts) < float(need.group(1).replace(",", ""))
 
 
+def _degree_level(text: str, pick) -> int:
+    """The level of the degree a text names (0 diploma to 3 doctorate), the lowest or highest by `pick`; -1 for none."""
+    return pick((i for i, level in enumerate(_DEGREE_LEVELS) if level.search(text)), default=-1)
+
+
+def _awarded(unit: str) -> str:
+    """A degree line without the degrees not awarded yet: "Ph.D. (thesis submitted); M.Tech Thermal" -> "M.Tech"."""
+    parts = re.split(r"[;|]", unit)
+    return ";".join(p for p in parts if not (_PENDING.search(p) or _PENDING_BEFORE.search(p)))
+
+
+def _assess_spoken(ctx: Context, req: JdRequirement) -> dict | None:
+    """A line asking for spoken languages ("Fluent in English and Mandarin"), judged by the languages themselves."""
+    asked = list(dict.fromkeys(m.lower() for m in _SPOKEN.findall(req.text)))
+    speaks = _SPEAKS.search(req.text) or _SPEAKS_LEVEL.search(req.text) or _JUST_A_LANGUAGE.match(req.text)
+    if not asked or not speaks:
+        return None
+    if req.kind not in ("soft_skill", "domain_knowledge"):
+        return None
+    shown: dict[str, str] = {}
+    basic = set()
+    for unit in ctx.cv.units:
+        for piece in _LIST_ITEM.split(unit):
+            for m in _SPOKEN.finditer(piece):
+                name = m.group(1).lower()
+                if _negation(piece, m.group(1)):
+                    continue
+                shown.setdefault(name, unit)
+                if _BASIC_LANGUAGE.search(piece):
+                    basic.add(name)
+    others = [a for a in asked if a != "english"]
+    if not others and "english" not in shown:
+        return None  # an English resume that doesn't list English: judged by meaning, as before
+    if {"mandarin", "chinese"} & shown.keys():
+        shown.setdefault("mandarin", shown.get("chinese", ""))
+        shown.setdefault("chinese", shown["mandarin"])
+    have = [a for a in (others or asked) if a in shown]
+    wanted = others or asked
+    names = ", ".join(a.title() for a in wanted if a not in have)
+    either = bool(re.search(r"\bor\b|/", req.text))
+    if not have or (len(have) < len(wanted) and not either):
+        if have:
+            return _result("partial", shown[have[0]], f"The resume doesn't show {names}.")
+        return _result("missing", None, f"The resume doesn't show {names}.")
+    if set(have) <= basic and not _BASIC_LANGUAGE.search(req.text):
+        return _result("partial", shown[have[0]], f"{have[0].title()} is listed at a basic level only.")
+    return _result("met", shown[have[0]], "The language is listed in the resume.")
+
+
+def _refused(ctx: Context, req: JdRequirement) -> dict | None:
+    """The job asks for shifts, weekends or travel and the resume says the person can't ("Day shift only")."""
+    topics = {m.lower().rstrip("s") for m in _AVAILABILITY.findall(req.text)}
+    if not topics or req.kind == "experience":
+        return None
+    for unit in ctx.cv.units:
+        held = {m.lower().rstrip("s") for m in _AVAILABILITY.findall(unit)}
+        if topics & held and _UNAVAILABLE.search(unit) and not find_ranges(unit, date.today()):
+            return _result("missing", None, f'The resume says otherwise: "{_evidence(unit)}".')
+    return None
+
+
 def _assess_degree(ctx: Context, req: JdRequirement) -> dict:
     if not ctx.cv.degree_units:
         return _result("missing", None, "No degree found in the resume.")
-    scores = embed(ctx.cv.degree_units) @ embed([req.text])[0]
-    degree = ctx.cv.degree_units[int(np.argmax(scores))]
+    # A lecturer's "taught B.E. students" is work, not a degree held.
+    held_units = [u for u in ctx.cv.degree_units if not _in_work(ctx, u)] or ctx.cv.degree_units
+    scores = embed(held_units) @ embed([req.text])[0]
+    degree = held_units[int(np.argmax(scores))]
+    asked, held = _degree_level(req.text, min), max((_degree_level(_awarded(u), max) for u in held_units), default=-1)
+    lower = asked >= 0 and 0 <= held < asked
     # The field named in both ("Statistics" in "Degree in Statistics or related field" and "M.Sc. Statistics").
-    fields = words(req.text) - words(_NOT_A_FIELD)
-    same_field = next((u for u in ctx.cv.degree_units if fields & words(u)), None)
-    if _ANY_FIELD.search(req.text):
+    fields = words(expand(_OPTIONAL_TAIL.split(req.text)[0])) - words(_NOT_A_FIELD)
+    same_field = next((u for u in held_units if fields & words(expand(u))), None)
+    if lower:
+        if same_field or float(scores.max()) >= T.relevant:
+            return _result("partial", same_field or degree, "A degree in the field, but at a lower level than asked.")
+        return _result("missing", None, "The resume's degree is at a lower level and in a different field.")
+    if _ANY_FIELD.search(req.text) or not fields:
         return _result("met", degree, "A degree is present, and any field is accepted.")
     if float(scores.max()) >= T.relevant or same_field:
         return _result("met", same_field or degree, "Degree in a matching field.")
@@ -722,6 +1047,9 @@ def _assess_line(ctx: Context, req: JdRequirement) -> dict:
             return _result("partial", None, not_assessed)
         if req.years == 0:
             return _result("met", None, "The job asks for no minimum experience (0 years and up).")
+    special = _assess_spoken(ctx, req) or _refused(ctx, req)
+    if special:
+        return special
     if len(req.text.split()) <= _SHORT_LINE_WORDS:
         # A requirement that is only a name ("Celery") is found by name, with the usual negation checks.
         found = _literal(ctx, req, [req.text.strip(" .")])
@@ -729,9 +1057,11 @@ def _assess_line(ctx: Context, req: JdRequirement) -> dict:
             return found
     if req.kind == "education":
         return _checked(ctx, req, _assess_degree(ctx, req))
-    score, unit = _best(ctx, req.text, lexical=True)
+    score, unit = _best_shown(ctx, req, req.text, lexical=True)
     if score >= T.line_met:
         result = _result("met", unit, "This resume line matches the requirement.")
+    elif score >= T.line_partial and _repeats(req, unit or ""):
+        result = _result("met", unit, "This resume line covers the requirement in its own words.")
     elif score >= T.line_partial:
         result = _result("partial", unit, "Related, but the resume doesn't show it fully.")
     else:
@@ -742,12 +1072,109 @@ def _assess_line(ctx: Context, req: JdRequirement) -> dict:
 ASSESSORS = {"kb": _assess_kb, "tool": _assess_tool, "acronym": _assess_acronym, "line": _assess_line}
 
 
-def _headline(ctx: Context) -> str:
-    """The resume's role line: the first short line after the name, else the first dated role."""
-    for unit in ctx.cv.units[1:4]:
-        if len(unit.split()) <= 8 and not any(ch.isdigit() for ch in unit):
-            return unit
-    return next((u for u in ctx.cv.units if any(ch.isdigit() for ch in u)), "the resume")
+def _headline(ctx: Context) -> str | None:
+    """The role the resume's header names, without the contact details beside it ("AI Engineer | a@b.com | Pune")."""
+    headings = set(ctx.cv.heading_lines)
+    first_heading = min(headings, default=_HEADER_LINES + 1)
+    for unit, line in list(zip(ctx.cv.units, ctx.cv.unit_lines, strict=True))[1:4]:
+        if line >= first_heading or line in headings:
+            break
+        for piece in re.split(r"\s*[|•]\s*", unit):
+            if (
+                piece
+                and len(piece.split()) <= _HEADLINE_WORDS * 2
+                and not re.search(r"\d|@|https?:|www\.|\.com", piece)
+            ):
+                return re.split(r"\s+·\s+", piece)[0]
+    return None
+
+
+def _resume_field(ctx: Context) -> str:
+    """What the resume's field is called in the report: its headline, else the latest job's title."""
+    latest = next((_role_name(r.title) for r in ctx.cv.roles if r.title), None)
+    return _headline(ctx) or latest or "the resume"
+
+
+_MIN_CHOICE = 4
+_MAX_EXAMPLE_WORDS = 3
+_BRACKET_TEXT = re.compile(r"\(([^)]*)\)")
+_SUCH_AS = re.compile(r"\b(?:such as|e\.g\.?|like)\s+([^.;()]+)", re.I)
+_OR_SIMILAR = re.compile(r"\bor (?:an? )?(?:similar|comparable|equivalent) ([^.;,()]+)", re.I)
+
+
+def _other_choices(text: str, spellings: list[str]) -> list[str]:
+    """What the job accepts instead of a named tool: "Ahrefs or SEMrush" -> ["SEMrush"], "Java, Kotlin or Go"."""
+    run = rf"{_ALT_NAME}(?:\s*[,/]\s*{_ALT_NAME})*\s*,?\s*(?:\bor\b|/)\s*{_ALT_NAME}"
+    for m in re.finditer(run, text):
+        names = [n.strip() for n in re.split(r"\s*(?:,|/|\bor\b)\s*", m.group(0)) if n.strip()]
+        mine = [n for n in names if any(keyword_pattern(s).search(n) for s in spellings)]
+        if mine:
+            return [n for n in names if n not in mine and (any(ch.isupper() for ch in n) or len(n) >= _MIN_CHOICE)]
+    return []
+
+
+def _examples(text: str) -> list[str]:
+    """What the job gives as examples: "HRIS (Oracle HCM, Zoho People or similar)", "such as Talenox or PayrollHero"."""
+    lists = _BRACKET_TEXT.findall(text) + [m for m in _SUCH_AS.findall(text)]
+    if not _ALTERNATIVES.search(text):
+        return []
+    names = [n.strip(" .") for part in lists for n in re.split(r",|/|\bor\b|\band\b", part)]
+    return [n for n in names if any(ch.isupper() for ch in n) and len(n.split()) <= _MAX_EXAMPLE_WORDS]
+
+
+_STRONG_ASK = re.compile(r"\b(?:strong|deep|expert\w*|advanced|extensive|in-depth|excellent|very good)\b", re.I)
+
+
+def _shown_in_use(ctx: Context, spellings: list[str]) -> bool:
+    """The skill is named somewhere other than a list of skills."""
+    listed = set(ctx.cv.skills_lines)
+    patterns = [keyword_pattern(s) for s in dict.fromkeys(spellings) if s]
+    return any(
+        line not in listed and not _SKILLS_LABEL.match(unit) and any(p.search(unit) for p in patterns)
+        for unit, line in zip(ctx.cv.units, ctx.cv.unit_lines, strict=True)
+    )
+
+
+_SKILLS_LABEL = re.compile(
+    r"\W*(?:(?:technical|key|core)\s+)?(?:skills?|tools?|tech(?:nologies| stack)?)\b[^:]{0,20}:", re.I
+)
+
+
+def _accept_choices(ctx: Context, req: JdRequirement, result: dict) -> dict:
+    """What the resume lacks when the job offers a choice and the resume has the other one: that is what it asks. A
+    tool of the kind named after "or similar" ("HubSpot or a similar marketing automation platform") is close to it."""
+    if result["status"] == "met":
+        strong = _STRONG_ASK.search(req.text) and req.source != "line"
+        if strong and result["unit"] and not _shown_in_use(ctx, [result["literal"] or req.label, *req.keywords]):
+            return {
+                **result,
+                "status": "partial",
+                "reason": "Only listed as a skill; the job asks for strong experience.",
+            }
+        return result
+    if req.kind in ("experience", *_CREDENTIAL_KINDS):
+        return result
+    own = {req.label.lower(), *(k.lower() for k in req.keywords)}
+    choices = [] if req.source == "line" else _other_choices(req.text, [req.label, *req.keywords])
+    choices = [c for c in [*choices, *_examples(req.text)] if c.lower() not in own]
+    found = _literal(ctx, req, choices) if choices else None
+    if found and found["status"] == "met":
+        name = found["literal"] or choices[0]
+        return {**found, "reason": f"The job accepts {name}, and the resume shows it.", "equivalence_source": "choice"}
+    similar = _OR_SIMILAR.search(req.text)
+    for term_id in find_terms(similar.group(1)) if similar and result["status"] != "equivalent" else ():
+        if term_id in ctx.kb_hits:
+            name = ctx.kb_hits[term_id].spelling
+            return {
+                **_result(
+                    "equivalent",
+                    _unit_with(ctx, name),
+                    f"The job accepts something similar, and the resume shows {name}.",
+                ),
+                "resume_equivalent": name,
+                "equivalence_source": "choice",
+            }
+    return result
 
 
 def _role_name(title: str) -> str:
@@ -758,15 +1185,7 @@ def _role_name(title: str) -> str:
 def _title_similarity(ctx: Context) -> float:
     """How close the job title is to the resume's own role names: its headline and its two latest jobs."""
     job = _role_name(ctx.jd.title)
-    headings = set(ctx.cv.heading_lines)
-    head = next(
-        (
-            u
-            for u, line in zip(ctx.cv.units[1:4], ctx.cv.unit_lines[1:4], strict=True)
-            if line not in headings and len(u.split()) <= _HEADLINE_WORDS and not re.search(r"\d|@", u)
-        ),
-        None,
-    )
+    head = _headline(ctx)
     jobs = [r.title for r in ctx.cv.roles if r.kind == "job"][:2]
     names = [n for n in (_role_name(t) for t in [head, *jobs] if t) if n]
     if not job or not names:
@@ -775,7 +1194,7 @@ def _title_similarity(ctx: Context) -> float:
     return float((vectors[1:] @ vectors[0]).max())
 
 
-def _domain(ctx: Context) -> dict:
+def _domain(ctx: Context, rows: list[dict]) -> dict:
     """Whole-document similarity: cross-field pairs scored <= 0.58, adjacent 0.63, same field >= 0.69 in our cases.
     The same role under another title ("IT Support Analyst" for "IT Support Specialist") moves it up one band: a
     long JD and a short resume can read as only adjacent although the job is the one the person does."""
@@ -785,8 +1204,20 @@ def _domain(ctx: Context) -> dict:
     title = _title_similarity(ctx)
     if band < len(bands) - 1 and title >= T.title_same:
         band += 1
+    musts = [row for row in rows if row["importance"] == "must"]
+    shown = sum(row["status"] in ("met", "equivalent") for row in musts)
+    share = (shown + sum(row["status"] == "partial" for row in musts) / 2) / max(len(musts), 1)
+    if band == 1 and len(musts) >= _MIN_MUSTS and shown >= T.field_by_musts * len(musts):
+        band = 2  # someone who shows most of what the job needs is in its field, whatever the wording
+    elif band == 2 and similarity < T.domain_sure and 0 < title < T.role_related and share < T.shown_same:
+        band = 1  # the texts read alike (the same town, tools or school subject), the jobs don't
+    unlike = (title < T.title_other and share < T.shown_adjacent) or (title < T.title_related and share < T.shown_some)
+    if band == 1 and title > 0 and unlike:
+        band = 0
+    if band == 0 and title >= T.title_related and share > T.shown_any:
+        band = 1
     fit = bands[band]
-    headline = _headline(ctx)
+    headline = _resume_field(ctx)
     reason = {
         "same": f"The resume ({headline}) is in the same field as the job.",
         "adjacent": f"The resume ({headline}) is in a related field; some experience transfers.",
@@ -867,12 +1298,12 @@ def semantic_scan(jd_text: str, resume_text: str, today: date | None = None) -> 
         unit_words=[words(u) for u in cv.units],
         match_vectors=embed([expand(t) for t in match_texts]) if match_texts else np.zeros((0, 384), dtype=np.float32),
         match_units=match_units,
-        experience=experience_match(jd, cv, today),
+        experience=experience_match(jd, cv, today, _work_matcher(jd, cv)),
     )
     unit_line = dict(zip(cv.units, cv.unit_lines, strict=True))
     rows = []
     for req in jd.requirements:
-        result = ASSESSORS[req.source](ctx, req)
+        result = _accept_choices(ctx, req, ASSESSORS[req.source](ctx, req))
         unit = result.pop("unit")
         rows.append(
             {
@@ -889,7 +1320,7 @@ def semantic_scan(jd_text: str, resume_text: str, today: date | None = None) -> 
                 "evidence_line": unit_line.get(unit) if unit else None,
             }
         )
-    domain = _domain(ctx)
+    domain = _domain(ctx, rows)
     # Descriptive requirement lines were embedded by _assess_line, so these vectors come from the cache.
     line_reqs = [r for r in jd.requirements if r.source == "line"]
     jd_vectors = dict(zip([r.id for r in line_reqs], embed([expand(r.text) for r in line_reqs]), strict=True))

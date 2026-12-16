@@ -1,7 +1,7 @@
 """Resume writing help without Claude: "Fix the flagged items" must clear what it can fix, and the summary writer
 must give one professional paragraph in range."""
 
-from app.studio import ai, readiness, rules
+from app.studio import ai, readiness, rules, skill_list
 
 LONG = " ".join(
     f"Point {i}: delivered platform work across cloud, automation and reliability for clients." for i in range(14)
@@ -116,7 +116,7 @@ class TestSkillsAndSpelling:
 
     def test_suggestions_start_with_what_the_resume_already_names(self):
         data = resume(skills=["Jenkins"])
-        assert rules.suggest_skills(data)[:2] == rules.mentioned_skills(data)[:2]
+        assert "Prometheus" in skill_list.suggest(data)["found"]
         assert "Prometheus" in rules.mentioned_skills(data) and "Jenkins" not in rules.mentioned_skills(data)
 
     def test_fixing_tops_up_skills_only_from_the_resume(self):

@@ -6,6 +6,7 @@ import pytest
 
 from app.engine.semantic.engine import _lower_level, _match_texts, _names, _negated, semantic_scan, words
 from app.engine.semantic.parse import parse_resume
+from app.engine.verdict import requirement_label
 
 TODAY = date(2026, 11, 28)
 
@@ -164,7 +165,7 @@ class TestRequirementLines:
     def test_names_skip_a_lone_first_word_and_title_case(self):
         assert _names("Troubleshoot Siemens PLC and VFD drives") == (["Troubleshoot Siemens PLC", "VFD"], [])
         assert _names("Service mesh (Istio or Linkerd)") == ([], ["Istio", "Linkerd"])
-        assert _names("Microsoft Certified: Azure Data Engineer Associate (DP-203)") == ([], [])
+        assert _names("Strong Written And Verbal Communication Skills Required") == ([], [])
 
     def test_word_overlap_keeps_codes_and_drops_filler(self):
         assert words("Comfortable with 24x7 rotational shifts") == {"24x7", "rotat", "shift"}
@@ -184,6 +185,45 @@ class TestDegrees:
         jd = "Analyst\nRequirements\n- Bachelor's degree in Mathematics\n"
         resume = "Ravi\n\nEDUCATION\nB.Sc. Applied Mathematics, 2021\n"
         assert row(jd, resume, "degree")["ai_status"] == "met"
+
+
+class TestChoices:
+    def test_the_other_choice_meets_the_line_under_its_own_name(self):
+        jd = "DevOps Engineer\nRequirements\n- Terraform or Bicep\n"
+        bicep = row(
+            jd, "Jane Roe\n\nEXPERIENCE\nDevOps Engineer, Acme (Jan 2019 - Present)\n- Wrote Terraform\n", "Bicep"
+        )
+        assert bicep["ai_status"] == "met" and bicep["equivalence_source"] == "choice"
+        assert requirement_label(bicep) == "Terraform"
+
+    def test_neither_choice_is_not_met(self):
+        assert one_line("Ahrefs or SEMrush", "- Wrote blog posts", "SEO Analyst", "SEMrush") == "missing"
+
+    def test_a_strong_ask_needs_more_than_a_listed_skill(self):
+        assert one_line("Strong Kafka", "- Ran Kafka for 40 services", needle="Kafka") == "met"
+        assert one_line("Strong Kafka", "- Ran billing services\n\nSKILLS\nKafka, Redis", needle="Kafka") == "partial"
+
+
+class TestSections:
+    JD = """Backend Engineer
+Your tasks
+- Build services in Go
+Your profile
+- Experience with PostgreSQL
+Benefits
+- Free lunch and a Python course
+"""
+
+    def test_any_short_line_over_bullets_is_a_heading(self):
+        texts = [b["text"] for b in semantic_scan(self.JD, "Jane Roe", today=TODAY)["bullets"]]
+        assert any("Go" in t for t in texts) and any("PostgreSQL" in t for t in texts)
+        assert not any(t in ("Your tasks", "Your profile") or "lunch" in t for t in texts)
+
+    def test_short_degrees_are_degrees_and_microsoft_products_are_not(self):
+        resume = "Jane Roe\n\nEDUCATION\nBS Computer Science, 2016\n"
+        jd = "Engineer\nRequirements\n- Bachelor's degree in Computer Science\n"
+        assert row(jd, resume, "Bachelor")["ai_status"] == "met"
+        assert parse_resume("Jane Roe\nSKILLS\nMS Excel, MS SQL Server\n").degree_units == []
 
 
 class TestDomainFit:

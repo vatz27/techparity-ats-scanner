@@ -324,7 +324,7 @@ export default function JobOpening() {
                 toolbarEnd={
                   <Button size="sm" variant="secondary" id="nj-enhance" loading={busy === "enhance"} onClick={() => void enhance()}>
                     {busy !== "enhance" && <Sparkles aria-hidden />}
-                    {busy === "enhance" ? "Enhancing…" : "Enhance with AI"}
+                    {busy === "enhance" ? "Enhancing…" : "Enhance"}
                   </Button>
                 }
               />

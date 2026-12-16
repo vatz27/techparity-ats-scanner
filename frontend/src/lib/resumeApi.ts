@@ -40,6 +40,8 @@ export const resumeApi = {
   analyze: (data: ResumeData) => request<Analysis>("/api/resumes/analyze", json("POST", { data })),
   improve: (kind: ImproveKind, data: ResumeData, index?: number) =>
     request<ImproveOut>("/api/resumes/ai/improve", json("POST", { kind, data, index })),
+  /** The list's best-backed skills, at most the limit, in the person's own order. */
+  bestSkills: (data: ResumeData) => request<{ skills: string[] }>("/api/resumes/skills/best", json("POST", { data })).then((r) => r.skills),
   jdMatch: (data: ResumeData, jd: string) => request<JdMatch>("/api/resumes/ai/jd-match", json("POST", { data, jd })),
   /** With resume_id, a resume that has been scanned gets its scan's evidence-based letter (the audit report's). */
   coverLetter: (data: ResumeData, company: string, role: string, resumeId?: number) =>

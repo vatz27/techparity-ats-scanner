@@ -12,8 +12,9 @@ from app.engine.semantic.languages import STUDY, heading_section, names_a_title
 from app.engine.techkb import ARCHITECTURE, LANGUAGES, LEADERSHIP
 
 MAX_REQUIREMENTS = 40
-LONG_LINE_CHARS = 220
+LONG_LINE_CHARS = 150
 MIN_RESIDUAL_WORDS = 3
+MAX_HEADING_WORDS = 6
 # A first line longer than this is a sentence or a list, not a job title.
 TITLE_MAX_WORDS = 10
 
@@ -42,11 +43,19 @@ _WINDOW = re.compile(
 )
 _ACRONYM = re.compile(r"(?<![A-Za-z0-9])([A-Z][A-Z0-9]{1,6}(?:-[A-Z0-9]{1,4})?)(?![A-Za-z0-9])")
 _LONG_FORM = re.compile(r"([A-Z][A-Za-z]+(?:[ -][A-Za-z][a-z]+){1,5})\s*\(([A-Z][A-Z0-9-]{1,8})\)")
+# US and UK short forms: "BS Computer Science", "BSN", "MEng". "MS" is also Microsoft ("MS Excel", "MS SQL").
+_SHORT_DEGREE = (
+    r"(?-i:BS(?=,?\s+(?:in\s+)?[A-Z][a-z])|MS(?=,?\s+(?:in\s+)?(?!(?:Excel|Office|Word|Access|Teams|Project|Dynamics|Azure|"
+    r"Power|Outlook|Visio|Windows|Share|Exchange|Intune|Visual|Suite|Server)\w*)[A-Z][a-z])|BSN|MSN|B\.S\.|M\.S\.|"
+    r"[BM]Eng|BFA|BTech|PGDM|Ausbildung|vocational training)"
+)
 # "B.E." needs its dots or capitals: "must be based in Mumbai" is not a degree.
 _DEGREE = re.compile(
-    r"\b(?:b\.\s?e\b\.?|(?-i:BE)|b\.?\s?tech|b\.?\s?sc\.?|bachelor'?s?|m\.?\s?sc\.?|master(?:'?s| of| in)|m\.?\s?tech|"
-    r"mba|ph\.?\s?d|associate'?s? degree|diploma|degree|(?-i:[BM]\.\s?A\.)|b\.?\s?com|m\.?\s?com|bba|bca|mca|"
-    r"llb|llm|mbbs|b\.?\s?pharm|pharm\.?\s?d|b\.\s?ed|m\.\s?ed|b\.?\s?arch|b\.?\s?des)(?!\w)",
+    rf"\b(?:{_SHORT_DEGREE}|"
+    r"b\.\s?e\b\.?|(?-i:BE)|b\.?\s?tech|b\.?\s?sc\.?|bachelor'?s?|m\.?\s?sc\.?|master(?:'?s| of| in)|m\.?\s?tech|"
+    r"mba|ph\.?\s?d|associate'?s? degree|diploma|degree|(?-i:[BM]\.\s?A\.)|"
+    r"(?-i:[BM]A(?=,?\s+(?:in\s+|\(Hons\)\s*)?[A-Z][a-z]))|b\.?\s?com|m\.?\s?com|bba|bca|mca|"
+    r"llb|(?-i:LL\.\s?M)|mbbs|b\.?\s?pharm|pharm\.?\s?d|b\.\s?ed|m\.\s?ed|b\.?\s?arch|b\.?\s?des)(?!\w)",
     re.I,
 )
 # A JD asking for "any graduate" or "graduation" asks for a degree; on a resume "Graduate Trainee" is a job title.
@@ -72,7 +81,10 @@ _STOPWORDS = set(
         "systems system tools tool platform platforms production work",
     )
 )
-_STOP_ACRONYMS = {"US", "UK", "USA", "EU", "AND", "OR", "THE", "FOR", "TO", "IT", "OK", "NA", "ID", "HR", "MS"}
+_STOP_ACRONYMS = {"US", "UK", "USA", "EU", "AND", "OR", "THE", "FOR", "TO", "IT", "OK", "NA", "ID", "HR", "MS"} | {
+    *("IST", "GMT", "UTC", "PST", "EST", "CST", "CET", "SGT", "GST+4", "AM", "PM"),
+    *("LPA", "CTC", "INR", "SGD", "USD", "AED", "EUR", "GBP", "EOE", "EEO", "PTO", "WFH", "WFO", "FAQ", "CV"),
+}
 # Product-style names with an inner capital: OpenCV, PyTorch, BambooHR, iOS.
 _CAMEL = re.compile(r"(?<![A-Za-z0-9])((?:[A-Z][a-z]+|[a-z]+)[A-Z][A-Za-z0-9]*)(?![A-Za-z0-9])")
 
@@ -111,11 +123,15 @@ _RELAXATION = re.compile(r"\b(?:may|can|are welcome to|are encouraged to) apply\
 _CREDENTIAL = re.compile(r"[A-Z][a-z]*\.\s?[A-Z]")
 _NICE = re.compile(r"nice to have|preferred|bonus|good to have|desirable|\bplus\b|optional|advantageous", re.I)
 _SKIP = re.compile(
-    r"about (?:the|us|you|this)|who we are|benefits|perks|what we offer|why (?:join|us)|position purpose|"
+    r"about (?:the|us|this)|who we are|benefits|perks|what we offer|why (?:join|us)|position purpose|"
     r"role charter|our (?:company|team|mission|culture|values|story)|equal opportunity|how to apply|compensation|"
     r"salary|location|department|employment type|job title|reports to|"
     r"^(?:eeo|equal employment opportunity|diversity(?:,? equity)?,? (?:&|and) inclusion)(?: statement| policy)?:?$",
     re.I,
+)
+# A paragraph that sells the job ("We offer 30 days of holiday", "Perks: flexible hours"), under whatever heading.
+_OFFER = re.compile(
+    r"^(?:we offer|we provide|in return|you(?:'ll| will) (?:get|receive)|(?:our |the )?(?:benefits|perks)\b)", re.I
 )
 # Equal-opportunity boilerplate is never a requirement, with or without a heading above it.
 _BOILERPLATE = re.compile(
@@ -251,6 +267,8 @@ class JdRequirement:
     # sibling aliases count as equivalent and the umbrella name only as partial.
     siblings: list[str] | None = None
     umbrella: str | None = None
+    # Every JD line that asks for this, `text` being the one that is most about it.
+    asked_in: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -269,6 +287,7 @@ _ABBREVIATIONS = {
     "ml": "machine learning",
     "gcp": "google cloud",
     "aws": "amazon web services",
+    "restful": "rest apis",
 }
 
 
@@ -292,6 +311,17 @@ def _is_header(raw: str, line: str) -> bool:
     if _BULLET.match(raw) or len(line.split()) > 8:
         return False
     return line.endswith(":") or bool(_NICE.search(line) or _SKIP.search(line) or _MUST.search(line))
+
+
+def _heads_a_list(raw: str, below: str) -> bool:
+    """A short line with no full stop, right above a bulleted list."""
+    return (
+        not _BULLET.match(raw)
+        and bool(_BULLET.match(below))
+        and len(raw.split()) <= MAX_HEADING_WORDS
+        and not raw.rstrip().endswith((".", ";", ","))
+        and not _years_asked(raw)
+    )
 
 
 def _section(line: str, current: str) -> str:
@@ -374,9 +404,15 @@ def _requirement_lines(jd_text: str) -> tuple[str, list[str], list[tuple[str, st
     intro: list[str] = []
     out: list[tuple[str, str]] = []
     section = "intro"
-    for raw in raw_lines[1:] if _is_title(title) else raw_lines:
+    body = raw_lines[1:] if _is_title(title) else raw_lines
+    for raw, below in zip(body, [*body[1:], ""], strict=False):
         line = _clean(raw)
-        if _META.match(line):
+        offer = not _BULLET.match(raw) and len(line.split()) > MAX_HEADING_WORDS and _OFFER.match(line)
+        if _META.match(line) or offer:
+            continue
+        if _heads_a_list(raw, below) and not _SECTION_LABEL.fullmatch(line.rstrip(": ")):
+            # "Your profile", "What you'll bring": whatever it is called, a short line over bullets names the section.
+            section = _section(line, "must")
             continue
         head, colon, rest = line.partition(":")
         if colon and not _BULLET.match(raw) and _SECTION_LABEL.fullmatch(head.strip()):
@@ -586,6 +622,8 @@ def _named_requirements(
     line: str, importance: str, long_forms: dict[str, str]
 ) -> tuple[list[JdRequirement], list[str]]:
     """Tech dictionary terms, O*NET tools, acronyms and listed names on one JD line, and the spellings they cover."""
+    if _line_kind(line) == "education":
+        return [], []  # "MSc in machine learning or computer vision" asks for the degree, not for each field in it
     named = _kb_requirements(line, importance)
     hits = jd_terms(line).values()
     spans = [(hit.position, hit.position + len(hit.spelling)) for hit in hits]
@@ -620,9 +658,15 @@ def parse_jd(jd_text: str) -> ParsedJd:
     def add(req: JdRequirement) -> None:
         key = req.label.lower()
         if key in seen:
+            first = seen[key]
+            first.asked_in.append(req.text)
+            # "Good knowledge of TypeScript" says more about it than "Build REST APIs in Node.js and TypeScript".
+            if len(req.text) < len(first.text) and (req.importance == "must" or first.importance == "nice"):
+                first.text, first.version = req.text, req.version or first.version
             if req.importance == "must":
-                seen[key].importance = "must"
+                first.importance = "must"
             return
+        req.asked_in = [req.text]
         seen[key] = req
         parsed.requirements.append(req)
 

@@ -58,6 +58,8 @@ export interface ResumeData {
   experience: Experience[];
   education: Education[];
   skills: string[];
+  /** Skills left out of the list by its limit, kept so they can be put back. Never printed on the resume. */
+  moreSkills?: string[];
   projects: Project[];
   certifications: Certification[];
   languages: string[];
@@ -169,6 +171,12 @@ export interface ImproveOut {
   before: unknown;
   after: unknown;
   mode: string;
+  /** Skills: why each one is suggested, and others often asked for in `role`. */
+  reasons?: Record<string, string>;
+  related?: string[];
+  role?: string;
+  /** What would make a summary stronger when there is nothing left to reword. */
+  tip?: string;
 }
 
 export interface JdMatch {
@@ -232,6 +240,8 @@ export interface JobResults {
   total: number;
   sources: { name: string; ok: boolean; count: number }[];
   links: { name: string; url: string }[];
+  /** The roles that were searched: the one typed, or the person's own when nothing was. */
+  searched: string[];
 }
 
 export interface JobSearch {

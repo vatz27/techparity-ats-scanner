@@ -18,20 +18,10 @@ export function hasRightRail(pathname: string): boolean {
   return /^\/audits\/\d+\/?$/.test(pathname);
 }
 
-/** Where the content area starts from xl up: after the open sidebar, the collapsed one, or at the page edge. */
-export type ContentStart = "sidebar" | "collapsed" | "edge";
-
-// From xl up on a right-rail page the button moves to the content area's bottom-left, 0.5rem in from the sidebar: in
-// the 2rem page gutter and a card's padding, so it covers neither the rail nor the text.
-const LEFT_DOCK: Record<ContentStart, string> = {
-  sidebar: "xl:left-[16.5rem]",
-  collapsed: "xl:left-[4.5rem]",
-  edge: "xl:left-2",
-};
-
 /** The help chatbot: a floating button that opens a small chat answering questions about the app. On a page with a
- * right rail (`avoidRail`) it docks bottom-left of the content from xl up, and is smaller, so the rail stays clear. */
-export function HelpChat({ avoidRail = false, contentStart = "edge" }: { avoidRail?: boolean; contentStart?: ContentStart } = {}) {
+ * right rail (`avoidRail`) it is the phone's slim tab from xl up too: inside the page gutter, so it covers neither the
+ * rail nor the report's text. */
+export function HelpChat({ avoidRail = false }: { avoidRail?: boolean } = {}) {
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -79,7 +69,7 @@ export function HelpChat({ avoidRail = false, contentStart = "edge" }: { avoidRa
     <div
       className={cn(
         "no-print fixed bottom-6 right-0 z-50 flex flex-col items-end gap-3 sm:right-6",
-        avoidRail && `xl:right-auto xl:items-start ${LEFT_DOCK[contentStart]}`,
+        avoidRail && "xl:right-0",
       )}
     >
       {open && (
@@ -177,7 +167,7 @@ export function HelpChat({ avoidRail = false, contentStart = "edge" }: { avoidRa
         className={cn(
           "flex h-12 w-8 items-center justify-center rounded-l-full bg-primary text-primary-fg shadow-pop transition-colors hover:bg-primary-hover " +
             "sm:size-14 sm:rounded-full " +
-            (avoidRail ? "xl:size-11 " : "") +
+            (avoidRail ? "xl:h-12 xl:w-8 xl:rounded-none xl:rounded-l-full " : "") +
             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-canvas",
         )}
       >

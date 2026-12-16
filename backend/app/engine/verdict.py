@@ -16,6 +16,10 @@ VERDICTS = ("Apply now", "Tailor first", "Stretch", "Skip")
 
 
 def requirement_label(bullet: dict) -> str:
+    """What the requirement is called. One met by the job's other choice goes by what the resume has: for "Terraform
+    or Bicep" nobody with only Terraform is told their Bicep fits."""
+    if bullet.get("equivalence_source") == "choice" and bullet.get("ai_status") == "met" and bullet.get("literal"):
+        return bullet["literal"]
     return bullet["terms"][0]["name"] if bullet.get("terms") else bullet["text"]
 
 

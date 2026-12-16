@@ -93,7 +93,7 @@ export default function ResumeReview() {
     <>
       <PageHeader
         title={`Review · ${resume.title}`}
-        description="ATS scan, AI suggestions, recommended templates and the roles your profile fits best."
+        description="ATS scan, suggestions, recommended templates and the roles your profile fits best."
         actions={
           <>
             <Link className={buttonVariants({ variant: "secondary" })} to="/dashboard">

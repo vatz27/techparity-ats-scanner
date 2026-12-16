@@ -8,6 +8,7 @@ import pytest
 from docx import Document
 
 from app.parsing import extract_links, extract_text
+from app.studio import skill_list
 from app.studio.ai import extract_resume
 from app.studio.rules import parse_resume_text
 
@@ -63,7 +64,9 @@ class TestPdf:
     def test_skill_labels_and_levels_are_not_skills(self, data):
         listed = ["LLM APIs", "OpenAI", "Gemini", "AI agents", "prompt engineering", "Go", "Python", "TypeScript"]
         listed += ["JavaScript", "SQL", "React", "Next.js", "Flutter", "Git", "AWS"]
-        assert data["skills"][: len(listed)] == listed
+        assert set(listed) <= {*data["skills"], *data["moreSkills"]}
+        assert len(data["skills"]) == skill_list.MAX_SKILLS
+        assert {"Go", "Python", "React", "Flutter", "AWS"} <= set(data["skills"])
 
     def test_education_and_a_shared_heading(self, data):
         assert data["education"] == [

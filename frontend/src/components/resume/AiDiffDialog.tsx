@@ -38,7 +38,7 @@ export function AiDiffDialog({
       open={!!diff}
       onClose={onClose}
       size="lg"
-      title={diff?.title ?? "AI suggestion"}
+      title={diff?.title ?? "Suggestion"}
       titleExtra={diff && <Badge tone="primary">{diff.mode === "claude" ? "Claude" : "Built-in rules"}</Badge>}
       description="Review the suggestion before applying it. Your numbers are kept exactly; AI never invents facts. Fill the [placeholders] or delete them before you send the resume."
       footer={
@@ -98,7 +98,7 @@ export function useAiImprove() {
     try {
       const out = await resumeApi.improve(kind, data, index);
       const next = applyImprove(kind, data, out, index);
-      if (!next) toast.info("Nothing to change here. It already reads well.");
+      if (!next) toast.info("Nothing to change here. It already reads well.", out.tip ? { description: out.tip, duration: 12_000 } : undefined);
       else setDiff({ ...next, mode: out.mode });
     } catch (error) {
       toast.error(errorMessage(error));

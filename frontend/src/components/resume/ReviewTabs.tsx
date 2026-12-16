@@ -42,7 +42,7 @@ import { TemplateTile } from "./TemplateGallery";
 import { insetBox, readinessBand, Ring, tone } from "./ui";
 
 export const REVIEW_TABS = [
-  { value: "ai", label: "AI suggestions" },
+  { value: "ai", label: "Suggestions" },
   { value: "picks", label: "ATS template picks" },
   { value: "roles", label: "Matched roles" },
   { value: "tailor", label: "Tailor to a job" },
@@ -76,7 +76,7 @@ export interface ReviewContext {
 }
 
 /**
- * reviewSection: ATS readiness on the left, six tabs on the right (AI suggestions, ATS template picks, Matched roles,
+ * reviewSection: ATS readiness on the left, six tabs on the right (Suggestions, ATS template picks, Matched roles,
  * Tailor to a job, Cover letter, Suggested jobs). Used on Resume review and on the audit report.
  */
 export function ReviewTabs({
@@ -131,7 +131,7 @@ export function ReviewTabs({
         icon: <SpellCheck aria-hidden />,
         title: `Fix ${typos.length} spelling issue${typos.length === 1 ? "" : "s"}`,
         desc: `Found: ${typos.map((t) => `"${t}"`).join(", ")}. Typos are a top reason recruiters reject resumes.`,
-        action: "Fix with AI",
+        action: "Fix this",
         run: improve("fix_all"),
         busyKey: "fix_all",
       });
@@ -140,7 +140,7 @@ export function ReviewTabs({
         icon: <Dumbbell aria-hidden />,
         title: `${s.bullets - s.strong} bullet${s.bullets - s.strong === 1 ? "" : "s"} start weakly`,
         desc: 'Phrases like "Worked on", "Responsible for", "Helped with". Lead with an action verb such as Led, Built, Automated.',
-        action: "Rewrite with AI",
+        action: "Rewrite",
         run: improve("fix_all"),
         busyKey: "fix_all",
       });

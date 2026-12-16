@@ -165,7 +165,7 @@ export interface BulletResult {
   reason?: string;
   literal?: string | null;
   /** How an equivalent was found; only "parity" and "onet_category" get a Parity Bridge. Local semantic engine only. */
-  equivalence_source?: "parity" | "onet_category" | "meaning" | "sibling" | null;
+  equivalence_source?: "parity" | "onet_category" | "meaning" | "sibling" | "choice" | null;
   /** Scorecard category; missing on versions saved before the Category Scorecard. */
   category?: string;
 }

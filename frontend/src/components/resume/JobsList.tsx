@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Badge, Checkbox, Input, Select, StatusChip, type BadgeTone } from "@/components/ui/primitives";
+import { Badge, Checkbox, Input, Select, Skeleton, StatusChip, type BadgeTone } from "@/components/ui/primitives";
 
 import { errorMessage } from "@/lib/api";
 import { JOB_COUNTRIES, homeCountry } from "@/lib/countries";
@@ -37,7 +37,11 @@ const fitBadge = (s: number): BadgeTone => (s >= 80 ? "success" : s >= 65 ? "pri
 const STAT_ICONS = [<BriefcaseBusiness key="jobs" />, <Gauge key="avg" />, <Star key="excellent" />, <ThumbsUp key="good" />];
 const STAT_PASTELS: Pastel[] = ["lavender", "mint", "peach", "sky"];
 
-/** jobsSection: live jobs from free job boards, each scored against this resume. Only the search terms leave the server. */
+/** Jobs shown at first, and added by each "Show more". */
+const PAGE = 20;
+
+/** Live jobs from job boards and company career pages, each scored against this resume, best fit first. With no role
+ * typed it searches for the person: their own titles and skills. Only the search terms leave the server. */
 export function JobsList({ resume, defaultRole, level }: { resume: ResumeOut; defaultRole: string; level?: string }) {
   const data = resume.data;
   const user = useAuth((s) => s.user);
@@ -50,6 +54,7 @@ export function JobsList({ resume, defaultRole, level }: { resume: ResumeOut; de
   const [res, setRes] = useState<JobResults | null>(null);
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
+  const [shown, setShown] = useState(PAGE);
   const [applied, setApplied] = useState<Record<string, string>>(() => readApplied(userId));
   const [scanJob, setScanJob] = useState<{ job: Job; prefill: { title: string; jd: string } } | null>(null);
 
@@ -57,6 +62,7 @@ export function JobsList({ resume, defaultRole, level }: { resume: ResumeOut; de
     setBusy(true);
     try {
       setRes(await resumeApi.searchJobs(q));
+      setShown(PAGE);
     } catch (e) {
       toast.error(errorMessage(e));
     } finally {
@@ -71,24 +77,23 @@ export function JobsList({ resume, defaultRole, level }: { resume: ResumeOut; de
     include_remote: remote,
     resume_id: resume.id,
   });
-  const search = (r = role) => (r.trim() ? runSearch(query(r)) : void toast.error("Enter a role or keywords"));
 
-  // Search once on open with the suggested role and the starting filters; later searches are explicit.
+  // Search once on open with the starting filters; later searches are explicit.
   const firstQuery = useRef(query(defaultRole));
   useEffect(() => {
-    if (firstQuery.current.role) void runSearch(firstQuery.current);
+    void runSearch(firstQuery.current);
   }, [runSearch]);
 
   const jobs = res?.jobs ?? [];
   const stats = useMemo(() => {
     const scores = jobs.map((j) => j.fit?.score ?? 0);
     return [
-      [String(jobs.length), "jobs scored against your resume"],
+      [String(res?.total ?? jobs.length), "jobs scored against your resume"],
       [jobs.length ? String(Math.round(scores.reduce((a, b) => a + b, 0) / jobs.length)) : "—", "average fit"],
       [String(scores.filter((s) => s >= 80).length), "excellent matches (80+)"],
       [String(scores.filter((s) => s >= 65 && s < 80).length), "good matches (65–79)"],
     ];
-  }, [jobs]);
+  }, [jobs, res?.total]);
 
   // Applied marks are the person's own record, set and cleared by hand: opening a job post doesn't mean they applied.
   const toggleApplied = (job: Job) => {
@@ -107,10 +112,10 @@ export function JobsList({ resume, defaultRole, level }: { resume: ResumeOut; de
         className="mb-4 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center"
         onSubmit={(e) => {
           e.preventDefault();
-          void search();
+          void runSearch(query(role));
         }}
       >
-        <Input className="sm:max-w-[260px]" value={role} onChange={(e) => setRole(e.target.value)} aria-label="Role or keywords" placeholder="Role or keywords" />
+        <Input className="sm:max-w-[260px]" value={role} onChange={(e) => setRole(e.target.value)} aria-label="Role or keywords" placeholder="Any role that suits me" />
         <Select className="sm:w-[160px]" aria-label="Country" value={country} onChange={(e) => setCountry(e.target.value)}>
           {COUNTRIES.map((c) => (
             <option key={c}>{c}</option>
@@ -144,10 +149,22 @@ export function JobsList({ resume, defaultRole, level }: { resume: ResumeOut; de
           {down.map((s) => s.name).join(", ")} didn't answer this time, so their jobs are missing.
         </p>
       )}
-      {busy && !res && <p className="text-sm text-muted">Searching the job boards…</p>}
+      {busy && !res && (
+        <div className="space-y-3" aria-busy="true">
+          <p className="text-sm text-muted">Searching job boards and company sites, then scoring each job against your resume. This can take 15 seconds.</p>
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-24" />
+          ))}
+        </div>
+      )}
+      {res && jobs.length > 0 && res.searched.length > 0 && (
+        <p className="mb-1 text-sm text-muted" role="status">
+          Best fits first. Searched for {res.searched.join(", ")}.
+        </p>
+      )}
       {res && jobs.length === 0 && <p className="text-sm text-muted">No jobs found for these filters. Try a broader role, another country or include remote jobs.</p>}
       <ul className="divide-y divide-line">
-        {jobs.map((j) => {
+        {jobs.slice(0, shown).map((j) => {
           const fit = j.fit;
           const s = fit?.score ?? 0;
           const m = fit?.matched.length ?? 0;
@@ -168,7 +185,8 @@ export function JobsList({ resume, defaultRole, level }: { resume: ResumeOut; de
                   <Badge tone={fitBadge(s)}>{fit?.label || fitLabel(s)} match</Badge>
                   {j.salary && <Badge>{j.salary}</Badge>}
                   <Badge>via {j.source}</Badge>
-                  {j.tags.slice(0, 5).map((t) => (
+                  {/* The skills they share say more than the board's own tags. */}
+                  {(fit?.matched.length ? fit.matched : j.tags).slice(0, 5).map((t) => (
                     <Badge key={t}>{t}</Badge>
                   ))}
                 </div>
@@ -179,7 +197,7 @@ export function JobsList({ resume, defaultRole, level }: { resume: ResumeOut; de
                       <span className="bg-warning" style={{ width: `${(p / tot) * 100}%` }} />
                     </div>
                     <p className="mt-1 text-xs text-muted">
-                      {m} matched · {p} partial · {x} missing of {tot} JD skills
+                      {fit.total ? `${m} matched · ${p} partial · ${x} missing of ${fit.total} skills in the post` : "The post names no specific skills"}
                     </p>
                   </>
                 )}
@@ -239,6 +257,13 @@ export function JobsList({ resume, defaultRole, level }: { resume: ResumeOut; de
           );
         })}
       </ul>
+      {jobs.length > shown && (
+        <div className="flex justify-center border-t border-line pt-4">
+          <Button variant="secondary" onClick={() => setShown(shown + PAGE)}>
+            Show {Math.min(PAGE, jobs.length - shown)} more
+          </Button>
+        </div>
+      )}
       {res && res.links.length > 0 && (
         <p className="mt-3 text-xs text-muted">
           Search the big job sites with the same filters:{" "}

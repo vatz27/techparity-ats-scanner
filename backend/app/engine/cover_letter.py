@@ -21,6 +21,7 @@ from app.engine.health import jd_title
 from app.engine.interview import other_technology
 from app.engine.merge import MERGE_HEADING
 from app.engine.semantic.parse import WORK_SECTIONS, parse_resume, resume_sections
+from app.engine.verdict import requirement_label
 
 MAX_CLAIMS = 3
 MIN_WORDS, MAX_WORDS = 180, 250
@@ -96,7 +97,7 @@ def _rows(metrics: dict) -> list[_Row]:
         return [
             _Row(
                 id=b.get("id") or f"R{i + 1}",
-                label=(b.get("terms") or [{}])[0].get("name") or b["text"],
+                label=requirement_label(b),
                 status=b.get("ai_status") or "missing",
                 importance=b.get("importance") or "nice",
                 kind=b.get("kind") or "skill",

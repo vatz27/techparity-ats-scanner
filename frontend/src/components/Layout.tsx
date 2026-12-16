@@ -88,7 +88,7 @@ export function Layout() {
           </Link>
         </footer>
       </div>
-      <HelpChat avoidRail={hasRightRail(pathname)} contentStart={withSidebar ? (collapsed ? "collapsed" : "sidebar") : "edge"} />
+      <HelpChat avoidRail={hasRightRail(pathname)} />
       <ScrollRestoration />
     </div>
   );

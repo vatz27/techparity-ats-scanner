@@ -45,11 +45,27 @@ export function RichList({ value, onChange, label, placeholder }: { value: strin
 /* ---------- tags (skills) ---------- */
 
 /** Skills as removable tags: type and press Enter or a comma; pasting "a, b, c" adds each. */
-export function TagInput({ id, value, onChange, label, placeholder }: { id?: string; value: string[]; onChange: (v: string[]) => void; label: string; placeholder?: string }) {
+export function TagInput({
+  id,
+  value,
+  onChange,
+  label,
+  placeholder,
+  max,
+}: {
+  id?: string;
+  value: string[];
+  onChange: (v: string[]) => void;
+  label: string;
+  placeholder?: string;
+  /** The most tags the list takes; at the limit the input closes until one is removed. */
+  max?: number;
+}) {
   const [text, setText] = useState("");
+  const full = max !== undefined && value.length >= max;
   const add = (raw: string) => {
     const extra = splitList(raw).filter((x) => !value.some((v) => v.toLowerCase() === x.toLowerCase()));
-    if (extra.length) onChange([...value, ...extra]);
+    if (extra.length) onChange([...value, ...(max === undefined ? extra : extra.slice(0, Math.max(0, max - value.length)))]);
     setText("");
   };
   return (
@@ -77,7 +93,8 @@ export function TagInput({ id, value, onChange, label, placeholder }: { id?: str
         aria-label={label}
         className="min-w-[8rem] flex-1 bg-transparent px-1 py-0.5 text-sm text-fg outline-none placeholder:text-faint"
         value={text}
-        placeholder={value.length ? "Add another…" : placeholder}
+        readOnly={full}
+        placeholder={full ? "Remove one to add another" : value.length ? "Add another…" : placeholder}
         onChange={(e) => {
           if (/[,;\n]/.test(e.target.value)) add(e.target.value);
           else setText(e.target.value);
@@ -95,7 +112,20 @@ export function TagInput({ id, value, onChange, label, placeholder }: { id?: str
 }
 
 /** Suggested tags to add with one click; nothing renders when there are none. */
-export function TagSuggestions({ items, onAdd, title }: { items: string[]; onAdd: (tag: string) => void; title: string }) {
+export function TagSuggestions({
+  items,
+  onAdd,
+  title,
+  reasons,
+  disabled,
+}: {
+  items: string[];
+  onAdd: (tag: string) => void;
+  title: string;
+  /** Why each item is suggested, shown beside it. */
+  reasons?: Record<string, string>;
+  disabled?: boolean;
+}) {
   if (!items.length) return null;
   return (
     <div className="mt-3">
@@ -105,11 +135,16 @@ export function TagSuggestions({ items, onAdd, title }: { items: string[]; onAdd
           <button
             key={s}
             type="button"
+            disabled={disabled}
             onClick={() => onAdd(s)}
-            className={cn("inline-flex items-center gap-1 rounded-full border border-dashed border-line-strong px-2.5 py-0.5 text-xs text-body hover:border-primary hover:text-fg", focusRing)}
+            className={cn(
+              "inline-flex items-center gap-1 rounded-full border border-dashed border-line-strong px-2.5 py-0.5 text-xs text-body hover:border-primary hover:text-fg disabled:pointer-events-none disabled:opacity-60",
+              focusRing,
+            )}
           >
             <Plus className="size-3" aria-hidden />
             {s}
+            {reasons?.[s] && <span className="text-muted">· {reasons[s]}</span>}
           </button>
         ))}
       </div>

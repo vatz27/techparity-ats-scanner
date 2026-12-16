@@ -7,7 +7,9 @@ import {
   blankExperience,
   clearSeekerStorage,
   completeness,
+  defaultTitle,
   localAts,
+  namedFor,
   normalize,
   printablePhone,
   readApplied,
@@ -202,5 +204,18 @@ describe("printablePhone", () => {
     expect(printablePhone("2014 - 2019")).toBe("");
     expect(printablePhone("2020 – Present")).toBe("");
     expect(printablePhone("12345")).toBe("");
+  });
+});
+
+describe("namedFor", () => {
+  const asha = { ...blankData(), personal: { ...blankData().personal, name: "Asha Rao", headline: "Nurse" } };
+
+  it("gives an automatic title the new person's name", () => {
+    expect(namedFor(defaultTitle(sampleData()), null, asha)).toBe("Asha Rao – Nurse");
+    expect(namedFor(defaultTitle(sampleData()), sampleData(), asha)).toBe("Asha Rao – Nurse");
+  });
+
+  it("keeps a title the user typed", () => {
+    expect(namedFor("For Acme", sampleData(), asha)).toBe("For Acme");
   });
 });

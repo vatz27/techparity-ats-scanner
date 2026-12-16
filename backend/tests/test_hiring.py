@@ -302,6 +302,7 @@ class TestProfilesAndEmail:
         assert "DevOps Engineer (Azure) at Fabrikam Logistics" in caplog.text
         # The JD's "Must have: Azure, Terraform …" line is read as must-haves, so the email names them.
         assert "Hi Priya, your Azure, Terraform and Kubernetes fit" in caplog.text
+        assert "Bicep" not in caplog.text  # "Terraform or Bicep": only the one she has is praised
         assert "Dubai, United Arab Emirates. Alex" in caplog.text
         pool = client.get("/api/talent/pool", headers=admin_headers).json()
         [row] = [r for r in pool["resumes"] if r["job_id"] == job["id"]]

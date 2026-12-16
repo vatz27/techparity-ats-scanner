@@ -100,6 +100,11 @@ class Settings:
     resend_api_key: str = os.getenv("RESEND_API_KEY", "").strip()
     resend_from: str = os.getenv("RESEND_FROM", "Skora <onboarding@resend.dev>").strip()
 
+    # Optional: Adzuna's free job search API (developer.adzuna.com), which adds jobs of every kind in most countries to
+    # Job openings. Without both, the key-less sources are used alone.
+    adzuna_app_id: str = os.getenv("ADZUNA_APP_ID", "").strip()
+    adzuna_app_key: str = os.getenv("ADZUNA_APP_KEY", "").strip()
+
     @property
     def is_production(self) -> bool:
         return self.env not in DEV_ENVS

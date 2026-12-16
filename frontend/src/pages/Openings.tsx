@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import { EmptyState, PageHeader } from "@/components/Layout";
+import { JobsList } from "@/components/resume/JobsList";
 import { APPLICATION_STATUS_TONE, MatchChip } from "@/components/OpeningMatch";
 import { fmtD } from "@/components/pv";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -19,13 +20,17 @@ import { COUNTRIES } from "@/lib/hiring";
 import { openingApi } from "@/lib/openingApi";
 import { openingLocation, techQuery } from "@/lib/openings";
 import type { Application, Opening } from "@/lib/openingTypes";
+import { normalize } from "@/lib/resumeData";
+import { resumeApi } from "@/lib/resumeApi";
+import type { ResumeOut, ResumeSummary } from "@/lib/resumeTypes";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/store/auth";
 
-type Tab = "open" | "applied";
+type Tab = "live" | "open" | "applied";
 
 const TABS: { value: Tab; label: string }[] = [
-  { value: "open", label: "Open jobs" },
+  { value: "live", label: "Jobs for you" },
+  { value: "open", label: "Posted on Skora" },
   { value: "applied", label: "My applications" },
 ];
 
@@ -90,12 +95,77 @@ function JobCard({ job }: { job: Opening }) {
   );
 }
 
-/** Job openings (job-seeker side): jobs employers posted on Skora, each scored against the seeker's newest
- * resume, and the seeker's own applications. It opens searching the seeker's own country for the technologies
- * Tech Search finds in their resume. */
+/** Live jobs from across the web for one of the person's resumes, the most recently updated one to start with. */
+function JobsForYou() {
+  const [resumes, setResumes] = useState<ResumeSummary[] | null>(null);
+  const [resume, setResume] = useState<ResumeOut | null>(null);
+  const [failed, setFailed] = useState("");
+
+  const open = useCallback((id: number) => {
+    resumeApi.get(id).then(
+      (r) => setResume({ ...r, data: normalize(r.data) }),
+      (e) => setFailed(errorMessage(e)),
+    );
+  }, []);
+
+  useEffect(() => {
+    resumeApi.list().then(
+      (all) => {
+        const newest = [...all].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+        setResumes(newest);
+        if (newest[0]) open(newest[0].id);
+      },
+      (e) => setFailed(errorMessage(e)),
+    );
+  }, [open]);
+
+  if (failed) return <EmptyState icon={<FileSearch />} title="Couldn't load your resume" body={failed} />;
+  if (resumes?.length === 0)
+    return (
+      <EmptyState
+        icon={<FileSearch />}
+        title="Add your resume to see jobs that suit you"
+        body="Build or upload a resume. Live jobs from job boards and company sites are then matched to your skills and experience."
+        action={
+          <Link className={buttonVariants()} to="/resumes/new">
+            Add my resume
+          </Link>
+        }
+      />
+    );
+  return (
+    <section aria-label="Jobs for you">
+      {resumes && resumes.length > 1 && (
+        <div className="mb-4 flex flex-wrap items-center gap-2 text-sm text-muted">
+          <label htmlFor="jobs-resume">Matched to</label>
+          <Select id="jobs-resume" className="sm:w-96" value={resume?.id ?? ""} onChange={(e) => open(Number(e.target.value))}>
+            {resumes.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.title}
+              </option>
+            ))}
+          </Select>
+        </div>
+      )}
+      {resume ? (
+        <JobsList key={resume.id} resume={resume} defaultRole="" />
+      ) : (
+        <div className="space-y-3" aria-busy="true" aria-label="Loading your resume">
+          <Skeleton className="h-10" />
+          <Skeleton className="h-24" />
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** Job openings (job-seeker side): live jobs from the web that suit the seeker's resume, jobs employers posted on Skora,
+ * each scored against the seeker's newest resume, and the seeker's own applications. The Skora tab opens searching the
+ * seeker's own country for the technologies Tech Search finds in their resume. */
 export default function Openings() {
   const [params, setParams] = useSearchParams();
-  const tab: Tab = params.get("tab") === "applied" ? "applied" : "open";
+  const asked = params.get("tab");
+  const tab: Tab = asked === "applied" || asked === "open" ? asked : "live";
   const user = useAuth((s) => s.user);
   const [q, setQ] = useState("");
   const [place, setPlace] = useState("");
@@ -127,7 +197,10 @@ export default function Openings() {
 
   // The first search: the resume's top technologies (Tech Search's names, no live lookups) in the seeker's country.
   // Without a resume, or if that call fails, every open job in their country.
+  const started = useRef(false);
   useEffect(() => {
+    if (tab !== "open" || started.current) return;
+    started.current = true;
     let cancelled = false;
     const start = homeCountry(useAuth.getState().user);
     api
@@ -144,8 +217,9 @@ export default function Openings() {
       });
     return () => {
       cancelled = true;
+      started.current = false;
     };
-  }, [search]);
+  }, [search, tab]);
 
   const showAll = () => {
     touched.current = true;
@@ -161,14 +235,16 @@ export default function Openings() {
     openingApi.applications().then(setApps, (e) => toast.error(errorMessage(e)));
   }, [tab]);
 
-  const setTab = (next: Tab) => setParams(next === "applied" ? { tab: "applied" } : {}, { replace: true });
+  const setTab = (next: Tab) => setParams(next === "live" ? {} : { tab: next }, { replace: true });
 
   return (
     <>
-      <PageHeader title="Job openings" description="Jobs employers posted on Skora, each scored against your most recently updated resume." />
+      <PageHeader title="Job openings" description="Live jobs that suit your skills and experience, from job boards, company sites and employers on Skora." />
       <Tabs className="mb-5" label="Job openings" items={TABS} value={tab} onChange={setTab} />
 
-      {tab === "open" ? (
+      {tab === "live" ? (
+        <JobsForYou />
+      ) : tab === "open" ? (
         <section aria-label="Open jobs">
           <form
             onSubmit={(e) => {

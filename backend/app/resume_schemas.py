@@ -128,6 +128,16 @@ class ImproveOut(BaseModel):
     before: Any
     after: Any
     mode: Literal["claude", "rules"]
+    # Skills only: why each is suggested, and skills often asked for in the person's role (theirs to confirm).
+    reasons: dict[str, str] = Field(default_factory=dict)
+    related: list[str] = Field(default_factory=list)
+    role: str = ""
+    # Summary and bullets: what would make it stronger, when the rules have nothing left to change.
+    tip: str = ""
+
+
+class BestSkillsOut(BaseModel):
+    skills: list[str]
 
 
 class JdMatchIn(_HasData):

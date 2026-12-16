@@ -340,7 +340,7 @@ const scenarios = {
     await page.waitForURL(/\/resumes\/\d+\/review/);
     const tabs = main(page).getByRole("tablist", { name: "Resume review" });
     await tabs.waitFor({ timeout: 15000 });
-    const names = ["AI suggestions", "ATS template picks", "Matched roles", "Tailor to a job", "Cover letter", "Suggested jobs"];
+    const names = ["Suggestions", "ATS template picks", "Matched roles", "Tailor to a job", "Cover letter", "Suggested jobs"];
     for (const tab of names) {
       await tabs.getByRole("tab", { name: tab }).click();
       const panel = main(page).getByRole("tabpanel", { name: tab });
@@ -462,6 +462,7 @@ const scenarios = {
     const page = await signIn(SEEKER);
     await page.getByRole("link", { name: "Job openings" }).click();
     await seeHeading(page, "Job openings");
+    await page.getByRole("tab", { name: "Posted on Skora" }).click();
     await page.getByRole("searchbox", { name: "Role, skill or company" }).fill(shared.job.role);
     await main(page).getByRole("button", { name: "Search" }).click();
     await main(page).getByRole("link", { name: shared.job.role, exact: true }).click();

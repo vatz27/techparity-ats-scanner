@@ -12,7 +12,9 @@ A few non-technology skills that ATS filters match literally (GST returns, PPC, 
 live here too, under the categories their rows already had.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+
+from app.engine.techkb_modern import MODERN, MODERN_FAMILIES, MODERN_IMPLIES, PEERS
 
 LANGUAGES = "Languages"
 FRONTEND = "Frontend"
@@ -375,7 +377,15 @@ TERMS: list[Term] = [
         "abtesting",
         "A/B testing",
         DATA,
-        aliases=["A/B test", "A/B experiments", "AB testing", "Split testing", "Multivariate testing"],
+        aliases=[
+            "A/B test",
+            "A/B experiments",
+            "AB testing",
+            "Split testing",
+            "split test",
+            "split tests",
+            "Multivariate testing",
+        ],
     ),
     _t(
         "ssis",
@@ -589,7 +599,7 @@ TERMS: list[Term] = [
     # Procurement suites. Ariba is written "SAP Ariba", which would otherwise read as SAP alone.
     _t("ariba", "SAP Ariba", ENTERPRISE, aliases=["Ariba"], parity=["coupa"], implies=["sap"]),
     _t("coupa", "Coupa", ENTERPRISE, parity=["ariba"]),
-    _t("sapfico", "SAP FICO", ENTERPRISE, aliases=["FICO", "SAP FI/CO"], implies=["sap"]),
+    _t("sapfico", "SAP FICO", ENTERPRISE, aliases=["FICO", "SAP FI/CO", "SAP FI", "FI/CO"], implies=["sap"]),
     # Embedded & IoT
     _t(
         "armcortex",
@@ -689,13 +699,31 @@ TERMS: list[Term] = [
         LEADERSHIP,
         aliases=["Stakeholders", "Cross-functional", "C-level stakeholders"],
     ),
-    _t("agile", "Agile", LEADERSHIP, aliases=["Scrum", "Kanban", "SAFe"]),
-    _t("budget", "Budget ownership", LEADERSHIP, aliases=["Budget", "P&L", "Cost optimization", "FinOps"]),
+    _t("agile", "Agile", LEADERSHIP, aliases=["Scrum", "Kanban", "SAFe", "Sprint planning", "Sprints"]),
+    _t(
+        "budget",
+        "Budget ownership",
+        LEADERSHIP,
+        aliases=["Budget", "P&L", "Cost optimization", "Cost optimisation", "FinOps"],
+    ),
     _t(
         "roadmap", "Technical roadmap", LEADERSHIP, aliases=["Roadmap", "Technical strategy", "Architecture governance"]
     ),
 ]
 
+
+def _with_modern(term: Term) -> Term:
+    """A term with the peers and implied terms techkb_modern adds to it."""
+    peers = [other for group in PEERS if term.id in group for other in group if other != term.id]
+    return replace(
+        term,
+        parity=tuple(dict.fromkeys([*term.parity, *peers])),
+        implies=tuple(dict.fromkeys([*term.implies, *MODERN_IMPLIES.get(term.id, ())])),
+    )
+
+
+# The modern rows come first: a tool's own row ("RAG") must precede the broader term that lists it as an alias.
+TERMS = [_with_modern(t) for t in [*(Term(*row) for row in MODERN), *TERMS]]
 TERMS_BY_ID: dict[str, Term] = {term.id: term for term in TERMS}
 
 # Practices and categories whose parity links are instances of them (Jenkins is CI/CD, AWS is a cloud platform):
@@ -716,6 +744,7 @@ FAMILIES = [
     frozenset({"android", "ios"}),
     frozenset({"jetpackcompose", "swiftui"}),
     frozenset({"leveyjennings", "iqc"}),
+    *MODERN_FAMILIES,
 ]
 
 

@@ -1,7 +1,8 @@
 """The builder's resume reader on layouts people really upload: stacked headings, jobs written as sentences, a
 "Current Project" section, client blocks, and LinkedIn's own "Save to PDF"."""
 
-from app.studio.rules import improve_bullet, improve_summary, parse_resume_text, suggest_skills
+from app.studio import skill_list
+from app.studio.rules import improve_bullet, improve_summary, parse_resume_text
 
 
 def roles(data: dict) -> list[tuple]:
@@ -223,8 +224,9 @@ Java, Spring Boot, Kafka, Oracle
         assert improve_summary({**self.DATA, "summary": own}) == own.replace("kafka", "Kafka")
 
     def test_a_java_developer_is_not_offered_dotnet_skills(self):
-        skills = suggest_skills(self.DATA)
-        assert "PostgreSQL" in skills
+        out = skill_list.suggest(self.DATA)
+        skills = [*out["found"], *out["related"]]
+        assert "Docker" in skills
         assert not {"C#", ".NET", "ASP.NET"} & set(skills)
 
     def test_technology_names_get_their_capitals(self):

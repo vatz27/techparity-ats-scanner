@@ -149,6 +149,9 @@ export function range(e: { start?: string; end?: string; current?: boolean }): s
   return `${ym(e.start)}${e.start && end ? " – " : ""}${end}`;
 }
 
+/** Recruiters scan a skills list in seconds; past this many, the strong ones get lost. */
+export const MAX_SKILLS = 15;
+
 export const blankExperience = (): Experience => ({ role: "", company: "", location: "", start: "", end: "", current: false, bullets: [] });
 export const blankEducation = () => ({ degree: "", school: "", start: "", end: "", score: "" });
 export const blankProject = (): Project => ({
@@ -223,6 +226,7 @@ export function normalize(input: Partial<ResumeData> | null | undefined): Resume
       score: str(e.score),
     })),
     skills: lines(d.skills),
+    moreSkills: lines(d.moreSkills),
     projects: arr<Partial<Project>>(d.projects).map((x) => ({
       ...blankProject(),
       name: str(x.name),
@@ -344,6 +348,13 @@ export function resumeGaps(d: ResumeData): string[] {
 export function defaultTitle(d: ResumeData, fallbackName = ""): string {
   const name = d.personal.name.trim() || fallbackName.trim() || "My";
   return `${name} – ${d.personal.headline.trim() || "Resume"}`;
+}
+
+/** A resume's title once its content is `next`: a name given automatically (from `was`, or the sample's) follows the new
+ * person, one the user typed stays. */
+export function namedFor(title: string, was: ResumeData | null, next: ResumeData, fallbackName = ""): string {
+  const auto = !title || title === defaultTitle(sampleData()) || (was !== null && title === defaultTitle(was, fallbackName));
+  return auto && title ? defaultTitle(next, fallbackName) : title;
 }
 
 /** The resume as plain text, one line per item: what New Audit and the scanner read. */
@@ -587,12 +598,12 @@ const allBullets = (d: ResumeData) => d.experience.flatMap((e) => lines(e.bullet
 export function applyImprove(kind: ImproveKind, data: ResumeData, out: ImproveOut, index?: number): ImproveDiff | null {
   if (kind === "summary") {
     const after = typeof out.after === "string" ? out.after : isResume(out.after) ? str(out.after.summary) : "";
-    if (!after.trim()) return null;
+    if (!after.trim() || stripTags(after).trim() === stripTags(data.summary).trim()) return null;
     return { title: "Professional summary", before: asLines(data.summary), after: [stripTags(after)], next: { ...data, summary: after } };
   }
   if (kind === "skills") {
     const extra = isResume(out.after) ? lines(out.after.skills) : asLines(out.after);
-    const next = uniqueMerge(data.skills, extra);
+    const next = uniqueMerge(data.skills, extra).slice(0, Math.max(MAX_SKILLS, data.skills.length));
     if (next.length === data.skills.length) return null;
     return { title: "Suggested skills (keep only the ones you have)", before: lines(data.skills), after: next, next: { ...data, skills: next } };
   }

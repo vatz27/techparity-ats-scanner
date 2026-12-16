@@ -696,7 +696,7 @@ export default function JobReview() {
           onChange={setTab}
           items={(
             [
-              ["ai", "AI suggestions", sug.length],
+              ["ai", "Suggestions", sug.length],
               ["roles", "Matched roles", null],
               ["email", "Email content", null],
               ["tailor", "Tailor the job", null],

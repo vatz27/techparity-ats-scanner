@@ -12,13 +12,13 @@ describe("HelpChat", () => {
     expect(html).toMatch(/aria-label="Open help"[^>]*class="[^"]*w-8[^"]*sm:size-14/);
   });
 
-  it("moves to the content's bottom-left from xl up on a page with a right rail, clear of the rail's links", () => {
+  it("is a slim tab in the page gutter on a page with a right rail, clear of the rail and the text", () => {
     expect(hasRightRail("/audits/11")).toBe(true);
     expect(hasRightRail("/audits/new")).toBe(false);
     expect(hasRightRail("/dashboard")).toBe(false);
-    const docked = renderToStaticMarkup(<HelpChat avoidRail contentStart="sidebar" />);
-    expect(docked).toMatch(/class="[^"]*xl:right-auto[^"]*xl:left-\[16\.5rem\]/);
-    expect(docked).toMatch(/aria-label="Open help"[^>]*class="[^"]*xl:size-11/);
-    expect(renderToStaticMarkup(<HelpChat />)).not.toContain("xl:left-");
+    const docked = renderToStaticMarkup(<HelpChat avoidRail />);
+    expect(docked).toMatch(/class="[^"]*fixed[^"]*xl:right-0/);
+    expect(docked).toMatch(/aria-label="Open help"[^>]*class="[^"]*xl:w-8/);
+    expect(renderToStaticMarkup(<HelpChat />)).not.toContain("xl:w-8");
   });
 });

@@ -51,12 +51,15 @@ import {
   DOMAINS,
   LEVELS,
   levelsOf,
+  MAX_SKILLS,
+  namedFor,
   normalize,
   readinessGrade,
   sampleData,
   stepDone,
   textToResumeData,
   toPlainText,
+  uniqueMerge,
   unlinkedAudits,
   wordCount,
 } from "@/lib/resumeData";
@@ -110,6 +113,15 @@ function F({ id, label, value, onChange, placeholder }: { id: string; label: str
       <Input id={id} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
     </Field>
   );
+}
+
+interface SkillSuggestions {
+  items: string[];
+  reasons: Record<string, string>;
+  related: string[];
+  role: string;
+  busy: boolean;
+  asked: boolean;
 }
 
 /** A step's title and description, with an optional AI action on the right. */
@@ -180,8 +192,9 @@ export default function ResumeBuilder() {
       .get(rid)
       .then((r) => {
         idRef.current = r.id;
-        setTitle(r.title);
-        setData(normalize(r.data));
+        const loadedData = normalize(r.data);
+        setTitle(namedFor(r.title, null, loadedData, user?.name));
+        setData(loadedData);
         setChoice({ templateId: r.template_id, accent: r.accent, font: r.font });
         setOpen(r.open_to_employers);
         setLastAudit(r.last_audit);
@@ -235,7 +248,7 @@ export default function ResumeBuilder() {
   useEffect(() => {
     if (!loaded || !dirty.current) return;
     const timer = window.setTimeout(() => {
-      patch({ data: latest.current.data }).catch((error) => toast.error(`Couldn't save: ${errorMessage(error)}`, { id: "autosave" }));
+      patch({ data: latest.current.data, ...(latest.current.title ? { title: latest.current.title } : {}) }).catch((error) => toast.error(`Couldn't save: ${errorMessage(error)}`, { id: "autosave" }));
     }, 600);
     return () => window.clearTimeout(timer);
   }, [data, loaded, patch]);
@@ -253,14 +266,15 @@ export default function ResumeBuilder() {
   const ai = useAiImprove();
 
   // Skills step: suggestions read from the resume, fetched once when the step opens and again on request.
-  const [skillSugs, setSkillSugs] = useState<{ items: string[]; busy: boolean; asked: boolean }>({ items: [], busy: false, asked: false });
+  const [skillSugs, setSkillSugs] = useState<SkillSuggestions>({ items: [], reasons: {}, related: [], role: "", busy: false, asked: false });
   const suggestSkills = useCallback(async () => {
     setSkillSugs((x) => ({ ...x, busy: true, asked: true }));
     try {
       const out = await resumeApi.improve("skills", latest.current.data);
       const items = Array.isArray(out.after) ? out.after.map(String) : [];
-      setSkillSugs({ items, busy: false, asked: true });
-      if (!items.length) toast.info("No new skills found in your resume. Add the ones you use.");
+      const related = out.related ?? [];
+      setSkillSugs({ items, reasons: out.reasons ?? {}, related, role: out.role ?? "", busy: false, asked: true });
+      if (!items.length && !related.length) toast.info("No new skills found in your resume. Add the ones you use.");
     } catch (error) {
       setSkillSugs((x) => ({ ...x, busy: false }));
       toast.error(errorMessage(error));
@@ -269,6 +283,20 @@ export default function ResumeBuilder() {
   useEffect(() => {
     if (loaded && step === SKILLS_STEP && !skillSugs.asked) void suggestSkills();
   }, [loaded, step, skillSugs.asked, suggestSkills]);
+
+  const skillsFull = data.skills.length >= MAX_SKILLS;
+  const unlisted = (items: string[]) => items.filter((s) => !data.skills.some((x) => x.toLowerCase() === s.toLowerCase()));
+  // A skill taken off the list stays one click away, so trimming never loses anything.
+  const setSkills = (next: string[]) =>
+    update((x) => ({ ...x, skills: next, moreSkills: uniqueMerge(x.moreSkills ?? [], x.skills).filter((s) => !next.includes(s)) }));
+  const addSkill = (s: string) => setSkills([...data.skills, s]);
+  const trimSkills = async () => {
+    try {
+      setSkills(await resumeApi.bestSkills(latest.current.data));
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
+  };
 
   const changeTemplate = (p: Pick<ResumePatch, "template_id" | "accent" | "font">) => {
     setChoice((c) => ({
@@ -286,6 +314,7 @@ export default function ResumeBuilder() {
     n.personal = Object.fromEntries(Object.entries(n.personal).map(([k, v]) => [k, v.trim() ? v : (keep[k as keyof typeof keep] ?? "")])) as ResumeData["personal"];
     setSource(from);
     dirty.current = true;
+    setTitle(namedFor(title, data, n, user?.name));
     setData(n);
     setReplace(false);
     setStep(0);
@@ -410,7 +439,7 @@ export default function ResumeBuilder() {
         placeholder="Senior DevOps Engineer with 8+ years of experience…"
         value={d.summary}
         onChange={(html) => update((x) => ({ ...x, summary: html }))}
-        toolbarEnd={aiBtn("summary", "Write / fix with AI")}
+        toolbarEnd={aiBtn("summary", "Improve my summary")}
       />
       <p className="mt-1.5 text-xs text-muted">{wordCount(d.summary)} words · ideal 35–110</p>
     </>,
@@ -484,7 +513,7 @@ export default function ResumeBuilder() {
     <>
       <StepHead
         title="Skills"
-        description="Type a skill and press Enter. Aim for 8–15 skills that match your target role."
+        description={`Type a skill and press Enter. Keep the ${MAX_SKILLS} that matter most for your target role.`}
         action={
           <Button variant="secondary" size="sm" disabled={skillSugs.busy} onClick={() => void suggestSkills()}>
             {skillSugs.busy ? <Loader2 className="animate-spin" aria-hidden /> : <Sparkles aria-hidden />}
@@ -492,11 +521,25 @@ export default function ResumeBuilder() {
           </Button>
         }
       />
-      <TagInput label="Skills" value={d.skills} onChange={(v) => update((x) => ({ ...x, skills: v }))} placeholder="Python, Kubernetes, Terraform" />
+      <TagInput label="Skills" value={d.skills} onChange={setSkills} placeholder="Python, Kubernetes, Terraform" max={MAX_SKILLS} />
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+        <span className="tabular-nums" role="status">
+          {d.skills.length} of {MAX_SKILLS} skills
+        </span>
+        {d.skills.length > MAX_SKILLS && (
+          <Button variant="link" size="sm" className="h-auto px-0 py-0" onClick={() => void trimSkills()}>
+            Keep the best {MAX_SKILLS}
+          </Button>
+        )}
+        {d.skills.length === MAX_SKILLS && <span>Your list is full. Remove one to add another.</span>}
+      </div>
+      <TagSuggestions title="In your resume but not in this list" items={unlisted(skillSugs.items)} reasons={skillSugs.reasons} disabled={skillsFull} onAdd={addSkill} />
+      <TagSuggestions title={`Left out to stay within ${MAX_SKILLS}`} items={unlisted(d.moreSkills ?? [])} disabled={skillsFull} onAdd={addSkill} />
       <TagSuggestions
-        title="Suggested from your resume: click to add the ones you have"
-        items={skillSugs.items.filter((s) => !d.skills.some((x) => x.toLowerCase() === s.toLowerCase()))}
-        onAdd={(s) => update((x) => ({ ...x, skills: [...x.skills, s] }))}
+        title={`Often asked for in ${skillSugs.role} jobs. Add one only if you have used it`}
+        items={unlisted(skillSugs.related)}
+        disabled={skillsFull}
+        onAdd={addSkill}
       />
     </>,
     <>
@@ -602,7 +645,7 @@ export default function ResumeBuilder() {
           </p>
           <Button variant="secondary" size="sm" disabled={!!ai.busy} onClick={() => ai.run("fix_all", d)}>
             {ai.busy === "fix_all" ? <Loader2 className="animate-spin" aria-hidden /> : <Sparkles aria-hidden />}
-            {ai.busy === "fix_all" ? "Working…" : "Fix the flagged items with AI"}
+            {ai.busy === "fix_all" ? "Working…" : "Fix the flagged items"}
           </Button>
           <Switch
             className="items-start pt-1"

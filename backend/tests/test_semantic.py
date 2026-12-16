@@ -381,8 +381,8 @@ class TestParsing:
         assert found["Jira"] == "must" and found["Docker"] == "nice"
 
     def test_vendor_listed_tools_go_by_their_common_name(self):
-        found = [spelling for _, spelling, _ in onet.find_tools("Tracked work in Jira, built Looker dashboards")]
-        assert found == ["Jira", "Looker"]
+        found = [spelling for _, spelling, _ in onet.find_tools("Tracked work in Jira, kept the books in QuickBooks")]
+        assert found == ["Jira", "QuickBooks"]
 
     def test_generic_onet_descriptions_are_not_tools(self):
         found = [spelling for _, spelling, _ in onet.find_tools("Scheduling software, Workday and Cerner")]

@@ -97,7 +97,7 @@ const EMPLOYER_STEPS: Step[] = [
   {
     icon: ClipboardList,
     title: "Open a job",
-    body: "Role, client, location, status, expiry date, years and skills, plus a rich-text job description. Enhance with AI turns rough notes into clear sections.",
+    body: "Role, client, location, status, expiry date, years and skills, plus a rich-text job description. Enhance turns rough notes into clear sections.",
     get: "A clean job opening saved as Draft or Open.",
     to: "/hiring/jobs/new",
   },
@@ -146,7 +146,7 @@ const MODULES: [LucideIcon, string, string][] = [
   [Link2, "Evidence map", "Click a requirement to see the exact resume line behind it."],
   [ShieldCheck, "Truth Guard", "Never adds a skill you don't have; flags unsupported ones."],
   [CalendarRange, "Years that count", "Total, relevant and required years, per skill, from your dated roles."],
-  [Sparkles, "Resume review", "AI suggestions, matched roles, tailoring and cover letters."],
+  [Sparkles, "Resume review", "Suggestions, matched roles, tailoring and cover letters."],
   [BriefcaseBusiness, "Live job matches", "Free job boards scored against your resume, with apply tracking."],
   [LayoutDashboard, "Hiring dashboard", "Jobs, clients, status, expiry and candidates at a glance."],
   [FileSearch, "JD review", "Quality score, inclusive-language fixes and a tailored JD."],

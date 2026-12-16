@@ -504,6 +504,22 @@ def improve_summary(data: dict) -> str:
     return _written_summary(data)
 
 
+# A figure that isn't the years of experience: "40%", "3x", "200 stores", "$1.2M".
+_RESULT = re.compile(r"\d+\s*(?:%|x\b|k\b|m\b|\+?\s*(?!\+|years?|yrs?)[a-z]{4,})|[$₹€£]\s?\d", re.I)
+
+
+def summary_tip(data: dict) -> str:
+    """The one thing that would make a finished summary stronger, or "": a result with a number, named from the
+    resume when it has one."""
+    current = plain(data.get("summary")).strip()
+    if not current or _RESULT.search(current):
+        return ""
+    wins = _best_work(dicts(data.get("experience")))
+    if wins:
+        return f"It has no result with a number yet. Your strongest one is: {wins[0]}"
+    return "It has no result with a number yet. Add one, such as how many users, how much faster or how much saved."
+
+
 def _resume_prose(data: dict) -> str:
     personal = data.get("personal") if isinstance(data.get("personal"), dict) else {}
     parts = [plain(personal.get("headline")), plain(data.get("summary"))]
@@ -524,30 +540,6 @@ def mentioned_skills(data: dict) -> list[str]:
     have_lower = {s.lower() for s in have}
     found = [hit.term.name for term_id, hit in find_terms(_resume_prose(data)).items() if term_id not in have_ids]
     return [n for n in dict.fromkeys(found) if n.lower() not in have_lower]
-
-
-MIN_ROLE_SKILLS = 3
-
-
-def suggest_skills(data: dict) -> list[str]:
-    """Skills the resume already shows but doesn't list first, then skills common to the roles it clearly matches: three
-    or more skills in common, and a second role only when it fits nearly as well (a Java developer isn't asked for
-    C#)."""
-    have_lower = {s.lower() for s in lines_of(data.get("skills"))}
-    out: list[str] = []
-
-    def add(name: str) -> None:
-        if name.lower() not in have_lower and name.lower() not in {o.lower() for o in out}:
-            out.append(name)
-
-    for name in mentioned_skills(data):
-        add(name)
-    roles = match_roles(data, top=2)
-    for role in roles:
-        if len(role["matched"]) >= MIN_ROLE_SKILLS and role["pct"] >= 0.8 * roles[0]["pct"]:
-            for skill in role["missing"]:
-                add(skill)
-    return out[:12]
 
 
 def fix_all(data: dict) -> dict:

@@ -11,7 +11,7 @@ from pydantic import BaseModel
 
 from app.ai.claude import AIUnavailable, structured_call
 from app.config import settings
-from app.studio import rules
+from app.studio import rules, skill_list
 from app.studio.catalog import infer_level
 from app.studio.readiness import achievement_lines, dicts
 from app.studio.text import lines_of, plain, plain_data
@@ -86,7 +86,7 @@ def improve(kind: str, data: dict, index: int | None) -> dict:
     """{before, after, mode}. Raises ValueError for a bad experience index."""
     if kind == "summary":
         after, mode = _summary(data)
-        return {"before": plain(data.get("summary")), "after": after, "mode": mode}
+        return {"before": plain(data.get("summary")), "after": after, "mode": mode, "tip": rules.summary_tip(data)}
 
     if kind == "bullets":
         exp = dicts(data.get("experience"))
@@ -117,9 +117,17 @@ def improve(kind: str, data: dict, index: int | None) -> dict:
             "\n\nResume JSON:\n" + _resume_json(data),
             _Skills,
         )
-        suggested = out.skills if out else rules.suggest_skills(data)
-        after = [s for s in dict.fromkeys(plain(x).strip() for x in suggested) if s and s.lower() not in have][:12]
-        return {"before": lines_of(data.get("skills")), "after": after, "mode": "claude" if out else "rules"}
+        own = skill_list.suggest(data)
+        suggested = out.skills if out else own["found"]
+        after = [s for s in dict.fromkeys(plain(x).strip() for x in suggested) if s and s.lower() not in have]
+        return {
+            "before": lines_of(data.get("skills")),
+            "after": after[: skill_list.MAX_SUGGESTED],
+            "mode": "claude" if out else "rules",
+            "reasons": own["reasons"],
+            "related": [s for s in own["related"] if s not in after],
+            "role": own["role"],
+        }
 
     if kind == "fix_all":
         fixed = rules.fix_data(copy.deepcopy(data))
@@ -252,10 +260,10 @@ def extract_resume(text: str, links: list[str] | None = None) -> tuple[dict, str
         if data["level"] not in ("Fresher", "Experienced", "Manager", "Director & Executive"):
             data["level"] = infer_level(data)
         rules.links_into(data["personal"], links or [])
-        return data, "claude"
+        return skill_list.limit(data), "claude"
     data = rules.parse_resume_text(text)
     rules.links_into(data["personal"], links or [])
-    return data, "rules"
+    return skill_list.limit(data), "rules"
 
 
 def cover_letter(data: dict, company: str, role: str) -> dict:

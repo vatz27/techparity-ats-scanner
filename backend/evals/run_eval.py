@@ -24,7 +24,7 @@ from app.db import Base, make_engine
 from app.engine.assess import keyword_pattern
 from app.engine.bridge import BRIDGE_SOURCES
 from app.engine.semantic.engine import semantic_scan
-from app.engine.semantic.parse import WORK_SECTIONS, resume_sections
+from app.engine.semantic.parse import WORK_SECTIONS, parse_jd, resume_sections
 from evals.all_cases import CASES
 from evals.cases import Case
 
@@ -46,13 +46,17 @@ def fresh_session():
     return sessionmaker(bind=engine)()
 
 
-def find_requirement(metrics: dict, needle: str) -> dict | None:
+def find_requirement(metrics: dict, needle: str, jd: str = "") -> dict | None:
     """The requirement a check refers to: one whose name matches first, then one whose text does."""
     needle = needle.lower()
     bullets = metrics["bullets"]
     by_name = [b for b in bullets if any(needle in t["name"].lower() for t in b["terms"])]
     by_text = [b for b in bullets if needle in b["text"].lower()]
-    return (by_name or by_text or [None])[0]
+    if by_name or by_text:
+        return (by_name or by_text)[0]
+    # A term the job asks for on several lines is one requirement; the check may quote another of its lines.
+    asked = {r.id: " | ".join(r.asked_in).lower() for r in parse_jd(jd).requirements}
+    return next((b for b in bullets if needle in asked.get(b["id"], "")), None)
 
 
 def false_flags(case: Case, metrics: dict) -> list[str]:
@@ -89,7 +93,7 @@ def run_case(case: Case, engine: str) -> dict:
             metrics = ai_scan(db, case.jd, case.resume)
     checks = []
     for check in case.checks:
-        bullet = find_requirement(metrics, check.find)
+        bullet = find_requirement(metrics, check.find, case.jd)
         got = bullet["ai_status"] if bullet else "not extracted"
         checks.append(
             {
@@ -172,7 +176,7 @@ def main() -> int:
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--case", action="append", help="run only these case ids")
     parser.add_argument("--engine", choices=["claude", "semantic"], default="claude")
-    parser.add_argument("--split", choices=["dev", "holdout", "all"], default="all")
+    parser.add_argument("--split", choices=["dev", "holdout", "fresh", "blind2", "all"], default="all")
     args = parser.parse_args()
 
     if args.engine == "claude" and not os.getenv("ANTHROPIC_API_KEY"):

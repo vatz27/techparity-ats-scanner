@@ -83,7 +83,7 @@ const SECTIONS: { title: string; reqs: Req[] }[] = [
       [
         "FR-STUDIO-01",
         "Resume Studio: build, import and polish a resume",
-        "Resume builder (/resumes/new): upload, paste, form, LinkedIn basics or a saved resume; 8 steps; 28 templates; review with AI suggestions, tailoring, cover letter and live jobs",
+        "Resume builder (/resumes/new): upload, paste, form, LinkedIn basics or a saved resume; 8 steps; 28 templates; review with suggestions, tailoring, cover letter and live jobs",
       ],
       [
         "FR-HIRE-01",

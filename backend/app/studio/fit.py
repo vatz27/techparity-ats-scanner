@@ -14,6 +14,8 @@ import threading
 from collections import OrderedDict
 from datetime import date
 
+from app.engine.scan import PARITY, find_terms
+from app.engine.techkb import DOMAIN, LEADERSHIP, TERMS_BY_ID, implied, same_family
 from app.studio.catalog import infer_level, years_experience
 from app.studio.readiness import dicts
 from app.studio.text import plain, plain_data
@@ -164,31 +166,16 @@ LEXICON: dict[str, dict[str, str]] = {
 CATEGORY_OF = {s: c for c, d in LEXICON.items() for s in d}
 _RX = {s: re.compile(rx, re.I) for d in LEXICON.values() for s, rx in d.items()}
 
-# skills that count as an equivalent ("partial") match for each other
-EQUIVALENTS = [
-    {"AWS", "Azure", "GCP"},
-    {"PostgreSQL", "MySQL", "SQL Server", "Oracle"},
-    {"MongoDB", "Cosmos DB", "DynamoDB"},
-    {"React", "Angular", "Vue", "Next.js"},
-    {"Django", "FastAPI", "Flask"},
-    {"Java", "C#", "Kotlin"},
-    {".NET", "ASP.NET", "Web API"},
-    {"Spring Boot", "ASP.NET", "Node.js", "Django"},
-    {"Kafka", "RabbitMQ", "Service Bus"},
-    {"Jenkins", "GitHub Actions", "Azure DevOps", "CI/CD"},
-    {"Docker", "Kubernetes"},
-    {"Terraform", "Cloud Architecture"},
-    {"Power BI", "Tableau", "Analytics"},
-    {"JavaScript", "TypeScript"},
-    {"Leadership", "Mentoring"},
-    {"Solution Architecture", "System Design", "Cloud Architecture", "Enterprise Architecture"},
-    {"SOA", "Microservices"},
-    {"Web Services", "REST APIs", "Web API"},
-    {"Java EE", "Spring Boot", ".NET"},
-    {"REST APIs", "Web API", "GraphQL"},
-    {"Fintech", "Banking", "Payments", "Insurance"},
-    {"Serverless", "AWS", "Azure"},
-]
+# A job asking for this many years more than the person has, or two levels up, is out of reach whatever the skills.
+YEARS_STRETCH = 3
+OUT_OF_REACH = 55
+# "Senior" for someone with under this many years is a stretch.
+SENIOR_YEARS = 3
+STRETCH = 68
+_SENIOR = re.compile(r"\b(?:senior|sr|iii|iv)\b", re.I)
+# A posting that names fewer skills than this can't be called an excellent match: there is little to match.
+CLEAR_SKILLS = 3
+UNCLEAR = 72
 LEVEL_ORDER = ["Fresher", "Experienced", "Manager", "Director & Executive"]
 TITLE_STOP = {
     "senior",
@@ -283,56 +270,24 @@ def _union_years(spans: list[tuple[date, date]]) -> float:
 
 
 class ResumeIndex:
-    """Pre-computed view of one resume, reused for every job in a search.
+    """Pre-computed view of one resume, reused for every job in a search."""
 
-    `years` / `level` / `relevant_years` can be supplied for external profiles that have no dated work history.
-    """
-
-    def __init__(
-        self, data: dict, years: float | None = None, level: str | None = None, relevant_years: float | None = None
-    ):
-        flat = plain_data(data)
-        self.text = " ".join(_flatten(flat)).lower()
-        self.skills = {s for s in _RX if _RX[s].search(self.text)}
-        self.level = level or infer_level(data)
+    def __init__(self, data: dict):
+        self.terms = implied(set(find_terms("\n".join(_flatten(plain_data(data))))))
+        self.level = infer_level(data)
         p = data.get("personal") if isinstance(data.get("personal"), dict) else {}
         titles = [plain(p.get("headline"))] + [plain(e.get("role")) for e in dicts(data.get("experience"))]
         self.title_words = _words(" ".join(titles))
         today = date.today()
-        self.spans: list[tuple[date, date, str, str]] = []
+        spans = []
         for e in dicts(data.get("experience")):
             st = _ym(e.get("start"))
             if not st:
                 continue
             en = today if e.get("current") or not e.get("end") else (_ym(e.get("end")) or today)
-            if en < st:
-                continue
-            txt = " ".join(
-                [str(e.get("role") or ""), str(e.get("company") or "")]
-                + [plain(b) for b in (e.get("bullets") if isinstance(e.get("bullets"), list) else [])]
-            ).lower()
-            self.spans.append((st, min(en, today), txt, str(e.get("role") or "")))
-        computed = _union_years([(a, b) for a, b, _, _ in self.spans]) if self.spans else float(years_experience(data))
-        self.years = years if years is not None else computed
-        self.relevant_override = relevant_years
-
-    def relevant_years(self, skills: list[str], title_words: set[str]) -> float:
-        """Years in roles whose title or bullets mention the job's skills or title words."""
-        if self.relevant_override is not None:
-            return self.relevant_override
-        rx = [_RX[s] for s in skills if s in _RX]
-        hits = [
-            (a, b) for a, b, txt, role in self.spans if any(r.search(txt) for r in rx) or (title_words & _words(role))
-        ]
-        return _union_years(hits) if hits else 0.0
-
-    def equivalent(self, skill: str) -> str | None:
-        for group in EQUIVALENTS:
-            if skill in group:
-                for other in sorted(group - {skill}):
-                    if other in self.skills:
-                        return other
-        return None
+            if en >= st:
+                spans.append((st, min(en, today)))
+        self.years = _union_years(spans) if spans else float(years_experience(data))
 
 
 def _flatten(v) -> list[str]:
@@ -347,51 +302,60 @@ def _label(score: int) -> str:
     return "Excellent" if score >= 80 else "Good" if score >= 65 else "Fair" if score >= 45 else "Low"
 
 
+def _wanted(title: str, text: str) -> dict[str, float]:
+    """The skills a posting asks for, by dictionary id, with their weight: one named in the title or more than once is
+    what the job is about; one named in passing counts less."""
+    in_title = set(find_terms(title))
+    out = {}
+    for term_id, hit in find_terms(f"{title}\n{text}").items():
+        if hit.term.category in (LEADERSHIP, DOMAIN):
+            continue
+        often = term_id in in_title or len(re.findall(re.escape(hit.spelling), text, re.I)) > 1
+        out[term_id] = 2.0 if often else 1.0
+    return out
+
+
 def job_fit(idx: ResumeIndex, job: dict) -> dict:
-    jd = " ".join(
-        [job.get("title", ""), job.get("text") or job.get("snippet", ""), " ".join(map(str, job.get("tags") or []))]
-    )
-    wanted = extract_skills(jd)
+    """How well one posting suits the resume. `title_sim` (0-1), when given, is how close the job's title is to the
+    person's own titles in meaning; without it shared title words are used."""
+    title, text = job.get("title", ""), job.get("text") or job.get("snippet", "")
+    tags = " ".join(map(str, job.get("tags") or []))
+    wanted = _wanted(title, f"{text}\n{tags}")
     matched, partial, missing = [], [], []
-    for s in wanted:
-        if s in idx.skills:
-            matched.append(s)
-        elif via := idx.equivalent(s):
-            partial.append({"skill": s, "via": via})
+    got = 0.0
+    for term_id, weight in sorted(wanted.items(), key=lambda item: -item[1]):
+        name = TERMS_BY_ID[term_id].name
+        near = next((h for h in idx.terms if same_family(term_id, h) or h in PARITY.get(term_id, ())), None)
+        if term_id in idx.terms:
+            matched.append(name)
+            got += weight
+        elif near:
+            partial.append({"skill": name, "via": TERMS_BY_ID[near].name})
+            got += weight / 2
         else:
-            missing.append(s)
+            missing.append(name)
 
-    cats = []
-    for c in LEXICON:
-        ws = [s for s in wanted if CATEGORY_OF[s] == c]
-        if ws:
-            cats.append(
-                {
-                    "name": c,
-                    "total": len(ws),
-                    "matched": sum(s in matched for s in ws),
-                    "partial": sum(any(p["skill"] == s for p in partial) for s in ws),
-                }
-            )
-    cats.sort(key=lambda c: -c["total"])
-
-    jt = _words(job.get("title", ""))
-    title_pct = round(len(jt & idx.title_words) / len(jt) * 100) if jt else 50
-    jl = job_level(job.get("title", ""), job.get("level", ""))
-    gap = abs(LEVEL_ORDER.index(jl) - LEVEL_ORDER.index(idx.level))
-    level_pts = 1.0 if gap == 0 else 0.5 if gap == 1 else 0.0
-    yrs = years_required(job.get("text") or job.get("snippet", ""))
-    relevant = idx.relevant_years(wanted, jt)
-    basis = max(relevant, idx.years * 0.5)  # relevant years count fully, the rest half
-    years_pts = 1.0 if yrs is None or basis >= yrs else max(0.0, 1 - (yrs - basis) / max(yrs, 1))
+    jt = _words(title)
+    shared = round(len(jt & idx.title_words) / len(jt) * 100) if jt else 50
+    title_pct = shared if job.get("title_sim") is None else round(100 * job["title_sim"])
+    jl = job_level(title, job.get("level", ""))
+    gap = LEVEL_ORDER.index(jl) - LEVEL_ORDER.index(idx.level)
+    level_pts = {0: 1.0, 1: 0.5}.get(abs(gap), 0.0)
+    yrs = years_required(text)
+    short_by = max(0.0, (yrs or 0) - idx.years)
+    years_pts = max(0.0, 1 - short_by / max(yrs or 1, 1))
 
     total = len(wanted)
-    skill_pct = (len(matched) + 0.5 * len(partial)) / total * 100 if total else None
-    if skill_pct is None or total < 3:  # too little in the posting to judge skills: lean on title / level / years
-        base = title_pct * 0.6 + level_pts * 20 + years_pts * 20
-        score = base if skill_pct is None else base * 0.7 + skill_pct * 0.3
-    else:
-        score = skill_pct * 0.55 + title_pct * 0.25 + level_pts * 10 + years_pts * 10
+    # A posting that names few skills is judged by its title; one that names many, mostly by them.
+    skill_weight = 45 * min(1.0, total / 4)
+    skill_pts = got / sum(wanted.values()) if wanted else 0.0
+    score = skill_pts * skill_weight + title_pct / 100 * (75 - skill_weight) + level_pts * 10 + years_pts * 15
+    if total < CLEAR_SKILLS:
+        score = min(score, UNCLEAR)
+    if _SENIOR.search(title) and idx.years < SENIOR_YEARS:
+        score = min(score, STRETCH)
+    if gap >= 2 or short_by > YEARS_STRETCH:
+        score = min(score, OUT_OF_REACH)
     score = max(5, min(99, round(score)))
 
     tips = []
@@ -401,13 +365,10 @@ def job_fit(idx: ResumeIndex, job: dict) -> dict:
     if partial:
         p = partial[0]
         tips.append(f"Spell out how your {p['via']} experience carries over to {p['skill']}.")
-    if title_pct < 50 and job.get("title"):
-        tips.append(f"Echo the job title “{job['title']}” in your headline or summary.")
-    if yrs and relevant < yrs:
-        tips.append(
-            f"The posting asks for {yrs}+ years; about {relevant:g} of yours are clearly relevant. "
-            "Make the related work explicit."
-        )
+    if title_pct < 50 and title:
+        tips.append(f"This role ({title}) is some way from your own titles. Lead with the work you share.")
+    if yrs and short_by:
+        tips.append(f"The posting asks for {yrs}+ years and your resume shows {idx.years:g}.")
 
     return {
         "score": score,
@@ -416,10 +377,9 @@ def job_fit(idx: ResumeIndex, job: dict) -> dict:
         "matched": matched,
         "partial": partial,
         "missing": missing,
-        "categories": cats,
         "title_pct": title_pct,
         "level": {"job": jl, "you": idx.level, "ok": gap == 0},
-        "years": {"required": yrs, "you": idx.years, "relevant": relevant},
+        "years": {"required": yrs, "you": idx.years},
         "tips": tips[:3],
     }
 

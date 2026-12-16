@@ -272,9 +272,12 @@ class TestAnalysisAndAi:
         response = client.post("/api/resumes/ai/improve", json={"kind": kind, "data": DATA}, headers=user_headers)
         assert response.status_code == 200, response.text
         out = response.json()
-        assert out["mode"] == "rules" and out["after"]
-        if kind == "skills":
+        assert out["mode"] == "rules"
+        if kind == "skills":  # a resume whose work names no other skill gets no invented ones
+            assert out["after"] == list(out["reasons"])
             assert not {s.lower() for s in out["after"]} & {"python", "kafka", "postgresql"}
+        else:
+            assert out["after"]
 
     def test_improve_validation(self, client, user_headers):
         bad_index = {"kind": "bullets", "data": DATA, "index": 5}

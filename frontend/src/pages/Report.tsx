@@ -351,10 +351,20 @@ function History({ audit, current, onSelect }: { audit: Audit; current: AuditVer
   );
 }
 
+/** The export menu's w-72 in px, plus the page gutter. */
+const MENU_WIDTH = 304;
+
 /** The report and resume downloads behind one button, so the header stays readable. */
 function ExportMenu({ items }: { items: { label: string; icon: typeof Download; run: () => void }[] }) {
   const [open, setOpen] = useState(false);
+  // Where the button row wraps under the title it starts at the left edge, so the menu opens towards the page.
+  const [fromLeft, setFromLeft] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const toggle = () => {
+    const box = ref.current?.getBoundingClientRect();
+    setFromLeft(!!box && box.left + MENU_WIDTH < window.innerWidth);
+    setOpen(!open);
+  };
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent | KeyboardEvent) => {
@@ -369,13 +379,13 @@ function ExportMenu({ items }: { items: { label: string; icon: typeof Download; 
   }, [open]);
   return (
     <div ref={ref} className="relative">
-      <Button variant="secondary" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <Button variant="secondary" aria-haspopup="menu" aria-expanded={open} onClick={toggle}>
         <Download aria-hidden />
         Export
         <ChevronDown aria-hidden />
       </Button>
       {open && (
-        <div role="menu" className={cn(popoverPanel, "w-72")}>
+        <div role="menu" className={cn(popoverPanel, "w-72", fromLeft && "left-0 right-auto")}>
           {items.map((item) => (
             <button
               key={item.label}
@@ -396,6 +406,9 @@ function ExportMenu({ items }: { items: { label: string; icon: typeof Download; 
     </div>
   );
 }
+
+/** "0.8 s", "1.8 s", "12 s": a scan's time to the precision a reader needs. */
+const scanTime = (ms: number) => (ms < 10_000 ? `${Math.max(0.1, ms / 1000).toFixed(1)} s` : `${Math.round(ms / 1000)} s`);
 
 /** The rail's compact score: overall ring, status chip, ATS vs recruiter. */
 function RailScore({ m }: { m: Metrics }) {
@@ -732,7 +745,7 @@ export default function Report() {
                   {version.label}, {version.note}
                 </span>
               )}
-              <span>scanned in {m.duration_ms} ms</span>
+              <span>scanned in {scanTime(m.duration_ms)}</span>
             </p>
           </div>
           <div className="no-print flex flex-wrap items-center gap-2">

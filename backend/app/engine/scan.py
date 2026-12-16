@@ -62,13 +62,16 @@ def _compile(spelling: str) -> re.Pattern[str]:
     return re.compile(rf"(?<![A-Za-z0-9+#.]){body}(?![A-Za-z0-9+#])", re.IGNORECASE)
 
 
-def _prefilter_key(spelling: str) -> str:
-    """The longest run of letters/digits in a spelling: if it isn't in the text, the regex can't match."""
-    return max(re.findall(r"[a-z0-9]+", spelling.lower()), key=len, default=spelling.lower())
+_WORD_RUN = re.compile(r"[a-z0-9]+")
 
 
-_PATTERNS: list[tuple[Term, str, re.Pattern[str]]] = [
-    (term, _prefilter_key(spelling), _compile(spelling)) for term in TERMS for spelling in term.spellings
+def _parts(spelling: str) -> list[str]:
+    """The runs of letters and digits in a spelling, longest first: if one isn't in the text, the regex can't match."""
+    return sorted(_WORD_RUN.findall(spelling.lower()), key=len, reverse=True)
+
+
+_PATTERNS: list[tuple[Term, list[str], re.Pattern[str]]] = [
+    (term, _parts(spelling), _compile(spelling)) for term in TERMS for spelling in term.spellings
 ]
 
 
@@ -87,9 +90,9 @@ PARITY = _symmetric_parity()
 def find_terms(text: str) -> dict[str, Hit]:
     """Every KB term in text, keyed by term id, keeping the earliest occurrence."""
     hits: dict[str, Hit] = {}
-    lowered = text.lower()
-    for term, key, pattern in _PATTERNS:
-        if key not in lowered:
+    vocabulary = " ".join(set(_WORD_RUN.findall(text.lower())))  # each word once: quick to rule most spellings out
+    for term, parts, pattern in _PATTERNS:
+        if any(part not in vocabulary for part in parts):
             continue
         match = pattern.search(text)
         if match and (term.id not in hits or match.start() < hits[term.id].position):

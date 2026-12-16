@@ -20,6 +20,7 @@ from app.parsing import UnreadableFile, UnsupportedFile, extract_links, extract_
 from app.request_text import clean_text
 from app.resume_schemas import (
     AnalyzeIn,
+    BestSkillsOut,
     CoverIn,
     CoverOut,
     ImportOut,
@@ -48,7 +49,7 @@ from app.services import (
     version_cover_letter,
     version_summary,
 )
-from app.studio import ai, importers
+from app.studio import ai, importers, skill_list
 from app.studio.catalog import completeness, find_keywords, infer_level, match_roles, years_experience
 from app.studio.readiness import ats
 from app.studio.text import plain_data, render_text
@@ -181,6 +182,12 @@ def improve(body: ImproveIn, user: SeekerUser) -> ImproveOut:
         return ImproveOut(**ai.improve(body.kind, body.data.model_dump(), body.index))
     except ValueError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
+
+
+@router.post("/skills/best", response_model=BestSkillsOut)
+def best_skills(body: AnalyzeIn, _: SeekerUser) -> BestSkillsOut:
+    """The skills the resume backs up best, at most the list's limit, in the person's own order."""
+    return BestSkillsOut(skills=skill_list.limit(body.data.model_dump())["skills"])
 
 
 @router.post("/ai/jd-match", response_model=JdMatchOut)
