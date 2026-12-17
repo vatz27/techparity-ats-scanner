@@ -1,0 +1,19 @@
+# The API image needs only requirements.txt, app/, migrations/, scripts/, alembic.ini and docker-entrypoint.sh.
+# Never send secrets or local data into the build: backend/.env and the SQLite files stay on this machine.
+# A leading / means this folder only (backend/data/, not app/studio/data/).
+.env
+.env.*
+*.db
+*.db-wal
+*.db-shm
+*.db.*
+/.venv/
+/.cache/
+/data/
+/evals/
+/tests/
+**/__pycache__/
+/.pytest_cache/
+/.ruff_cache/
+/Dockerfile
+/.dockerignore

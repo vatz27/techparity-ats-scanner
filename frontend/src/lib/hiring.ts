@@ -1,5 +1,22 @@
 /** Hiring hub helpers (employer side). Pure functions only, so they are easy to test. */
-import type { HiringJob, JobStatus, Severity } from "./hiringTypes";
+import type { BadgeTone } from "@/components/ui/primitives";
+
+import type { EmailOut, HiringJob, HiringSuggestion, JobStatus, SuggestedProfile } from "./hiringTypes";
+import { blindLabel, displayName } from "./talent";
+import type { CandidateStatus } from "./talentTypes";
+
+// ---------- Presentation ----------
+
+/** StatusChip tone per candidate status (pool table, ranked rows, drawer). */
+export const CANDIDATE_STATUS_TONE: Record<CandidateStatus, BadgeTone> = {
+  new: "neutral",
+  applied: "info",
+  shortlisted: "primary",
+  contacted: "peach",
+  interviewing: "butter",
+  rejected: "danger",
+  hired: "success",
+};
 
 // ---------- "My jobs" grid columns ----------
 
@@ -42,17 +59,20 @@ export const visibleColumns = (prefs: ColumnPrefs) => EXTRA_COLUMNS.filter((c) =
 
 const ENTITIES: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'", "&nbsp;": " " };
 
-/** Plain text from simple rich-text HTML: block ends and <br> become new lines, list items get a bullet. */
+/**
+ * Plain text from simple rich-text HTML, one line per block like the backend's html_to_text: an opening or closing
+ * block tag or <br> starts a new line (Chrome saves "text<div>line 2</div>"), list items get a bullet.
+ */
 export function htmlToText(html: string): string {
   return html
-    .replace(/<\s*br\s*\/?>/gi, "\n")
-    .replace(/<\s*li[^>]*>/gi, "• ")
-    .replace(/<\/\s*(p|div|li|h[1-6]|ul|ol)\s*>/gi, "\n")
+    .replace(/<\s*li\b[^>]*>/gi, "\n• ")
+    .replace(/<\s*\/?\s*(br|p|div|li|h[1-6]|ul|ol)\b[^>]*>/gi, "\n")
     .replace(/<[^>]+>/g, "")
     .replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (m) => ENTITIES[m] ?? m)
-    .replace(/[ \t]+\n/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+    .split("\n")
+    .map((line) => line.replace(/[ \t]+/g, " ").trim())
+    .filter((line) => line && line !== "•")
+    .join("\n");
 }
 
 export const wordCount = (text: string) => text.split(/\s+/).filter(Boolean).length;
@@ -91,33 +111,73 @@ export function jdPreview(text: string, max = 100): { text: string; more: boolea
 
 // ---------- Jobs ----------
 
-export const STATUS_TONE: Record<JobStatus, "neutral" | "good" | "indigo" | "fair"> = {
-  Draft: "neutral",
-  Open: "good",
-  "In Progress": "indigo",
-  Completed: "neutral",
-};
+/** Today as YYYY-MM-DD (local), for comparing with expiry dates. */
+const todayIso = (now: Date) => isoDateIn(0, now);
 
-export const SEVERITY_LABEL: Record<Severity, string> = { high: "High", med: "Medium", low: "Low" };
-export const SEVERITY_TONE: Record<Severity, "poor" | "fair" | "neutral"> = { high: "poor", med: "fair", low: "neutral" };
-export const SEVERITY_BORDER: Record<Severity, string> = { high: "border-l-rose-500", med: "border-l-amber-500", low: "border-l-slate-500" };
+/** A job past its expiry date that isn't Completed. */
+export const isExpired = (job: Pick<HiringJob, "status" | "expiry_date">, now = new Date()) =>
+  job.status !== "Completed" && !!job.expiry_date && job.expiry_date < todayIso(now);
+
+/** The status to show: "Expired" once the expiry date has passed, else the saved status. */
+export const jobStatusLabel = (job: Pick<HiringJob, "status" | "expiry_date">, now = new Date()): JobStatus | "Expired" =>
+  isExpired(job, now) ? "Expired" : job.status;
+
+/** Completed or expired jobs don't send outreach email. */
+export const canEmail = (job: Pick<HiringJob, "status" | "expiry_date">, now = new Date()) => job.status !== "Completed" && !isExpired(job, now);
+
+/** Toast after "Enhance with AI": says AI only when Claude did the rewrite. */
+export const enhancedMessage = (mode: "claude" | "rules") =>
+  mode === "claude"
+    ? "JD enhanced with AI: clear sections, must-haves split from nice-to-haves, biased wording removed. Review it before posting."
+    : "AI isn't available, so the JD was restructured by rules: clear sections, must-haves split from nice-to-haves, biased wording removed. Review it before posting.";
+
+/** Toast after saving a job, by the status it was saved with. */
+export function savedJobMessage(job: Pick<HiringJob, "role" | "status" | "expiry_date">, now = new Date()): string {
+  if (isExpired(job, now)) return `Saved "${job.role}". Its expiry date has passed, so it shows as Expired`;
+  if (job.status === "Draft") return `Saved "${job.role}" as a draft`;
+  if (job.status === "Completed") return `Saved "${job.role}" as Completed`;
+  return `Saved "${job.role}" (${job.status})`;
+}
+
+/** The posting line on the Hiring dashboard: applicants from Job openings, or that seekers can't see the job. */
+export const postingNote = (job: Pick<HiringJob, "posted" | "applicants">) =>
+  job.posted ? `${job.applicants} applicant${job.applicants === 1 ? "" : "s"}` : "Not posted to job seekers";
 
 export const jobLocation = (country: string, city?: string | null) => (city?.trim() ? `${city.trim()}, ${country}` : country);
 
 export interface HiringStats {
   openJobs: number;
-  strong: number;
+  /** sum over jobs of 80%+ profiles at each job's last Suggested profiles run (one person can count per job); null before any run */
+  strongFits: number | null;
 }
 
-/** Open jobs = anything not Completed; strong = sum of 80%+ profiles across jobs. */
-export function hiringStats(jobs: Pick<HiringJob, "status" | "strong">[]): HiringStats {
+/** Open jobs = not Completed and not expired. */
+export function hiringStats(jobs: Pick<HiringJob, "status" | "expiry_date" | "strong">[], now = new Date()): HiringStats {
+  const scored = jobs.filter((j) => j.strong !== null);
   return {
-    openJobs: jobs.filter((j) => j.status !== "Completed").length,
-    strong: jobs.reduce((n, j) => n + (j.strong || 0), 0),
+    openJobs: jobs.filter((j) => j.status !== "Completed" && !isExpired(j, now)).length,
+    strongFits: scored.length ? scored.reduce((n, j) => n + (j.strong ?? 0), 0) : null,
   };
 }
 
-export const qualityTone = (q: number): "good" | "fair" | "poor" => (q >= 75 ? "good" : q >= 50 ? "fair" : "poor");
+// ---------- Suggested profiles ----------
+
+/** Suggestions "Apply fix" can change: the server has no fix for the others. */
+export const fixable = (suggestions: HiringSuggestion[]) => suggestions.filter((s) => s.fixes.length > 0);
+
+/** Blind mode, like Talent Match and the pool: a name shows once the person was contacted for this job. */
+export function profileName(p: Pick<SuggestedProfile, "key" | "source" | "name" | "contacted">, blind: boolean): string {
+  const id = Number(p.key.split(":")[1]) || 0;
+  if (p.source === "platform" && blind && !p.contacted) return `Skora ${blindLabel(id)}`;
+  return displayName({ id, name: p.name, status: p.contacted ? "contacted" : "new" }, blind);
+}
+
+/** The note shown when SMTP isn't configured, on the Email tab and after sending. */
+export const LOG_MODE_NOTE = "SMTP isn't set up, so the email was written to the server log only";
+
+export function emailResultMessage(name: string, out: Pick<EmailOut, "mode">): string {
+  return out.mode === "log" ? `${LOG_MODE_NOTE}. ${name} is in your candidate pool.` : `Email sent to ${name} · ${name} is in your candidate pool.`;
+}
 
 // ---------- Outreach email ----------
 
@@ -141,6 +201,9 @@ export function joinList(items: string[]): string {
   return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
 
+/** Skills named in {matched_skills}: short names only, never whole requirement lines (same rule as the server). */
+const EMAIL_SKILL_WORDS = 3;
+
 export interface EmailVars {
   candidate: string;
   role: string;
@@ -153,12 +216,12 @@ export interface EmailVars {
 /** Fills the outreach placeholders the same way the server does (for the preview). Unknown placeholders stay. */
 export function fillTemplate(template: string, v: EmailVars): string {
   const map: Record<string, string> = {
-    first_name: firstName(v.candidate),
+    first_name: firstName(v.candidate) || "there",
     candidate: v.candidate,
     role: v.role,
     company: v.company,
     location: v.location,
-    matched_skills: joinList(v.matched.slice(0, 3)),
+    matched_skills: joinList(v.matched.filter((s) => s.split(/\s+/).length <= EMAIL_SKILL_WORDS).slice(0, 3)) || v.role,
     from_name: v.from_name,
   };
   return template.replace(/\{(\w+)\}/g, (m, key: string) => (key in map ? (map[key] as string) : m));

@@ -1,12 +1,12 @@
 """Load test for Apply-or-Skip Triage against a running API. Not part of CI.
 
 Each simulated user triages --jds job descriptions against one resume, two at a time like the web app, and all users
-run at once. Prints the total time per user and the p95 time per job description. Point it at a throwaway server with
-the limits raised, e.g.
+run at once. Prints the total time per user and the p95 time per job description. Sign-in is Google only, so the
+script makes its users and their sessions directly in the server's database: run both with the same DATABASE_URL.
+Point it at a throwaway server with the limits raised, e.g.
 
-    DATABASE_URL=sqlite:////tmp/load.db REGISTRATIONS_PER_HOUR=1000 DAILY_TRIAGE_QUOTA=100000 \
-        .venv/bin/uvicorn app.main:app --port 8011 --workers 2
-    .venv/bin/python -m evals.load --url http://127.0.0.1:8011 --users 10 --jds 20
+    DATABASE_URL=sqlite:////tmp/load.db DAILY_TRIAGE_QUOTA=100000 .venv/bin/uvicorn app.main:app --port 8011 --workers 2
+    DATABASE_URL=sqlite:////tmp/load.db .venv/bin/python -m evals.load --url http://127.0.0.1:8011 --users 10 --jds 20
 """
 
 import argparse
@@ -16,21 +16,26 @@ from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 
+from app.db import SessionLocal
+from app.models import User
+from app.sessions import SESSION_COOKIE, create_session_token
 from evals.cases import ACCOUNTANT_JD, CLINICAL_JD, DATA_ANALYST_JD, DEVOPS_JD, MARKETING_JD, SDE_JD, SDE_RESUME
 
 JDS = [SDE_JD, DEVOPS_JD, DATA_ANALYST_JD, CLINICAL_JD, MARKETING_JD, ACCOUNTANT_JD]
-PASSWORD = "load-test-password"
 
 
-def _token(client: httpx.Client, email: str) -> str:
-    response = client.post("/api/auth/register", json={"name": "Load Test", "email": email, "password": PASSWORD})
-    response.raise_for_status()
-    return response.json()["token"]
+def _session_cookie(email: str) -> str:
+    """A new trial account and a signed-in session for it, as the Cookie header value."""
+    with SessionLocal() as db:
+        user = User(name="Load Test", email=email)
+        db.add(user)
+        db.commit()
+        return f"{SESSION_COOKIE}={create_session_token(db, user)}"
 
 
 def _user(url: str, index: int, jds: int, run: str) -> tuple[float, list[float]]:
     with httpx.Client(base_url=url, timeout=120) as client:
-        headers = {"Authorization": f"Bearer {_token(client, f'load-{run}-{index}@example.com')}"}
+        headers = {"Cookie": _session_cookie(f"load-{run}-{index}@example.com")}
 
         def one(n: int) -> float:
             started = time.perf_counter()

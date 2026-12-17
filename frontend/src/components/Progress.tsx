@@ -1,12 +1,13 @@
+import { GitCompareArrows } from "lucide-react";
 import { useId, useState } from "react";
 
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/primitives";
+import { SectionHeader } from "@/components/ReportCard";import { Card, CardContent, Select } from "@/components/ui/primitives";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { progressDiff, progressHeadline, signed, type ScoreChange } from "@/lib/progress";
 import type { AuditVersion } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-const changeTone = (n: number | null) => (n ? (n > 0 ? "text-emerald-400" : "text-rose-400") : "text-slate-400");
+const changeTone = (n: number | null) => (n ? (n > 0 ? "text-success-fg" : "text-danger-fg") : "text-muted");
 
 function Lens({ label, s }: { label: string; s: ScoreChange }) {
   return (
@@ -24,34 +25,33 @@ export function ProgressCard({ version, earlier }: { version: AuditVersion; earl
   if (!older) return null;
   const d = progressDiff(older.metrics, version.metrics);
   return (
-    <Card>
-      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1.5">
-          <CardTitle>{progressHeadline(d)}</CardTitle>
-          <CardDescription className="flex flex-wrap gap-x-4">
+    <Card className="overflow-hidden">
+      <SectionHeader
+        icon={<GitCompareArrows />}
+        tone="mint"
+        title={progressHeadline(d)}
+        description={
+          <span className="flex flex-wrap gap-x-4">
             <Lens label="ATS" s={d.ats} />
             <Lens label="Recruiter" s={d.recruiter} />
-          </CardDescription>
-        </div>
-        {earlier.length > 1 && (
-          <label htmlFor={id} className="flex items-center gap-2 text-sm text-slate-400">
-            {version.label} against
-            <select
-              id={id}
-              className="h-9 rounded-md border border-input bg-slate-950/70 px-2 text-sm text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              value={older.label}
-              onChange={(e) => setLabel(e.target.value)}
-            >
-              {earlier.map((v) => (
-                <option key={v.id} value={v.label}>
-                  {v.label}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-      </CardHeader>
-      <CardContent>
+          </span>
+        }
+        actions={
+          earlier.length > 1 && (
+            <label htmlFor={id} className="flex items-center gap-2 text-sm text-muted">
+              {version.label} against
+              <Select id={id} className="w-24" value={older.label} onChange={(e) => setLabel(e.target.value)}>
+                {earlier.map((v) => (
+                  <option key={v.id} value={v.label}>
+                    {v.label}
+                  </option>
+                ))}
+              </Select>
+            </label>
+          )
+        }
+      />
+      <CardContent className={d.categories ? "border-t border-line p-0" : undefined}>
         {d.categories ? (
           <Table>
             <THead>
@@ -67,7 +67,7 @@ export function ProgressCard({ version, earlier }: { version: AuditVersion; earl
             <TBody>
               {d.categories.map((c) => (
                 <TR key={c.name}>
-                  <TD className="font-medium text-white">{c.name}</TD>
+                  <TD className="font-medium text-fg">{c.name}</TD>
                   <TD className="tabular-nums">{c.weight_pct}%</TD>
                   <TD className="tabular-nums">{c.before === null ? "–" : `${c.before}%`}</TD>
                   <TD className="tabular-nums">{c.now}%</TD>
@@ -79,8 +79,8 @@ export function ProgressCard({ version, earlier }: { version: AuditVersion; earl
           </Table>
         ) : (
           <div className="space-y-2 text-sm">
-            <p className="text-slate-400">Category breakdown not available for versions saved before this update.</p>
-            {d.notes.length > 0 && <p className="text-slate-300">{d.notes.join("; ")}</p>}
+            <p className="text-muted">Category breakdown not available for versions saved before this update.</p>
+            {d.notes.length > 0 && <p className="text-body">{d.notes.join("; ")}</p>}
           </div>
         )}
       </CardContent>

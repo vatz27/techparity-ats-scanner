@@ -7,6 +7,7 @@ from docx import Document
 
 from app.config import settings
 from app.engine.health import gutter_columns, inspect_file, jd_title, repeated_edge_lines, resume_health
+from app.parsing import extract_text
 
 RESUME = """Priya Raman
 Senior .NET Developer | priya.raman@example.com | +91 98765 43210 | Chennai, India | linkedin.com/in/priyaraman
@@ -104,6 +105,32 @@ class TestFileChecks:
         assert checks["tables"] == "warn"
         assert checks["header_footer"] == "warn"
         assert checks["columns"] == "pass"
+
+    def test_education_in_a_docx_table_is_found(self):
+        doc = Document()
+        for line in ("Priya Raman", "EXPERIENCE", "Engineer, Acme (Jan 2020 - Present)", "SKILLS", "C#, SQL"):
+            doc.add_paragraph(line)
+        table = doc.add_table(rows=2, cols=2)
+        table.cell(0, 0).text = "EDUCATION"
+        table.cell(1, 0).text = "B.E. Computer Science"
+        buffer = io.BytesIO()
+        doc.save(buffer)
+        text = extract_text("cv.docx", buffer.getvalue())
+        file_check = inspect_file("cv.docx", buffer.getvalue())
+        assert by_id(resume_health(text, JD, "", file_check))["headings"]["status"] == "pass"
+
+    def test_a_heading_lost_in_a_table_is_a_parse_warning_not_a_claim(self):
+        tables = {"id": "tables", "group": "parse", "label": "Tables", "status": "warn", "detail": "", "fix": ""}
+        text = RESUME.replace("EDUCATION\n", "")
+        headings = by_id(resume_health(text, JD, "", {"kind": "docx", "checks": [tables]}))["headings"]
+        assert headings["status"] == "warn"
+        assert "Could not read a heading for: Education" in headings["detail"]
+        assert "tables or text boxes" in headings["detail"]
+        assert by_id(resume_health(text, JD))["headings"]["detail"] == "Not found: Education."
+
+    def test_check_marks_and_arrows_as_bullets_are_fine(self):
+        assert inspect_file("cv.txt", "✓ Built 40 APIs\n➢ Cut costs 30%".encode())["checks"][0]["status"] == "pass"
+        assert inspect_file("cv.txt", "✉ priya@example.com".encode())["checks"][0]["status"] == "warn"
 
     def test_an_unreadable_file_is_skipped(self):
         assert inspect_file("cv.pdf", b"not a pdf") is None

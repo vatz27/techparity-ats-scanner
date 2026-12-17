@@ -33,16 +33,18 @@ export const fitBandLabel: Record<FitBand, string> = { strong: "Strong fit", goo
 /** Badge tone for a fit band. */
 export const fitBandTone: Record<FitBand, "good" | "indigo" | "fair" | "poor"> = { strong: "good", good: "indigo", fair: "fair", low: "poor" };
 
+/** Text colour for a score, from the status tokens: AA on the surface and on its own tint, in both themes. */
 export const toneText: Record<Tone, string> = {
-  good: "text-emerald-400",
-  fair: "text-amber-400",
-  poor: "text-rose-400",
+  good: "text-success-fg",
+  fair: "text-warning-fg",
+  poor: "text-danger-fg",
 };
 
+/** Fill for a score (bars, rings), as a CSS colour for an inline style; follows the theme. */
 export const toneHex: Record<Tone, string> = {
-  good: "#34d399",
-  fair: "#fbbf24",
-  poor: "#fb7185",
+  good: "rgb(var(--tp-success))",
+  fair: "rgb(var(--tp-warning))",
+  poor: "rgb(var(--tp-danger))",
 };
 
 export const toneLabel: Record<Tone, string> = {

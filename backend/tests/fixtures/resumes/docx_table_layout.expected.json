@@ -1,0 +1,40 @@
+{
+  "source": "python-docx",
+  "layout": "Word, roles in a table with dates in a right column, skills grid",
+  "name": "Tomás Rivera",
+  "email": "tomas.rivera@example.com",
+  "phone": "+1 (305) 555-0176",
+  "roles": [
+    {
+      "title": "Senior QA Engineer",
+      "company": "Globex Payments",
+      "start": "Jan 2020",
+      "end": "Present"
+    },
+    {
+      "title": "QA Analyst",
+      "company": "Margie's Travel",
+      "start": "Mar 2016",
+      "end": "Dec 2019"
+    }
+  ],
+  "bullets": [
+    "Built a Selenium and TestNG regression suite in Java covering 1,200 checkout scenarios",
+    "Added Cypress end-to-end tests to every pull request, catching 70% of UI regressions before merge",
+    "Load tested the payments API with JMeter at 3,000 requests per second",
+    "Wrote Postman API test collections and SQL data checks for the booking platform",
+    "Tracked 400 defects a quarter in Jira and ran triage with 3 product teams"
+  ],
+  "skills": [
+    "Selenium",
+    "Cypress",
+    "Java",
+    "TestNG",
+    "Postman",
+    "JMeter",
+    "Jira",
+    "SQL",
+    "Python"
+  ],
+  "jd": "Senior QA Engineer\nRequirements\n- 5+ years in test automation\n- Must have: Selenium, Cypress and Java\n- TestNG, Postman and JMeter\n- Jira, SQL and Python"
+}

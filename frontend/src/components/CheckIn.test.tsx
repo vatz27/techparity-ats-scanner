@@ -5,11 +5,14 @@ import { CheckIn } from "./CheckIn";
 import {
   MAX_CHECKIN_CARDS,
   buildCheckinBullet,
+  bulletMarker,
   checkinCards,
   checkinDelta,
   checkinSubmission,
   draftProblem,
   namesTerm,
+  verbsFor,
+  withVerb,
   type CheckinCard,
   type CheckinDraft,
 } from "@/lib/checkin";
@@ -69,7 +72,7 @@ describe("checkinCards", () => {
 describe("buildCheckinBullet", () => {
   it("always names the job's term, once", () => {
     expect(buildCheckinBullet("Kubernetes", "deployed 40 services")).toBe("• Deployed 40 services using Kubernetes");
-    expect(buildCheckinBullet("Kubernetes", "Deployed 40 services on kubernetes.")).toBe("• Deployed 40 services on kubernetes");
+    expect(buildCheckinBullet("Kubernetes", "Deployed 40 services on kubernetes.")).toBe("• Deployed 40 services on Kubernetes");
   });
 
   it("appends the result when given", () => {
@@ -77,6 +80,33 @@ describe("buildCheckinBullet", () => {
       "• Deployed 40 services on Kubernetes, cutting release time 30%",
     );
     expect(buildCheckinBullet("Kafka", "Built the event pipeline", "SLA 99.9%")).toBe("• Built the event pipeline using Kafka, SLA 99.9%");
+  });
+
+  it("reads grammatically for every answer and keeps the term's casing", () => {
+    expect(buildCheckinBullet("xUnit", "Used it to test the billing APIs", "", "some")).toBe("• Hands-on with xUnit: used it to test the billing APIs");
+    expect(buildCheckinBullet("xUnit", "writing tests for billing", "", "some")).toBe("• Hands-on with xUnit: writing tests for billing");
+    expect(buildCheckinBullet("xUnit", "xunit tests for the billing APIs", "Cut regressions 40%")).toBe(
+      "• xUnit tests for the billing APIs, cut regressions 40%",
+    );
+    expect(buildCheckinBullet("xUnit", "Wrote tests", "xUnit suites now gate releases")).toBe("• Wrote tests using xUnit, xUnit suites now gate releases");
+    expect(buildCheckinBullet("Kafka", "Built the event pipeline", "Kafka lag under 1s")).toBe("• Built the event pipeline using Kafka, Kafka lag under 1s");
+  });
+
+  it("uses the resume's own bullet marker", () => {
+    expect(bulletMarker(["Asha Rao", "- Ran Linux servers", "- Wrote reports", "• one odd line"])).toBe("-");
+    expect(bulletMarker(["Asha Rao", "Ran Linux servers", "- 2019 - 2024"])).toBe("-");
+    expect(bulletMarker(["Asha Rao", "Ran Linux servers"])).toBe("•");
+    expect(buildCheckinBullet("Kafka", "Built the event pipeline", "", "yes", "-")).toBe("- Built the event pipeline using Kafka");
+    const dashed = lines.map((line, i) => (i === 3 || i === 5 ? `- ${line}` : line));
+    const { edits } = checkinSubmission([card("Kafka")], { Kafka: yes("Built the event pipeline", { skills: false }) }, dashed, roles);
+    expect(edits.map((e) => e.text)).toEqual(["- Built the event pipeline using Kafka"]);
+  });
+
+  it("offers testing verbs for testing skills", () => {
+    for (const term of ["xUnit", "Unit testing", "pytest", "Playwright"]) expect(verbsFor("tool", term)).toContain("Tested");
+    expect(verbsFor("tool", "Kubernetes")).toContain("Deployed");
+    expect(verbsFor("soft_skill", "Unit testing")).toContain("Led");
+    expect(withVerb("Tested the payment flows", "Wrote")).toBe("Wrote the payment flows");
   });
 
   it("never writes a keyword block", () => {

@@ -90,6 +90,12 @@ describe("years", () => {
     expect(yearsChip(yearsOf(result()))).toBeNull();
   });
 
+  it("shows a per-skill ask against that skill's years, never the overall relevant years", () => {
+    const perSkill = { total: 6.9, relevant: 6.9, required: 3, verdict: "short" as const, short_by: 3, label: "3+ years Python" };
+    expect(yearsChip({ ...perSkill, have: 0, term: "Python" })).toBe("Python: 0 / 3+ yrs · 3y short");
+    expect(yearsChip(perSkill)).toBe("3+ years Python · 3y short"); // an older server: no per-skill years
+  });
+
   it("adds years columns to the CSV only when a result has them", () => {
     expect(toCsv([{ title: "a", result: result() }]).split("\n")[0]).not.toContain("years");
     const csv = toCsv([

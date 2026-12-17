@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { activeSide, hasSide, homeFor, sideOfPath, sidesError, userSides } from "./sides";
+import { activeSide, hasSide, homeFor, isPendingEmployer, sideOfPath, sidesError, userSides } from "./sides";
 
 const u = (is_admin: boolean, is_job_seeker?: boolean, is_recruiter?: boolean) => ({ is_admin, is_job_seeker, is_recruiter });
 
@@ -34,6 +34,20 @@ describe("home and active side", () => {
   });
 });
 
+describe("a pending employer", () => {
+  const pending = { is_admin: false, is_job_seeker: false, is_recruiter: false, employer_request_pending: true };
+  it("has no side yet but lives on the employer pages, which show the request", () => {
+    expect(userSides(pending)).toEqual([]);
+    expect(hasSide(pending, "employer")).toBe(false);
+    expect(isPendingEmployer(pending)).toBe(true);
+    expect(activeSide(pending, "seeker")).toBe("employer");
+    expect(homeFor(pending)).toBe("/hiring");
+  });
+  it("is no longer pending once approved", () => {
+    expect(isPendingEmployer({ ...pending, is_recruiter: true })).toBe(false);
+  });
+});
+
 describe("sideOfPath", () => {
   it("maps pages to sides", () => {
     expect(sideOfPath("/hiring")).toBe("employer");
@@ -41,7 +55,12 @@ describe("sideOfPath", () => {
     expect(sideOfPath("/hire/candidates")).toBe("employer");
     expect(sideOfPath("/resumes/new")).toBe("seeker");
     expect(sideOfPath("/audits/4")).toBe("seeker");
+    expect(sideOfPath("/openings/7")).toBe("seeker");
     expect(sideOfPath("/profile")).toBeNull();
+    // Shared pages: the navbar's mode switch highlights neither side there.
+    for (const shared of ["/", "/admin/users", "/admin/users/3", "/admin/settings", "/how-we-score", "/tech-search", "/srs"]) {
+      expect(sideOfPath(shared)).toBeNull();
+    }
     expect(sideOfPath("/hirings")).toBeNull();
   });
 });

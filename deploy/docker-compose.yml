@@ -1,0 +1,77 @@
+# TechParity production stack: the API (FastAPI + SQLite) behind Caddy (HTTPS + the web app).
+#
+#   cd deploy && cp .env.example .env    # then fill it in, see DEPLOY.md
+#   docker compose up -d --build         # build both images, run migrations, start
+#   docker compose logs -f               # follow the logs
+#
+# Every setting comes from deploy/.env, so moving to another server or domain changes only that file.
+name: techparity
+
+services:
+  api:
+    build:
+      context: ../backend
+    image: techparity-api:latest
+    restart: unless-stopped
+    # Everything the app reads (see backend/app/config.py and .env.example). The values below are fixed by this
+    # deployment and win over the file.
+    env_file: .env
+    environment:
+      ENV: ${ENV:-production}
+      DATABASE_URL: sqlite:////data/techparity.db
+      # The API has no published port: the only peer that can reach it is Caddy on this project's private network,
+      # so the X-Forwarded-For / -Proto that Caddy sets are trusted (the client IP for rate limits, https).
+      FORWARDED_ALLOW_IPS: "*"
+    volumes:
+      - db-data:/data
+    expose:
+      - "8000"
+    # Rate limits and quotas live in process memory: run exactly one API container (no scale, no replicas).
+    deploy:
+      resources:
+        limits:
+          memory: ${API_MEMORY_LIMIT:-4g}
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/web.Dockerfile
+    image: techparity-web:latest
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in deploy/.env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp" # HTTP/3
+    volumes:
+      - caddy-data:/data # certificates and the ACME account: keep this volume, or Let's Encrypt rate limits may bite
+      - caddy-config:/config
+    depends_on:
+      - api
+    deploy:
+      resources:
+        limits:
+          memory: ${WEB_MEMORY_LIMIT:-512m}
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+volumes:
+  db-data:
+  caddy-data:
+  caddy-config:

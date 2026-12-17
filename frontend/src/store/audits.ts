@@ -1,7 +1,7 @@
 import { create } from "zustand";
 
 import { api } from "@/lib/api";
-import type { Audit, AuditInput, AuditSummary, EditSource, ResumeEdit, SkillAnswer } from "@/lib/types";
+import type { Audit, AuditInput, AuditSummary, CoverLetter, EditSource, ResumeEdit, SkillAnswer } from "@/lib/types";
 
 interface AuditsState {
   summaries: AuditSummary[];
@@ -15,6 +15,8 @@ interface AuditsState {
   applyEdits: (id: number, edits: ResumeEdit[], source: EditSource) => Promise<Audit>;
   saveAnswers: (id: number, answers: SkillAnswer[]) => Promise<Audit>;
   deleteAudit: (id: number) => Promise<void>;
+  /** A cover letter draft from a version's saved evidence; read-only, so nothing in the store changes. */
+  coverLetter: (id: number, label: string) => Promise<CoverLetter>;
   reset: () => void;
 }
 
@@ -71,6 +73,8 @@ export const useAudits = create<AuditsState>()((set, get) => ({
     const { [id]: _removed, ...rest } = get().byId;
     set({ byId: rest, summaries: get().summaries.filter((s) => s.id !== id) });
   },
+
+  coverLetter: (id, label) => api.coverLetter(id, label),
 
   reset: () => set(initial),
 }));

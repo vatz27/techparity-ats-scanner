@@ -12,12 +12,13 @@ export function useResumeAnalysis(data: ResumeData | null | undefined, delay = 7
   const [remote, setRemote] = useState<Analysis | null>(null);
   const key = useMemo(() => (data ? JSON.stringify(data) : ""), [data]);
 
+  // `key` is the content: re-analyse only when it really changes, not whenever the object is rebuilt.
   useEffect(() => {
-    if (!data) return;
+    if (!key) return;
     let live = true;
     const timer = window.setTimeout(() => {
       resumeApi
-        .analyze(data)
+        .analyze(JSON.parse(key) as ResumeData)
         .then((a) => live && setRemote(a))
         .catch(() => live && setRemote(null));
     }, delay);
@@ -25,8 +26,6 @@ export function useResumeAnalysis(data: ResumeData | null | undefined, delay = 7
       live = false;
       window.clearTimeout(timer);
     };
-    // `key` stands for `data`: re-analyse only when the content really changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, delay]);
 
   const fallback = useMemo<Analysis | null>(

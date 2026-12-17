@@ -56,10 +56,12 @@ def upload(client, headers, name: str, data: bytes):
 
 class TestFileText:
     def test_txt_and_md(self, client, user_headers):
-        for name in ("resume.txt", "resume.md"):
-            response = upload(client, user_headers, name, b"# Resume\nGo and Kafka")
+        # Text comes through as written; Markdown as the text it shows, so "# Resume" is read as a heading.
+        cases = [("resume.txt", "# Resume\nGo and **Kafka**"), ("resume.md", "Resume\nGo and Kafka")]
+        for name, text in cases:
+            response = upload(client, user_headers, name, b"# Resume\nGo and **Kafka**")
             assert response.status_code == 200
-            assert response.json()["text"] == "# Resume\nGo and Kafka"
+            assert response.json()["text"] == text
 
     def test_pdf(self, client, user_headers):
         response = upload(client, user_headers, "resume.pdf", tiny_pdf("Senior Kafka engineer"))
@@ -118,13 +120,10 @@ class TestFileText:
         assert upload(client, admin_headers, "resume.txt", b"Go and Kafka").status_code == 200
 
 
-class TestKb:
-    def test_search(self, client, user_headers):
-        body = client.get("/api/kb?q=spfx", headers=user_headers).json()
-        [term] = body["terms"]
-        assert term["name"] == "SharePoint SPFx"
-        assert "React" in term["parity"]
-        assert body["total"] > 80
+class TestHealth:
+    def test_built_in_term_list_is_no_longer_served(self, client, user_headers):
+        # Tech Search shows live web data only; the scan engine keeps its rules internally.
+        assert client.get("/api/kb?q=spfx", headers=user_headers).status_code == 404
 
     def test_health(self, client):
         body = client.get("/api/health").json()

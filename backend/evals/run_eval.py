@@ -3,6 +3,8 @@
     .venv/bin/python -m evals.run_eval                # every case once
     .venv/bin/python -m evals.run_eval --repeat 3     # consistency: each case 3 times, no cache
     .venv/bin/python -m evals.run_eval --case hr-vs-clinical
+    .venv/bin/python -m evals.run_eval --engine semantic   # the free local engine, no API
+    .venv/bin/python -m evals.run_eval --engine hybrid     # the local engine, with Claude's second look
 
 Writes a JSON report to evals/results/.
 """
@@ -13,19 +15,22 @@ import os
 import sys
 import tempfile
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
 from sqlalchemy.orm import sessionmaker
 
 from app.ai.claude import AIUnavailable
 from app.ai.scan import ai_scan
+from app.ai.second_look import second_look
 from app.config import settings
 from app.db import Base, make_engine
 from app.engine.assess import keyword_pattern
 from app.engine.bridge import BRIDGE_SOURCES
 from app.engine.semantic.engine import semantic_scan
-from app.engine.semantic.parse import WORK_SECTIONS, resume_sections
-from evals.cases import CASES, Case
+from app.engine.semantic.parse import WORK_SECTIONS, parse_jd, resume_sections
+from evals.all_cases import CASES
+from evals.cases import Case
 
 # List prices, USD per million tokens (Haiku 5.5: prompts up to 100K tokens).
 PRICES_PER_MTOK = {
@@ -45,13 +50,17 @@ def fresh_session():
     return sessionmaker(bind=engine)()
 
 
-def find_requirement(metrics: dict, needle: str) -> dict | None:
+def find_requirement(metrics: dict, needle: str, jd: str = "") -> dict | None:
     """The requirement a check refers to: one whose name matches first, then one whose text does."""
     needle = needle.lower()
     bullets = metrics["bullets"]
     by_name = [b for b in bullets if any(needle in t["name"].lower() for t in b["terms"])]
     by_text = [b for b in bullets if needle in b["text"].lower()]
-    return (by_name or by_text or [None])[0]
+    if by_name or by_text:
+        return (by_name or by_text)[0]
+    # A term the job asks for on several lines is one requirement; the check may quote another of its lines.
+    asked = {r.id: " | ".join(r.asked_in).lower() for r in parse_jd(jd).requirements}
+    return next((b for b in bullets if needle in asked.get(b["id"], "")), None)
 
 
 def false_flags(case: Case, metrics: dict) -> list[str]:
@@ -83,12 +92,16 @@ def unbacked_bridges(metrics: dict) -> list[str]:
 def run_case(case: Case, engine: str) -> dict:
     if engine == "semantic":
         metrics = semantic_scan(case.jd, case.resume)
+    elif engine == "hybrid":
+        metrics = semantic_scan(case.jd, case.resume, second_look=partial(second_look, None))
+        if error := metrics["second_look"].get("error"):
+            raise AIUnavailable(error)
     else:
         with fresh_session() as db:
             metrics = ai_scan(db, case.jd, case.resume)
     checks = []
     for check in case.checks:
-        bullet = find_requirement(metrics, check.find)
+        bullet = find_requirement(metrics, check.find, case.jd)
         got = bullet["ai_status"] if bullet else "not extracted"
         checks.append(
             {
@@ -170,11 +183,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--case", action="append", help="run only these case ids")
-    parser.add_argument("--engine", choices=["claude", "semantic"], default="claude")
-    parser.add_argument("--split", choices=["dev", "holdout", "all"], default="all")
+    parser.add_argument("--engine", choices=["claude", "semantic", "hybrid"], default="claude")
+    parser.add_argument("--split", choices=["dev", "holdout", "fresh", "blind2", "all"], default="all")
     args = parser.parse_args()
 
-    if args.engine == "claude" and not os.getenv("ANTHROPIC_API_KEY"):
+    if args.engine != "semantic" and not os.getenv("ANTHROPIC_API_KEY"):
         print("ANTHROPIC_API_KEY is not set (put it in backend/.env). The eval calls the real API.")
         return 2
     cases = [c for c in CASES if (not args.case or c.id in args.case) and args.split in ("all", c.split)]

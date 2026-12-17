@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Query, status
 
 from app.db import DbSession
 from app.models import Resume
+from app.schemas import DbId
 from app.security import SeekerUser
 from app.studio import jobs
 
@@ -23,7 +24,7 @@ def search(
     level: Term = "",
     tech: Term = "",
     include_remote: bool = True,
-    resume_id: int | None = None,
+    resume_id: DbId | None = None,
 ) -> dict:
     """A plain def: the job boards are called in parallel threads with a short timeout each. Only the search terms
     are sent to them; the resume is used here, for the fit scores."""

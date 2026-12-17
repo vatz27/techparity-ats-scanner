@@ -1,0 +1,11 @@
+# Nightly TechParity database backup (deploy/backup.sh). Installed by deploy/setup-server.sh, which replaces
+# /opt/techparity with the checkout's real path. Check it with: systemctl status techparity-backup.service
+#                                                        journalctl -u techparity-backup.service
+[Unit]
+Description=TechParity SQLite backup
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/techparity/deploy/backup.sh

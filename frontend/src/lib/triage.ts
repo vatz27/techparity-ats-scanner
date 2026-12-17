@@ -8,12 +8,22 @@ import type { TriageResult, TriageVerdict } from "./types";
 export const yearsOf = (r: TriageResult): YearsSummary | null =>
   (r as TriageResult & { years?: YearsSummary | null }).years ?? null;
 
-/** "6.5 / 7+ yrs · 0.5y short", "8 yrs" when the job states no years; null without a years summary. */
+/**
+ * "6.5 / 7+ yrs · 0.5y short" (relevant years against the overall ask), "Python: 0 / 3+ yrs · 3y short" when the job
+ * states years only per skill (that skill's years against its ask), "8 yrs" when the job states no years; null
+ * without a years summary.
+ */
 export function yearsChip(y: YearsSummary | null): string | null {
   if (!y) return null;
-  const have = formatYears(y.relevant).replace(/y$/, "");
-  if (y.required === null) return `${have} yrs`;
-  return `${have} / ${y.required}+ yrs · ${verdictText(y.verdict, y.short_by)}`;
+  const num = (years: number) => formatYears(years).replace(/y$/, "");
+  if (y.required === null) return `${num(y.relevant)} yrs`;
+  const verdict = verdictText(y.verdict, y.short_by);
+  if (y.label) {
+    // Never the overall relevant years against a per-skill ask; an older server sends no per-skill years.
+    if (y.term && typeof y.have === "number") return `${y.term}: ${num(y.have)} / ${y.required}+ yrs · ${verdict}`;
+    return `${y.label} · ${verdict}`;
+  }
+  return `${num(y.relevant)} / ${y.required}+ yrs · ${verdict}`;
 }
 
 export const MAX_JOBS = 20;

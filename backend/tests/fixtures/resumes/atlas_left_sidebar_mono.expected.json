@@ -1,0 +1,49 @@
+{
+  "source": "template:atlas",
+  "layout": "two-column, left sidebar, monospace headings",
+  "name": "Maya Lindqvist",
+  "email": "maya.lindqvist@example.com",
+  "phone": "+1 (415) 555-0142",
+  "roles": [
+    {
+      "title": "Senior Backend Engineer",
+      "company": "Northwind Logistics",
+      "start": "Mar 2021",
+      "end": "Present"
+    },
+    {
+      "title": "Backend Engineer",
+      "company": "Contoso Health",
+      "start": "Jun 2017",
+      "end": "Feb 2021"
+    },
+    {
+      "title": "Software Developer",
+      "company": "Tailspin Toys",
+      "start": "Jan 2015",
+      "end": "May 2017"
+    }
+  ],
+  "bullets": [
+    "Designed an event-driven shipment tracking platform on Kafka and PostgreSQL that handles 40 million events a day with under 200 ms end-to-end latency",
+    "Led the migration of 30 Django services from EC2 to Kubernetes on AWS with Terraform, cutting infrastructure cost by 28%",
+    "Mentored 4 engineers and ran the weekly architecture review for the logistics platform group",
+    "Built a GraphQL API in Python for patient scheduling used by 120 clinics, replacing three legacy REST services",
+    "Introduced Redis caching for appointment search, reducing p95 response time from 900 ms to 140 ms",
+    "Wrote Docker-based integration tests for the checkout service, raising release confidence and test coverage to 85%"
+  ],
+  "skills": [
+    "Python",
+    "Django",
+    "PostgreSQL",
+    "Redis",
+    "Kafka",
+    "Docker",
+    "Kubernetes",
+    "AWS",
+    "Terraform",
+    "GraphQL"
+  ],
+  "jd": "Senior Backend Engineer\nRequirements\n- 7+ years building backend services\n- Must have: Python, Django, PostgreSQL, Redis and Kafka\n- Docker, Kubernetes and Terraform on AWS\n- GraphQL API design",
+  "fonts": "fallback fonts (web fonts unreachable)"
+}

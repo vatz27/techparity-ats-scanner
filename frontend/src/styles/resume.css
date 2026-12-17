@@ -1,5 +1,3 @@
-@import url("https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700;800&family=Space+Grotesk:wght@400;600;700&family=Lora:wght@400;600;700&family=Playfair+Display:wght@400;700&display=swap");
-
 /* Resume Studio: the resume "paper" (ported from Profiletemplate web/app/resume.css). Always light, A4 at 96dpi (794 x 1123). */
 .page{width:794px;min-height:1123px;background:#fff;color:#1f2430;font-size:12.4px;line-height:1.52;--a:#5b4cf5;position:relative;overflow:hidden;text-align:left;color-scheme:light}
 .page *{box-sizing:border-box}
@@ -123,10 +121,26 @@
 .bx-stripe .r-pill{background:#111;color:#fff;border-radius:6px}
 
 /* template-specific touches */
-.t-clarity{color:#000}
-.t-clarity .r-p,.t-clarity .r-ul,.t-clarity .r-co,.t-clarity .r-inline,.t-clarity .r-contact,.t-clarity .r-title{color:#000}
+/* Clarity ATS: one column and text only (no icons, fills or tables), so every ATS reads it. The polish comes from type:
+   a strong name, a quiet contact line split by bars, accent section rules and tight, even spacing. */
+.t-clarity{color:#1a1f2b;font-size:12.2px;line-height:1.5}
+.t-clarity.L-single{padding:46px 56px}
+.t-clarity .r-head{margin-bottom:18px}
+.t-clarity .hd-plain{border-bottom:2px solid var(--a);padding-bottom:12px}
+.t-clarity .r-name{font-size:30px;font-weight:700;letter-spacing:-.01em;color:var(--a)}
+.t-clarity .r-title{font-size:13px;font-weight:600;color:#3d4556;letter-spacing:.02em;margin-top:3px}
+.t-clarity .r-contact{gap:2px 0;margin-top:8px;font-size:11.3px;color:#3d4556}
 .t-clarity .r-contact svg{display:none}
-.t-clarity .hd-plain{border-bottom:0}
+.t-clarity .r-contact span+span::before{content:"|";margin:0 4px 0 9px;color:#9aa1ae}
+.t-clarity .r-sec{margin-bottom:15px}
+.t-clarity .r-h{font-size:11.5px;letter-spacing:.12em;color:var(--a);border-bottom:1px solid #c9ced8;padding-bottom:3px;margin-bottom:8px}
+.t-clarity .r-p,.t-clarity .r-ul,.t-clarity .r-inline{color:#262c38}
+.t-clarity .r-item{margin-bottom:10px}
+.t-clarity .r-role{font-size:13px;color:#111827}
+.t-clarity .r-co{color:#3d4556;font-weight:600}
+.t-clarity .r-date{color:#3d4556;font-size:11.2px}
+.t-clarity .r-ul{padding-left:16px;margin-top:4px}
+.t-clarity .r-ul li{margin:2px 0;padding-left:2px}
 .t-monolith .r-name{font-family:'Playfair Display',serif;font-size:40px;letter-spacing:.02em}
 .t-monolith .r-title{color:#6b5a2e;letter-spacing:.24em;text-transform:uppercase;font-size:11.5px}
 .t-scholar .r-title,.t-linen .r-title{color:#444;font-style:italic;font-weight:400}
@@ -155,3 +169,7 @@
 /* Keep the app shell's global `main` rule (padding, min-height) off the resume page. */
 .page main{min-height:0}
 .page .cols>main{padding:0}
+
+/* Printing: keep a job, a heading and the header together rather than split across two pages. */
+.page .r-item,.page .r-head{break-inside:avoid}
+.page .r-h{break-after:avoid}

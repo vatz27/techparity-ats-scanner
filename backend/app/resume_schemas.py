@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 from pydantic_core import PydanticCustomError
 
 from app.config import settings
-from app.schemas import UtcDatetime
+from app.schemas import CoverLetterClaim, DbId, UtcDatetime
 
 MAX_DATA_CHARS = 200_000
 ResumeSource = Literal["form", "upload", "paste", "linkedin", "sample", "copy"]
@@ -128,6 +128,16 @@ class ImproveOut(BaseModel):
     before: Any
     after: Any
     mode: Literal["claude", "rules"]
+    # Skills only: why each is suggested, and skills often asked for in the person's role (theirs to confirm).
+    reasons: dict[str, str] = Field(default_factory=dict)
+    related: list[str] = Field(default_factory=list)
+    role: str = ""
+    # Summary and bullets: what would make it stronger, when the rules have nothing left to change.
+    tip: str = ""
+
+
+class BestSkillsOut(BaseModel):
+    skills: list[str]
 
 
 class JdMatchIn(_HasData):
@@ -144,11 +154,22 @@ class JdMatchOut(BaseModel):
 class CoverIn(_HasData):
     company: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = ""
     role: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = ""
+    # With either, the letter is the evidence-based one the audit report makes (mode "evidence").
+    resume_id: DbId | None = None
+    jd: (
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=30, max_length=settings.max_text_chars)]
+        | None
+    ) = None
 
 
 class CoverOut(BaseModel):
     text: str
-    mode: Literal["claude", "rules"]
+    mode: Literal["claude", "rules", "evidence"]
+    # For mode "evidence": the saved scan the letter comes from (None when the JD was scanned just for the letter),
+    # and the requirements it cites.
+    audit_id: int | None = None
+    version_label: str | None = None
+    claims: list[CoverLetterClaim] = []
 
 
 class ScanIn(BaseModel):
@@ -163,3 +184,7 @@ class ScanOut(BaseModel):
     ats: int
     recruiter: int
     new_audit: bool
+    # The audit used: a resume scanned against another job gets its own audit, titled with that job.
+    audit_title: str = ""
+    # True when nothing changed since that audit's latest version, so it is returned and no scan was run.
+    unchanged: bool = False

@@ -2,10 +2,28 @@ import "@/styles/resume.css";
 
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
-import { isBlank, lines, range, stripTags } from "@/lib/resumeData";
+import { inlineHtml, isBlank, lines, printablePhone, range, richLines, stripTags } from "@/lib/resumeData";
 import type { ResumeData } from "@/lib/resumeTypes";
 import { getTemplate } from "@/lib/templates";
 import { cn } from "@/lib/utils";
+
+/** The template fonts (Poppins, Space Grotesk, Lora, Playfair Display). Shared with the print window. */
+export const TEMPLATE_FONTS_URL =
+  "https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700;800&family=Space+Grotesk:wght@400;600;700&family=Lora:wght@400;600;700&family=Playfair+Display:wght@400;700&display=swap";
+
+/**
+ * Loads the template fonts once with a <link>, not a CSS @import: if Google Fonts can't be reached (offline, a blocked
+ * network), the page still renders in fallback fonts instead of the resume stylesheet failing to load.
+ */
+function loadTemplateFonts() {
+  if (typeof document === "undefined" || document.querySelector("link[data-template-fonts]")) return;
+  const link = document.createElement("link");
+  link.rel = "stylesheet";
+  link.href = TEMPLATE_FONTS_URL;
+  link.dataset.templateFonts = "";
+  document.head.appendChild(link);
+}
+loadTemplateFonts();
 
 /** Renders one of the 28 templates as an A4 page (794 x 1123 px). Ported from Profiletemplate's ResumeView. */
 
@@ -44,6 +62,11 @@ const Ic = ({ n }: { n: string }) => (
     {ICON[n]}
   </svg>
 );
+
+/** Text from the builder's rich editor: bold, italic and underline only (inlineHtml escapes the rest). */
+function Rich({ html, as: Tag = "div", className }: { html: string; as?: "div" | "li"; className?: string }) {
+  return <Tag className={className} dangerouslySetInnerHTML={{ __html: inlineHtml(html) }} />;
+}
 
 function Sec({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -86,10 +109,10 @@ export function ResumeView({ data: d, templateId, accent, font }: ResumeProps) {
           {P.email}
         </span>
       )}
-      {P.phone && (
+      {printablePhone(P.phone) && (
         <span>
           <Ic n="phone" />
-          {P.phone}
+          {printablePhone(P.phone)}
         </span>
       )}
       {P.location && (
@@ -146,14 +169,14 @@ export function ResumeView({ data: d, templateId, accent, font }: ResumeProps) {
 
   const S = {
     summary: !isBlank(d.summary) ? (
-      <Sec title="Profile">
-        <div className="r-p">{stripTags(d.summary)}</div>
+      <Sec title="Summary">
+        <Rich className="r-p" html={d.summary} />
       </Sec>
     ) : null,
     exp: exp.length ? (
       <Sec title="Experience">
         {exp.map((e, i) => {
-          const bullets = lines(e.bullets);
+          const bullets = richLines(e.bullets);
           return (
             <div className="r-item" key={i}>
               <div className="r-row">
@@ -169,7 +192,7 @@ export function ResumeView({ data: d, templateId, accent, font }: ResumeProps) {
               {bullets.length > 0 && (
                 <ul className="r-ul">
                   {bullets.map((b, j) => (
-                    <li key={j}>{b}</li>
+                    <Rich as="li" key={j} html={b} />
                   ))}
                 </ul>
               )}
@@ -202,7 +225,7 @@ export function ResumeView({ data: d, templateId, accent, font }: ResumeProps) {
         {d.projects
           .filter((x) => x.name)
           .map((x, i) => {
-            const resp = lines(x.responsibilities);
+            const resp = richLines(x.responsibilities);
             const tech = lines(x.skills);
             return (
               <div className="r-item" key={i}>
@@ -217,7 +240,7 @@ export function ResumeView({ data: d, templateId, accent, font }: ResumeProps) {
                         </span>
                       )}
                     </div>
-                    {x.role && <div className="r-co">{x.role}</div>}
+                    {(x.org || x.role) && <div className="r-co">{[x.org, x.role].filter(Boolean).join(" · ")}</div>}
                   </div>
                   {(x.start || x.end || x.current) && <div className="r-date">{range(x)}</div>}
                 </div>
@@ -225,7 +248,7 @@ export function ResumeView({ data: d, templateId, accent, font }: ResumeProps) {
                 {resp.length > 0 && (
                   <ul className="r-ul">
                     {resp.map((b, j) => (
-                      <li key={j}>{b}</li>
+                      <Rich as="li" key={j} html={b} />
                     ))}
                   </ul>
                 )}
@@ -262,11 +285,11 @@ export function ResumeView({ data: d, templateId, accent, font }: ResumeProps) {
         </ul>
       </Sec>
     ) : null,
-    ach: lines(d.achievements).length ? (
+    ach: richLines(d.achievements).length ? (
       <Sec title="Achievements">
         <ul className="r-ul">
-          {lines(d.achievements).map((x, i) => (
-            <li key={i}>{x}</li>
+          {richLines(d.achievements).map((x, i) => (
+            <Rich as="li" key={i} html={x} />
           ))}
         </ul>
       </Sec>

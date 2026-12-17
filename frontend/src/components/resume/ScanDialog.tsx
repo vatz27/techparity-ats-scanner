@@ -1,17 +1,23 @@
+import { ArrowRight, CircleCheck, ExternalLink, Loader2, WandSparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
+import { Button, focusRing } from "@/components/ui/button";
+import { Badge, Input, Label, StatusChip, Textarea } from "@/components/ui/primitives";
 import { errorMessage } from "@/lib/api";
 import { lines } from "@/lib/resumeData";
 import { resumeApi } from "@/lib/resumeApi";
 import type { ResumeData, ScanOut } from "@/lib/resumeTypes";
 import { SAMPLE_JD, SAMPLE_TITLE } from "@/lib/samples";
+import { pastelCallout, toneInk } from "@/lib/reportTone";
 import { getTemplate } from "@/lib/templates";
+import { cn } from "@/lib/utils";
 import { useAudits } from "@/store/audits";
 
+import { ScanLockedNote, useCanScan } from "./access";
 import { Thumb } from "./ResumeView";
-import { CloseX, Modal, tone, toneC } from "./ui";
+import { Modal, tone } from "./ui";
 
 /** scanModal: the resume is selected automatically; add the job and run the ATS scan. */
 export function ScanDialog({
@@ -26,6 +32,8 @@ export function ScanDialog({
   prefill,
   ensureId,
   onScanned,
+  jobLink,
+  prefillNote = "Pre-filled from the last scan of this resume. Change the job if you're aiming for a different one.",
 }: {
   open: boolean;
   onClose: () => void;
@@ -40,8 +48,13 @@ export function ScanDialog({
   /** Saves the resume when needed and returns its id. */
   ensureId: () => Promise<number>;
   onScanned?: (out: ScanOut) => void;
+  /** A job board listing: its post holds the full description, which scores far better than the listing's snippet. */
+  jobLink?: { url: string; site: string };
+  /** Says where the pre-filled job came from. */
+  prefillNote?: string;
 }) {
   const navigate = useNavigate();
+  const canScan = useCanScan();
   const [jobTitle, setJobTitle] = useState("");
   const [jd, setJd] = useState("");
   const [busy, setBusy] = useState(false);
@@ -64,7 +77,7 @@ export function ScanDialog({
       const out = await resumeApi.scan(id, { title: jobTitle.trim(), jd_text: jd.trim() });
       setResult(out);
       useAudits.setState({ summariesLoaded: false });
-      toast.success(`Scan complete: ${out.overall}% overall match`);
+      toast.success(out.unchanged ? `Nothing changed since ${out.version_label}: still ${out.overall}%` : `Scan complete: ${out.overall}% overall match`);
       onScanned?.(out);
     } catch (error) {
       toast.error(errorMessage(error));
@@ -73,84 +86,107 @@ export function ScanDialog({
     }
   };
 
+  const sample = () => {
+    setJobTitle(SAMPLE_TITLE);
+    setJd(SAMPLE_JD);
+  };
+
+  const footer = result ? (
+    <>
+      <Button variant="secondary" onClick={onClose}>
+        Close
+      </Button>
+      <Button onClick={() => navigate(`/audits/${result.audit_id}`)}>
+        View report
+        <ArrowRight aria-hidden />
+      </Button>
+    </>
+  ) : busy ? null : (
+    <>
+      <Button variant="secondary" onClick={onClose}>
+        Cancel
+      </Button>
+      <Button onClick={run} disabled={!canScan}>
+        Run ATS scan
+      </Button>
+    </>
+  );
+
   return (
-    <Modal open={open} onClose={onClose} label={rescan ? "Scan again" : "Scan my resume"}>
-      <div className="row between">
-        <h3>⚡ {rescan ? "Scan again" : "Scan my resume"}</h3>
-        <CloseX onClose={onClose} />
-      </div>
-      <p className="cd" style={{ margin: "0 0 14px" }}>
-        Your resume is selected. Add the job you're aiming for and run the ATS scan.
-      </p>
-      <div className="entry row between" style={{ marginBottom: 14 }}>
-        <div className="row" style={{ gap: 12, flexWrap: "nowrap" }}>
-          <div style={{ width: 46, flex: "none" }}>
-            <Thumb data={data} templateId={t.id} accent={accent} font={font} />
-          </div>
-          <div>
-            <span className="lbl" style={{ margin: 0 }}>
-              1. Your resume
-            </span>
-            <b style={{ color: "#fff" }}>{title}</b>
-            <div className="xs muted">
-              From the resume builder · {data.experience.length} roles · {lines(data.skills).length} skills · {t.name}
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={rescan ? "Scan again" : "Scan my resume"}
+      description="Your resume is selected. Add the job you're aiming for and run the ATS scan."
+      footer={footer}
+    >
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-canvas p-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="w-[46px] shrink-0">
+              <Thumb data={data} templateId={t.id} accent={accent} font={font} />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-muted">1. Your resume</p>
+              <p className="truncate font-semibold text-fg">{title}</p>
+              <p className="text-xs text-muted">
+                From the resume builder · {data.experience.length} roles · {lines(data.skills).length} skills · {t.name}
+              </p>
             </div>
           </div>
+          <StatusChip tone="success">Selected automatically</StatusChip>
         </div>
-        <span className="badge b-good">✓ Selected automatically</span>
-      </div>
-      <div className="fld">
-        <label className="lbl" htmlFor="smt">
-          2. Target job title
-        </label>
-        <input className="inp" id="smt" placeholder="e.g. Principal Solutions Architect" value={jobTitle} onChange={(e) => setJobTitle(e.target.value)} />
-      </div>
-      <div className="row between" style={{ margin: "14px 0 6px" }}>
-        <label className="lbl" htmlFor="smj" style={{ margin: 0 }}>
-          Job description
-        </label>
-        <a
-          className="small"
-          role="button"
-          tabIndex={0}
-          onClick={() => {
-            setJobTitle(SAMPLE_TITLE);
-            setJd(SAMPLE_JD);
-          }}
-          onKeyDown={(e) => e.key === "Enter" && (setJobTitle(SAMPLE_TITLE), setJd(SAMPLE_JD))}
-        >
-          🪄 Load sample job
-        </a>
-      </div>
-      <textarea
-        className="ta"
-        id="smj"
-        rows={8}
-        placeholder="Paste the requirements, mandatory stack items and scope expectations…"
-        value={jd}
-        onChange={(e) => setJd(e.target.value)}
-      />
-      {prefill?.jd && !result && (
-        <p className="xs muted" style={{ margin: "8px 0 0" }}>
-          Pre-filled from the last scan of this resume. Change the job if you're aiming for a different one.
-        </p>
-      )}
-      {busy && (
-        <div className="note" style={{ marginTop: 14 }} role="status">
-          Scanning… Checking every requirement against your resume. This usually takes a second or two.
+        <div className="space-y-1.5">
+          <Label htmlFor="smt" className="block">
+            2. Target job title
+          </Label>
+          <Input id="smt" placeholder="e.g. Principal Solutions Architect" value={jobTitle} onChange={(e) => setJobTitle(e.target.value)} />
         </div>
-      )}
-      {result ? (
-        <>
-          <div className="entry" style={{ marginTop: 14, borderColor: "var(--good-bd)" }} role="status">
-            <div className="row between">
-              <b style={{ color: "#fff" }}>
-                ✓ Scan complete: {jobTitle}
-                {result.new_audit ? "" : ` · saved as ${result.version_label}`}
-              </b>
-              <span className={`badge b-${tone(result.overall)}`}>{result.overall}% overall</span>
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Label htmlFor="smj">Job description</Label>
+            <button type="button" className={cn("inline-flex items-center gap-1.5 rounded text-sm font-medium text-link hover:underline", focusRing)} onClick={sample}>
+              <WandSparkles className="size-4" aria-hidden />
+              Load sample job
+            </button>
+          </div>
+          <Textarea
+            id="smj"
+            rows={8}
+            placeholder="Paste the requirements, mandatory stack items and scope expectations…"
+            value={jd}
+            onChange={(e) => setJd(e.target.value)}
+          />
+          {jobLink && !result && (
+            <p className="text-xs text-muted">
+              Job boards only share a snippet of the job. Open the{" "}
+              <a href={jobLink.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 font-medium text-link">
+                full job post on {jobLink.site}
+                <ExternalLink className="size-3" aria-hidden />
+              </a>{" "}
+              and paste its whole description above, so the scan sees every requirement.
+            </p>
+          )}
+          {prefill?.jd && !result && <p className="text-xs text-muted">{prefillNote}</p>}
+        </div>
+        {busy && (
+          <p className={cn("flex items-center gap-2 rounded-lg border p-3 text-sm", pastelCallout.lavender)} role="status">
+            <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden />
+            Scanning… Checking every requirement against your resume. This usually takes a second or two.
+          </p>
+        )}
+        {result && (
+          <div className="rounded-lg border border-success/30 bg-success-soft/40 p-4" role="status">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <p className="flex min-w-0 items-start gap-2 font-semibold text-fg">
+                {!result.unchanged && <CircleCheck className="mt-0.5 size-4 shrink-0 text-success-fg" aria-hidden />}
+                {result.unchanged
+                  ? `Nothing changed since ${result.version_label}: same resume and job, so no new scan ran`
+                  : `Scan complete: ${jobTitle}${result.new_audit ? "" : ` · saved as ${result.version_label}`}`}
+              </p>
+              <Badge tone={tone(result.overall)}>{result.overall}% overall</Badge>
             </div>
-            <div className="g3" style={{ marginTop: 10 }}>
+            <dl className="mt-3 grid grid-cols-3 gap-3">
               {(
                 [
                   ["Overall match", result.overall],
@@ -159,35 +195,15 @@ export function ScanDialog({
                 ] as const
               ).map(([l, n]) => (
                 <div key={l}>
-                  <div className="xs muted">{l}</div>
-                  <b className="num" style={{ fontSize: 24, color: toneC(n) }}>
-                    {n}%
-                  </b>
+                  <dt className="text-xs text-muted">{l}</dt>
+                  <dd className={cn("text-2xl font-semibold tabular-nums", toneInk[tone(n)])}>{n}%</dd>
                 </div>
               ))}
-            </div>
+            </dl>
           </div>
-          <div className="row end" style={{ marginTop: 16 }}>
-            <button type="button" className="btn out" onClick={onClose}>
-              Close
-            </button>
-            <button type="button" className="btn lg" onClick={() => navigate(`/audits/${result.audit_id}`)}>
-              View report →
-            </button>
-          </div>
-        </>
-      ) : (
-        !busy && (
-          <div className="row end" style={{ marginTop: 16 }}>
-            <button type="button" className="btn out" onClick={onClose}>
-              Cancel
-            </button>
-            <button type="button" className="btn lg" onClick={run}>
-              Run ATS scan
-            </button>
-          </div>
-        )
-      )}
+        )}
+        {!canScan && !result && <ScanLockedNote className="text-xs text-muted" />}
+      </div>
     </Modal>
   );
 }

@@ -35,7 +35,7 @@ export function Tabs<T extends string>({
     <div
       role="tablist"
       aria-label={label}
-      className={cn("inline-flex flex-wrap gap-1 rounded-lg border border-border bg-slate-950/60 p-1", className)}
+      className={cn("inline-flex flex-wrap gap-1 rounded-lg border border-line bg-subtle p-1", className)}
       onKeyDown={(event) => {
         if (event.key === "ArrowRight") move(1);
         if (event.key === "ArrowLeft") move(-1);
@@ -54,8 +54,8 @@ export function Tabs<T extends string>({
             onClick={() => onChange(item.value)}
             className={cn(
               "rounded-md px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none " +
-                "focus-visible:ring-2 focus-visible:ring-ring",
-              selected ? "bg-indigo-600 text-white shadow" : "text-slate-400 hover:bg-slate-800 hover:text-white",
+                "focus-visible:ring-2 focus-visible:ring-primary",
+              selected ? "bg-surface text-fg shadow-card" : "text-muted hover:text-fg",
             )}
           >
             {item.label}

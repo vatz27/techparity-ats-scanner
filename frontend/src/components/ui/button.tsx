@@ -4,33 +4,45 @@ import { forwardRef, type ButtonHTMLAttributes } from "react";
 
 import { cn } from "@/lib/utils";
 
-export const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-semibold transition-colors " +
-    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 " +
-    "focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0",
+/** Shared focus ring: a 2px primary ring offset from the surface it sits on. */
+export const focusRing =
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface";
+
+const buttonCva = cva(
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-full text-sm font-semibold transition-colors " +
+    `${focusRing} disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0 hover:no-underline`,
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground shadow-md shadow-indigo-600/25 hover:bg-indigo-500",
-        secondary: "border border-border bg-slate-800/70 text-slate-100 hover:bg-slate-700/80",
-        outline: "border border-border bg-transparent text-slate-200 hover:bg-slate-800/70",
-        ghost: "text-slate-300 hover:bg-slate-800/70 hover:text-white",
-        destructive: "bg-destructive text-destructive-foreground hover:bg-rose-500",
-        success: "bg-emerald-600 text-white hover:bg-emerald-500",
-        link: "h-auto px-0 text-indigo-300 underline-offset-4 hover:underline",
+        /** Primary pill: one per view. */
+        default: "bg-primary text-primary-fg hover:bg-primary-hover",
+        secondary: "border border-line-strong bg-surface text-fg hover:bg-subtle",
+        outline: "border border-line-strong bg-transparent text-fg hover:bg-subtle",
+        ghost: "rounded-md text-body hover:bg-subtle hover:text-fg",
+        /** Danger: destructive confirmations. */
+        destructive: "bg-danger text-primary-fg hover:bg-danger/90",
+        success: "bg-success text-primary-fg hover:bg-success/90",
+        link: "h-auto px-0 text-link underline-offset-4 hover:underline",
       },
       size: {
-        default: "h-10 px-4",
-        sm: "h-9 px-3 text-xs",
+        default: "h-10 px-5",
+        sm: "h-8 px-3.5 text-xs",
         lg: "h-12 px-6 text-base",
-        icon: "h-10 w-10",
+        /** Square icon button; give it an aria-label. */
+        icon: "size-9 rounded-md",
+        "icon-sm": "size-8 rounded-md",
       },
     },
+    // A link button sits flush with the text around it, whatever its size.
+    compoundVariants: [{ variant: "link", class: "h-auto px-0" }],
     defaultVariants: { variant: "default", size: "default" },
   },
 );
 
-export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement>, VariantProps<typeof buttonVariants> {
+/** Button classes with conflicts resolved (a size's text-xs wins over the base text-sm), so callers can use it bare. */
+export const buttonVariants = (...args: Parameters<typeof buttonCva>) => cn(buttonCva(...args));
+
+export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement>, VariantProps<typeof buttonCva> {
   loading?: boolean;
 }
 

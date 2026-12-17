@@ -1,0 +1,49 @@
+{
+  "source": "template:aurora",
+  "layout": "two-column, dark left sidebar, pills",
+  "name": "Elena Marchetti",
+  "email": "elena.marchetti@example.com",
+  "phone": "+1 (212) 555-0187",
+  "roles": [
+    {
+      "title": "Lead Frontend Engineer",
+      "company": "Adventure Works",
+      "start": "Jan 2022",
+      "end": "Present"
+    },
+    {
+      "title": "Frontend Engineer",
+      "company": "Woodgrove Bank",
+      "start": "Apr 2018",
+      "end": "Dec 2021"
+    },
+    {
+      "title": "Web Developer",
+      "company": "Fourth Coffee",
+      "start": "Jul 2015",
+      "end": "Mar 2018"
+    }
+  ],
+  "bullets": [
+    "Led a team of 6 engineers rebuilding the booking flow in React, TypeScript and Next.js, lifting mobile conversion by 12%",
+    "Created a shared Storybook design system with 80 components adopted across 5 product teams",
+    "Cut the largest JavaScript bundle by 45% with route-level code splitting and image optimisation",
+    "Built the customer onboarding web app in React with a GraphQL backend on Node.js, serving 300,000 sign-ups a year",
+    "Wrote Jest unit tests and Playwright end-to-end tests that caught 90% of regressions before release",
+    "Turned Figma designs into responsive CSS layouts for the online store and loyalty pages"
+  ],
+  "skills": [
+    "React",
+    "TypeScript",
+    "Next.js",
+    "GraphQL",
+    "Node.js",
+    "Jest",
+    "Playwright",
+    "Storybook",
+    "CSS",
+    "Figma"
+  ],
+  "jd": "Lead Frontend Engineer\nRequirements\n- 6+ years building web applications\n- Must have: React, TypeScript and Next.js\n- GraphQL and Node.js\n- Testing with Jest and Playwright\n- Storybook, CSS and Figma",
+  "fonts": "fallback fonts (web fonts unreachable)"
+}

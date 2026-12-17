@@ -25,6 +25,8 @@ function writeBlind(on: boolean) {
 export interface MatchJd {
   title: string;
   jd_text: string;
+  /** the job's location, when matching a Hiring Hub job */
+  location?: string;
 }
 
 interface TalentState {
@@ -41,7 +43,7 @@ interface TalentState {
   threshold: Threshold;
 
   loadPool: () => Promise<PoolOut>;
-  upload: (files: File[], origin: string, consent: boolean) => Promise<UploadOut>;
+  upload: (files: File[], origin: string, consent: boolean, jobId?: number | null) => Promise<UploadOut>;
   updateResume: (id: number, patch: { status?: CandidateStatus; notes?: string }) => Promise<PoolResume>;
   removeResume: (id: number) => Promise<void>;
   removeAll: () => Promise<void>;
@@ -79,8 +81,8 @@ export const useTalent = create<TalentState>()((set, get) => ({
     }
   },
 
-  upload: async (files, origin, consent) => {
-    const out = await talentApi.upload(files, origin, consent);
+  upload: async (files, origin, consent, jobId) => {
+    const out = await talentApi.upload(files, origin, consent, jobId);
     // New or updated resumes change every ranking, so the old match result is stale.
     set({ result: null, details: {} });
     await get().loadPool().catch(() => undefined);
@@ -126,7 +128,7 @@ export const useTalent = create<TalentState>()((set, get) => ({
   runMatch: async (jd) => {
     set({ matching: true, lastJd: jd });
     try {
-      const result = await talentApi.match({ jd_text: jd.jd_text, title: jd.title.trim() || undefined });
+      const result = await talentApi.match({ jd_text: jd.jd_text, title: jd.title.trim() || undefined, location: jd.location || undefined });
       set({ result, details: {} });
       return result;
     } finally {

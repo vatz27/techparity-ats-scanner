@@ -87,3 +87,12 @@ def test_verdict(name, data, expected, reason):
     # Every reason starts with the verdict and names what decided it.
     assert result["why"].startswith(expected + ":")
     assert reason in result["why"]
+
+
+@pytest.mark.parametrize(("recruiter", "expected"), [(55, "Tailor first"), (80, "Apply now")])
+def test_no_must_haves_says_the_jd_lists_no_clear_requirements(recruiter, expected):
+    """A JD with no parsed must-haves never reads as "every must-have is covered" or "no must-have missing"."""
+    result = verdict(metrics([row("Go", importance="nice")], recruiter=recruiter))
+    assert result["verdict"] == expected
+    assert "the job description lists no clear requirements" in result["why"]
+    assert "every must-have" not in result["why"] and "no must-have missing" not in result["why"]

@@ -3,7 +3,8 @@ import time
 import pytest
 
 from app.engine import techkb
-from app.engine.merge import MERGE_HEADING, NothingToMerge, auto_merge
+from app.engine.assess import keyword_pattern
+from app.engine.merge import MERGE_HEADING, NothingToMerge, auto_merge, bullet_marker
 from app.engine.scan import find_terms, scan, split_bullets
 from app.seed import RESUME_V1, SAMPLE_JD
 
@@ -74,6 +75,16 @@ class TestScoring:
         assert categories == [c for c in techkb.CATEGORIES if c in categories]
         assert {"Cloud", "DevOps & IaC", "Leadership"} <= set(categories)
 
+    def test_scorecard_and_gap_estimates_like_the_other_engines(self):
+        result = scan(SAMPLE_JD, RESUME_V1)
+        assert sum(c["weight_pct"] for c in result["categories"]) == 100
+        named = {t["name"] for t in result["matched"]}
+        assert {g["label"] for g in result["gaps"]} == {t["name"] for t in result["implicit"] + result["missing"]}
+        assert not named & {g["label"] for g in result["gaps"]}
+        gains = [g["gain_overall"] for g in result["gaps"]]
+        assert gains == sorted(gains, reverse=True) and gains[0] > 0
+        assert all(g["category_after"] > g["category_before"] for g in result["gaps"])
+
     def test_jd_without_known_terms_scores_zero(self):
         result = scan("We value kindness and curiosity.", "Kind and curious person")
         assert result["jd_term_count"] == 0
@@ -126,9 +137,32 @@ class TestAutoMerge:
         assert merged.count(MERGE_HEADING) == 1
         assert "Kafka" in merged and "Redis" in merged
 
+    def test_merge_uses_the_resumes_bullet_marker(self):
+        """QA B7: the block was always "•" even in a resume written with "-" bullets."""
+        resume = "Asha\nEXPERIENCE\n- Ran Kafka\n- Built APIs\n• Odd one out"
+        merged, _ = auto_merge(resume, [{"name": "Redis", "category": "Data"}])
+        assert merged.rstrip().endswith("- Data: Redis")
+        assert auto_merge("Resume", [{"name": "Redis", "category": "Data"}])[0].rstrip().endswith("• Data: Redis")
+
+    def test_bullet_marker(self):
+        assert bullet_marker(["▪ a", "▪ b", "- c"]) == "▪"
+        assert bullet_marker(["- a", "• b"]) == "-"  # a tie goes to the first used
+        assert bullet_marker(["No bullets", "-5% cost"]) == "•"
+
     def test_nothing_to_merge(self):
         with pytest.raises(NothingToMerge):
             auto_merge("Resume", [])
+
+    def test_declined_gaps_are_not_merged(self):
+        """A requirement the user answered No to in Skill Check-in is a genuine gap, never a listed skill."""
+        missing = [
+            {"id": "R1", "name": "Kafka", "category": "Backend & APIs"},
+            {"id": "R2", "name": "Redis", "category": "Data"},
+        ]
+        merged, added = auto_merge("Resume", missing, frozenset({"R1"}))
+        assert added == ["Redis"] and "Kafka" not in merged
+        with pytest.raises(NothingToMerge, match="haven't done"):
+            auto_merge("Resume", missing[:1], frozenset({"R1"}))
 
 
 class TestKnowledgeBase:
@@ -141,3 +175,42 @@ class TestKnowledgeBase:
     def test_every_term_is_findable_by_its_name(self):
         for term in techkb.TERMS:
             assert term.id in find_terms(f"Experience with {term.name} in production"), term.id
+
+    def test_entity_framework_core(self):
+        assert "efcore" in find_terms("Data access with EF Core and SQL Server")
+        assert "efcore" in find_terms("Entity Framework")
+
+
+class TestKeywordPattern:
+    @pytest.mark.parametrize(
+        ("keyword", "text"),
+        [("API", "Built 12 REST APIs"), ("Pipeline", "Pipelines"), ("SQL", "SQLs"), ("Kafka", "kafka streams")],
+    )
+    def test_matches_word_and_simple_plural(self, keyword, text):
+        """QA B1: "API" was not found in "Built 12 REST APIs"."""
+        assert keyword_pattern(keyword).search(text)
+
+    @pytest.mark.parametrize(
+        ("keyword", "text"),
+        [
+            ("Go", "Gos"),
+            ("C", "Cs"),
+            ("C#", "C#s"),
+            ("R", "Rs"),
+            ("Excel", "excels at teamwork"),
+            ("API", "apis"),
+            ("Java", "JavaScript"),
+        ],
+    )
+    def test_short_and_symbol_tokens_take_no_plural(self, keyword, text):
+        assert not keyword_pattern(keyword).search(text)
+
+    def test_short_tokens_still_match_alone(self):
+        for keyword, text in [
+            ("C", "C and C++"),
+            ("C#", "C#, .NET"),
+            ("R", "R for stats"),
+            ("Go", "Go services"),
+            (".NET", ".NET 8"),
+        ]:
+            assert keyword_pattern(keyword).search(text), keyword

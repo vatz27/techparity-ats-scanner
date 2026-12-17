@@ -46,7 +46,7 @@ def _resume_text(db: DbSession, user: User, body: TriageIn) -> str:
 @router.post("/scan", response_model=TriageOut)
 def scan(body: TriageIn, user: TriageUser, db: DbSession) -> TriageOut:
     """A plain def, so the CPU-bound scan runs in the threadpool. The JD text is used for this scan only."""
-    metrics = run_scan(None, body.jd_text, _resume_text(db, user, body), engine="semantic")
+    metrics = run_scan(None, body.jd_text, _resume_text(db, user, body), engine="semantic", title=body.title or "")
     if metrics["engine"] != "semantic":
         # The rule-engine fallback has no must-haves or domain fit, so a verdict from it would mislead.
         raise HTTPException(

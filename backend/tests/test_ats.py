@@ -68,3 +68,15 @@ def test_literal_in_role_looks_only_inside_role_lines():
     lines = ["Jane", "Engineer, Acme (2020 - 2024)", "- Ran Kafka", "Skills", "Docker"]
     assert ats.literal_in_role(row("Kafka"), lines, [(1, 2)])
     assert not ats.literal_in_role(row("Docker"), lines, [(1, 2)])
+
+
+def test_counts_are_pluralised():
+    """QA B8: "0 of 1 soft-skill terms named"."""
+    soft = {**row("Communication", kind="soft_skill", literal=False, status="missing")}
+    found = parts(ats.breakdown([row("Kafka"), soft]))
+    assert found["soft_skills"]["detail"] == "0 of 1 soft-skill term named."
+    assert found["keywords"]["detail"].startswith("Word for word: 1 of 1 job term ")
+    assert found["must_keywords"]["detail"].startswith("1 of 1 must-have term found.")
+    assert found["placement"]["detail"].startswith("In a role: 1 of 1 matched keyword;")
+    two = parts(ats.breakdown([row("Kafka"), row("Docker")]))
+    assert two["keywords"]["detail"].startswith("Word for word: 2 of 2 job terms ")

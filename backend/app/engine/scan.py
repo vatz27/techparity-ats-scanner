@@ -40,20 +40,38 @@ class Hit:
         return self.spelling.lower() != self.term.name.lower()
 
 
+# Separators inside a spelling: spaces and hyphens anywhere, a dot or slash between letters or digits. A leading dot
+# is part of the name (".NET" is not "net").
+_SEPARATOR = re.compile(r"(?<=[A-Za-z0-9])\s*[./]\s*(?=[A-Za-z0-9])|[\s-]+")
+# Everyday compounds that start like a short name: "Go-to-market", "go-live", "C-suite", "C-level", "R&D".
+NOT_A_SHORT_NAME = r"(?!(?i:[-\u2010](?:to|live|suite|level|section|class)\b)|&)"
+
+
+def case_sensitive(spelling: str) -> bool:
+    """Short all-letter names ("Go", "R", "ML") are ordinary words or initials in other casings, so they match only as
+    written; "c#", "c++" and "k8s" are never anything else, so they match in any case."""
+    return len(spelling) <= CASE_SENSITIVE_MAX_LEN and spelling.isalpha()
+
+
 def _compile(spelling: str) -> re.Pattern[str]:
-    # Spaces and hyphens inside a spelling are interchangeable or optional: "event-driven" == "event driven".
-    body = re.escape(spelling).replace(r"\ ", r"[\s-]*").replace(r"\-", r"[\s-]*")
-    flags = 0 if len(spelling) <= CASE_SENSITIVE_MAX_LEN else re.IGNORECASE
-    return re.compile(rf"(?<![A-Za-z0-9+#.]){body}(?![A-Za-z0-9+#])", flags)
+    # Separators are interchangeable or optional: "event-driven" == "event driven", "Node.js" == "node js" == "NodeJS",
+    # "CI/CD" == "CI-CD".
+    body = r"[\s./-]*".join(re.escape(part) for part in _SEPARATOR.split(spelling))
+    if case_sensitive(spelling):
+        return re.compile(rf"(?<![A-Za-z0-9+#.]){body}(?![A-Za-z0-9+#]){NOT_A_SHORT_NAME}")
+    return re.compile(rf"(?<![A-Za-z0-9+#.]){body}(?![A-Za-z0-9+#])", re.IGNORECASE)
 
 
-def _prefilter_key(spelling: str) -> str:
-    """The longest run of letters/digits in a spelling: if it isn't in the text, the regex can't match."""
-    return max(re.findall(r"[a-z0-9]+", spelling.lower()), key=len, default=spelling.lower())
+_WORD_RUN = re.compile(r"[a-z0-9]+")
 
 
-_PATTERNS: list[tuple[Term, str, re.Pattern[str]]] = [
-    (term, _prefilter_key(spelling), _compile(spelling)) for term in TERMS for spelling in term.spellings
+def _parts(spelling: str) -> list[str]:
+    """The runs of letters and digits in a spelling, longest first: if one isn't in the text, the regex can't match."""
+    return sorted(_WORD_RUN.findall(spelling.lower()), key=len, reverse=True)
+
+
+_PATTERNS: list[tuple[Term, list[str], re.Pattern[str]]] = [
+    (term, _parts(spelling), _compile(spelling)) for term in TERMS for spelling in term.spellings
 ]
 
 
@@ -72,9 +90,9 @@ PARITY = _symmetric_parity()
 def find_terms(text: str) -> dict[str, Hit]:
     """Every KB term in text, keyed by term id, keeping the earliest occurrence."""
     hits: dict[str, Hit] = {}
-    lowered = text.lower()
-    for term, key, pattern in _PATTERNS:
-        if key not in lowered:
+    vocabulary = " ".join(set(_WORD_RUN.findall(text.lower())))  # each word once: quick to rule most spellings out
+    for term, parts, pattern in _PATTERNS:
+        if any(part not in vocabulary for part in parts):
             continue
         match = pattern.search(text)
         if match and (term.id not in hits or match.start() < hits[term.id].position):
@@ -189,6 +207,10 @@ def seniority(resume_text: str) -> tuple[int, list[dict]]:
     return round(total), signals
 
 
+def _technologies(count: int, kind: str = "") -> str:
+    return f"{count} {kind}{'technology' if count == 1 else 'technologies'}"
+
+
 def _recommendations(jd_terms: list[dict], resume_hits: dict[str, Hit], signals: list[dict]) -> list[dict]:
     recs = []
     implicit = [term for term in jd_terms if term["status"] == IMPLICIT]
@@ -197,7 +219,7 @@ def _recommendations(jd_terms: list[dict], resume_hits: dict[str, Hit], signals:
         recs.append(
             {
                 "kind": "terminology",
-                "title": f"Name {len(implicit)} technologies explicitly",
+                "title": f"Name {_technologies(len(implicit))} explicitly",
                 "detail": "The job asks for these and your resume shows an equivalent, so keyword filters miss them. "
                 f"Add each by name where it is true: {pairs}.",
             }
@@ -217,7 +239,7 @@ def _recommendations(jd_terms: list[dict], resume_hits: dict[str, Hit], signals:
         recs.append(
             {
                 "kind": "missing",
-                "title": f"{len(missing)} required technologies not found",
+                "title": f"{_technologies(len(missing), 'required ')} not found",
                 "detail": "Not in your resume: " + ", ".join(missing) + ". Add the ones you have really used.",
             }
         )
@@ -248,6 +270,80 @@ def _confidence_note(total: int) -> list[dict]:
     ]
 
 
+def _overall(exact: int, implicit: int, total: int, seniority_score: int) -> tuple[int, dict]:
+    keyword_exactness = round(100 * exact / total) if total else 0
+    stack_parity = round(100 * (exact + PARITY_WEIGHT * implicit) / total) if total else 0
+    parts = {"stack_parity": stack_parity, "keyword_exactness": keyword_exactness, "seniority": seniority_score}
+    overall = round(sum(parts[key] * weight for key, weight in OVERALL_WEIGHTS.items()))
+    if total < MIN_CONFIDENT_TERMS:
+        # Two matched terms out of two recognised is not a 100% match; shrink by how much of the JD was readable.
+        overall = round(overall * total / MIN_CONFIDENT_TERMS)
+    return overall, parts
+
+
+# The scorecard's statuses for the rule engine's three; every dictionary term counts as required.
+_SCORECARD_STATUS = {EXACT: "met", IMPLICIT: "equivalent", MISSING: "missing"}
+
+
+def _categories(jd_terms: list[dict]) -> list[dict]:
+    """metrics.categories, as the requirement-based engines give it, scored with this engine's weights."""
+    from app.engine.categories import category_scores  # categories.py imports this module
+
+    rows = [
+        {"label": t["name"], "category": t["category"], "importance": "must", "status": _SCORECARD_STATUS[t["status"]]}
+        for t in jd_terms
+    ]
+    credit = {_SCORECARD_STATUS[status]: weight for status, weight in WEIGHTS.items()}
+    return category_scores(rows, credit, lambda _row: 1.0)
+
+
+def _category_score(jd_terms: list[dict], category: str) -> int:
+    return round(100 * mean(WEIGHTS[t["status"]] for t in jd_terms if t["category"] == category))
+
+
+def _gaps(jd_terms: list[dict], seniority_score: int) -> list[dict]:
+    """metrics.gaps: every term not named exactly, with the overall gain if the resume named it, largest first."""
+    total = len(jd_terms)
+    exact = sum(t["status"] == EXACT for t in jd_terms)
+    implicit = sum(t["status"] == IMPLICIT for t in jd_terms)
+    before, _ = _overall(exact, implicit, total, seniority_score)
+    out = []
+    for index, term in enumerate(jd_terms):
+        if term["status"] == EXACT:
+            continue
+        after, _ = _overall(exact + 1, implicit - (term["status"] == IMPLICIT), total, seniority_score)
+        named = [*jd_terms[:index], {**term, "status": EXACT}, *jd_terms[index + 1 :]]
+        out.append(
+            {
+                "id": term["id"],
+                "label": term["name"],
+                "category": term["category"],
+                "importance": "must",
+                "gain_overall": after - before,
+                "category_before": _category_score(jd_terms, term["category"]),
+                "category_after": _category_score(named, term["category"]),
+            }
+        )
+    return sorted(out, key=lambda gap: -gap["gain_overall"])
+
+
+def credit_listed(metrics: dict, keywords: str) -> dict:
+    """assess.credit_listed for this engine: the keywords of an Auto-Merge block raise the keyword share only."""
+    hits, total = find_terms(keywords), metrics["jd_term_count"]
+    missing = [{**t, "listed": True, "mergeable": False} if t["id"] in hits else t for t in metrics["missing"]]
+    found = len(metrics["matched"]) + sum("listed" in t for t in missing)
+    exactness = round(100 * found / total) if total else 0
+    trust = min(1, total / MIN_CONFIDENT_TERMS)  # the same shrink _overall applies to a barely readable JD
+    gained = OVERALL_WEIGHTS["keyword_exactness"] * (exactness - metrics["keyword_exactness"]) * trust
+    return {
+        **metrics,
+        "overall": round(metrics["overall"] + gained),
+        "keyword_exactness": exactness,
+        "missing": missing,
+        "views": {**metrics["views"], "ats": exactness},
+    }
+
+
 def scan(jd_text: str, resume_text: str) -> dict:
     started = time.perf_counter()
     resume_hits = find_terms(resume_text)
@@ -258,14 +354,9 @@ def scan(jd_text: str, resume_text: str) -> dict:
     missing = [t for t in jd_terms if t["status"] == MISSING]
     total = len(jd_terms)
 
-    keyword_exactness = round(100 * len(exact) / total) if total else 0
-    stack_parity = round(100 * (len(exact) + PARITY_WEIGHT * len(implicit)) / total) if total else 0
     seniority_score, signals = seniority(resume_text)
-    parts = {"stack_parity": stack_parity, "keyword_exactness": keyword_exactness, "seniority": seniority_score}
-    overall = round(sum(parts[key] * weight for key, weight in OVERALL_WEIGHTS.items()))
-    if total < MIN_CONFIDENT_TERMS:
-        # Two matched terms out of two recognised is not a 100% match; shrink by how much of the JD was readable.
-        overall = round(overall * total / MIN_CONFIDENT_TERMS)
+    overall, parts = _overall(len(exact), len(implicit), total, seniority_score)
+    keyword_exactness, stack_parity = parts["keyword_exactness"], parts["stack_parity"]
 
     return {
         "engine": "rules",
@@ -287,6 +378,8 @@ def scan(jd_text: str, resume_text: str) -> dict:
         },
         "wording_risk": [b["id"] for b in bullets if any(t["status"] == IMPLICIT for t in b["terms"])],
         "competencies": _competencies(jd_terms),
+        "categories": _categories(jd_terms),
+        "gaps": _gaps(jd_terms, seniority_score),
         "seniority_signals": signals,
         "recommendations": _confidence_note(total) + _recommendations(jd_terms, resume_hits, signals),
         "resume_word_count": len(resume_text.split()),

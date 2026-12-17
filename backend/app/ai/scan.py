@@ -8,9 +8,11 @@ Pipeline:
 """
 
 import hashlib
+import logging
 import time
 from collections.abc import Callable
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.ai import prompts
@@ -22,19 +24,24 @@ from app.models import AiCache
 
 __all__ = ["DOMAIN_CAP", "ai_scan", "literal_hit", "normalize", "quote_in_resume"]
 
+log = logging.getLogger(__name__)
+
 
 def _hash(*parts: str) -> str:
     return hashlib.sha256("\x1f".join(parts).encode()).hexdigest()
 
 
-def _cached(db: Session, kind: str, parts: tuple[str, ...], compute: Callable[[], dict]) -> tuple[dict, bool]:
+def cached(db: Session, kind: str, parts: tuple[str, ...], compute: Callable[[], dict]) -> tuple[dict, bool]:
     key = _hash(prompts.PROMPT_VERSION, settings.ai_model, kind, *parts)
     row = db.get(AiCache, key)
     if row is not None:
         return row.payload, True
     payload = compute()
-    db.add(AiCache(key=key, kind=kind, payload=payload))
-    db.flush()
+    try:
+        with db.begin_nested():
+            db.add(AiCache(key=key, kind=kind, payload=payload))
+    except IntegrityError:
+        log.info("The same %s answer was just saved by another request", kind)
     return payload, False
 
 
@@ -68,7 +75,7 @@ def ai_scan(db: Session, jd_text: str, resume_text: str) -> dict:
         usage.append({"call": "extract", **info})
         return result.model_dump()
 
-    extraction_payload, jd_cached = _cached(db, "extract", (jd_text,), extract)
+    extraction_payload, jd_cached = cached(db, "extract", (jd_text,), extract)
     extraction = JdExtraction.model_validate(extraction_payload)
     requirements_json = [r.model_dump() for r in extraction.requirements]
 
@@ -78,7 +85,7 @@ def ai_scan(db: Session, jd_text: str, resume_text: str) -> dict:
         usage.append({"call": "match", **info})
         return result.model_dump()
 
-    match_payload, match_cached = _cached(db, "match", (jd_text, resume_text), match)
+    match_payload, match_cached = cached(db, "match", (jd_text, resume_text), match)
     result = MatchResult.model_validate(match_payload)
 
     normalized_resume = normalize(resume_text)

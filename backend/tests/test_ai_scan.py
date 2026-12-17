@@ -296,3 +296,19 @@ class TestApiWithClaude:
         assert versions[-1]["label"] == "v1.3"
         assert versions[-1]["note"] == "Re-scan"
         assert versions[-1]["metrics"]["engine"] == "ai"
+
+
+def test_two_requests_saving_the_same_answer_at_once_both_carry_on():
+    """Both miss the cache and both ask Claude; the one that saves second keeps its answer and its own changes."""
+    parts = ("the same scan, sent twice at once",)
+
+    def saved_by_the_other_request_meanwhile() -> dict:
+        with SessionLocal() as other:
+            ai.cached(other, "race", parts, lambda: {"from": "first"})
+            other.commit()
+        return {"from": "second"}
+
+    with SessionLocal() as db:
+        assert ai.cached(db, "race", parts, saved_by_the_other_request_meanwhile) == ({"from": "second"}, False)
+        db.commit()
+        assert ai.cached(db, "race", parts, dict) == ({"from": "first"}, True)

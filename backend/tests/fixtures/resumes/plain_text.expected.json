@@ -1,0 +1,37 @@
+{
+  "source": "hand-written",
+  "layout": "plain text",
+  "name": "Liam O'Connor",
+  "email": "liam.oconnor@example.com",
+  "phone": "+44 161 496 0723",
+  "roles": [
+    {
+      "title": "Senior Data Engineer",
+      "company": "Trey Research",
+      "start": "Apr 2021",
+      "end": "Present"
+    },
+    {
+      "title": "Data Engineer",
+      "company": "Northwind Traders",
+      "start": "Sep 2017",
+      "end": "Mar 2021"
+    }
+  ],
+  "bullets": [
+    "Built dbt models on Snowflake for 60 analysts, replacing 300 hand-written SQL reports",
+    "Ran Airflow DAGs that load 2 TB a day from Kafka into the warehouse",
+    "Wrote Spark jobs in Scala and Python that cut the nightly batch from 6 hours to 50 minutes"
+  ],
+  "skills": [
+    "Python",
+    "SQL",
+    "Spark",
+    "Scala",
+    "Airflow",
+    "dbt",
+    "Snowflake",
+    "Kafka"
+  ],
+  "jd": "Senior Data Engineer\nRequirements\n- 5+ years in data engineering\n- Must have: Python, SQL and Spark\n- Airflow, dbt and Snowflake\n- Kafka streaming\n- Scala"
+}

@@ -15,8 +15,21 @@ import {
   sortCandidates,
   thresholdCounts,
   toTalentCsv,
+  uploadNote,
+  yearsAsked,
 } from "./talent";
 import type { JdSuggestion, MatchCandidate } from "./talentTypes";
+
+describe("uploadNote", () => {
+  it("says what happened to each file and names a possible duplicate", () => {
+    const file = { file: "cv.pdf", ok: true };
+    expect(uploadNote(file)).toBe("added");
+    expect(uploadNote({ ...file, updated: true })).toBe("updated (same name and email)");
+    expect(uploadNote({ ...file, same_email_as: "Priya Nair" })).toContain("Priya Nair has the same email");
+    expect(uploadNote({ ...file, same_email_as: "Priya Nair" }, true)).not.toContain("Priya");
+    expect(uploadNote({ file: "x.exe", ok: false, error: "Unsupported file" })).toBe("Unsupported file");
+  });
+});
 
 const cand = (over: Partial<MatchCandidate> = {}): MatchCandidate => ({
   resume_id: 1,
@@ -182,5 +195,13 @@ describe("daysUntil", () => {
     const now = Date.parse("2026-11-28T00:00:00Z");
     expect(daysUntil("2026-12-01T12:00:00Z", now)).toBe(4);
     expect(daysUntil("2026-01-01T00:00:00Z", now)).toBe(0);
+  });
+});
+
+describe("yearsAsked", () => {
+  it("names the requirement, so a row never reads 6y short of 6y", () => {
+    expect(yearsAsked({ required: 6, label: "6+ years C#" })).toBe("6+ years C#");
+    expect(yearsAsked({ required: 6 })).toBe("6+ years");
+    expect(yearsAsked({ required: null })).toBe("–");
   });
 });

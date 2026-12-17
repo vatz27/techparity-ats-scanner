@@ -9,6 +9,8 @@ Years of experience, leadership and soft skills are one category, Experience & R
 three small rows that each look minor, while together they are how a recruiter judges seniority and scope.
 """
 
+from collections.abc import Callable
+
 from app.engine import onet
 from app.engine.scan import find_terms
 from app.engine.semantic.parse import JdRequirement
@@ -22,24 +24,38 @@ _ROLE_SCOPE_PARTS = {"Experience", "Soft skills", LEADERSHIP}
 
 def _merged(category: str) -> str:
     return ROLE_SCOPE if category in _ROLE_SCOPE_PARTS else category
+
+
 # A category whose score is this or higher is not called the biggest gap.
 BIGGEST_GAP_BELOW = 60
 _ONET_SUFFIX = " software"
 _PRESENT = {"met", "equivalent"}
+_PROJECT_MANAGEMENT = "Project management software"
+_COLLABORATION = {
+    "Content workflow software",
+    "Cloud-based data access and sharing software",
+    "Network conferencing software",
+    "Calendar and scheduling software",
+}
 
 
 def onet_category(tool: onet.Tool) -> str:
-    """The tool's first specific O*NET category without the trailing "software": "Medical software" -> "Medical"."""
+    """The tool's first specific O*NET category without the trailing "software": "Medical software" -> "Medical".
+    A project-management tool whose other categories are only about collaboration (Jira: content workflow,
+    Confluence: data sharing) is filed as project management, which is what a job ad lists it for."""
+    if _PROJECT_MANAGEMENT in tool.categories and tool.specific_categories <= _COLLABORATION:
+        return _PROJECT_MANAGEMENT.removesuffix(_ONET_SUFFIX)
     name = sorted(tool.specific_categories or tool.categories)[0]
     return name.removesuffix(_ONET_SUFFIX) or name
 
 
 def kb_category(*texts: str) -> str | None:
-    """Category of the first Tech KB term found, trying each text in turn."""
+    """Category of the first Tech KB term found, trying each text in turn. At the same position the longer name
+    wins: "SQL Server and ..." is Data, not the Languages of the "SQL" inside it."""
     for text in texts:
-        hits = find_terms(text)
+        hits = find_terms(text).values()
         if hits:
-            return next(iter(hits.values())).term.category
+            return min(hits, key=lambda hit: (hit.position, -len(hit.spelling))).term.category
     return None
 
 
@@ -70,17 +86,17 @@ def _largest_remainder(weights: list[float]) -> list[int]:
     return shares
 
 
-def category_scores(rows: list[dict], credit: dict[str, float], weight: dict[str, float]) -> list[dict]:
+def category_scores(rows: list[dict], credit: dict[str, float], weight: Callable[[dict], float]) -> list[dict]:
     """metrics.categories: each category's share of the job's weight, its weighted credit and its requirements."""
     groups: dict[str, list[dict]] = {}
     for row in rows:
         groups.setdefault(row["category"], []).append(row)
     if not groups:
         return []
-    raw = [sum(weight[r["importance"]] for r in members) for members in groups.values()]
+    raw = [sum(weight(r) for r in members) for members in groups.values()]
     out = []
     for (name, members), total, pct in zip(groups.items(), raw, _largest_remainder(raw), strict=True):
-        earned = sum(weight[r["importance"]] * credit[r["status"]] for r in members)
+        earned = sum(weight(r) * credit[r["status"]] for r in members)
         out.append(
             {
                 "name": name,

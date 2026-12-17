@@ -1,0 +1,39 @@
+{
+  "source": "template:meridian",
+  "layout": "two-column, right rail sidebar",
+  "name": "Daniel Osei",
+  "email": "daniel.osei@example.com",
+  "phone": "+1 (312) 555-0119",
+  "roles": [
+    {
+      "title": "Senior Financial Analyst",
+      "company": "Proseware Manufacturing",
+      "start": "May 2021",
+      "end": "Present"
+    },
+    {
+      "title": "Financial Analyst",
+      "company": "Wide World Importers",
+      "start": "Aug 2017",
+      "end": "Apr 2021"
+    }
+  ],
+  "bullets": [
+    "Owned the annual budget and rolling forecast for a $450M business unit, with variance reporting in Power BI",
+    "Automated month-end reporting with SQL and Excel VBA macros, saving the team 3 days every close",
+    "Built a pricing model in Python that recovered $2.1M of margin across 600 customer contracts",
+    "Reconciled cost centre data from SAP for 12 warehouses and presented monthly results to the CFO",
+    "Rebuilt the capital expenditure tracker in Excel and Tableau for 40 active projects"
+  ],
+  "skills": [
+    "Excel",
+    "SQL",
+    "Power BI",
+    "Tableau",
+    "VBA",
+    "SAP",
+    "Python"
+  ],
+  "jd": "Senior Financial Analyst\nRequirements\n- 5+ years in FP&A or financial analysis\n- Must have: Excel, SQL and Power BI\n- Tableau reporting and VBA automation\n- SAP and Python",
+  "fonts": "fallback fonts (web fonts unreachable)"
+}

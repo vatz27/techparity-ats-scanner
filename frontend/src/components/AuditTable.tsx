@@ -1,9 +1,10 @@
 import { Link } from "react-router-dom";
 
 import { ScoreBadge } from "@/components/ScoreBadge";
+import { focusRing } from "@/components/ui/button";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import type { AuditSummary } from "@/lib/types";
-import { formatDate } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 
 /** The audits list: one row per audit with its latest scores and a link to the report. */
 export function AuditTable({ audits, caption = "Audit reports" }: { audits: AuditSummary[]; caption?: string }) {
@@ -28,7 +29,7 @@ export function AuditTable({ audits, caption = "Audit reports" }: { audits: Audi
           return (
             <TR key={audit.id}>
               <TD className="whitespace-nowrap">{formatDate(audit.updated_at)}</TD>
-              <TD className="font-medium text-white">{audit.title}</TD>
+              <TD className="font-medium text-fg">{audit.title}</TD>
               <TD>
                 <ScoreBadge value={audit.latest.overall} />
               </TD>
@@ -38,12 +39,12 @@ export function AuditTable({ audits, caption = "Audit reports" }: { audits: Audi
               <TD>
                 <ScoreBadge value={audit.latest.ats_view} />
               </TD>
-              <TD className={delta > 0 ? "text-emerald-400" : "text-slate-500"}>{delta > 0 ? `+${delta} pts` : "-"}</TD>
+              <TD className={delta > 0 ? "font-medium text-success-fg" : "text-muted"}>{delta > 0 ? `+${delta} pts` : "-"}</TD>
               <TD>
-                {audit.version_count} <span className="text-slate-500">({audit.latest.label})</span>
+                {audit.version_count} <span className="text-muted">({audit.latest.label})</span>
               </TD>
               <TD className="text-right">
-                <Link to={`/audits/${audit.id}`} className="text-xs font-semibold text-indigo-300 hover:text-indigo-200 hover:underline">
+                <Link to={`/audits/${audit.id}`} className={cn("rounded-sm text-xs font-semibold text-link hover:underline", focusRing)}>
                   Open report<span className="sr-only">: {audit.title}</span>
                 </Link>
               </TD>

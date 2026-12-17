@@ -1,6 +1,6 @@
 // The evidence map's logic, kept apart from the components so it can be tested without a DOM.
 
-import type { AiStatus, Bridge, BulletResult, Metrics, ResumeEdit, Views } from "./types";
+import type { AiStatus, Bridge, BulletResult, Importance, Metrics, ResumeEdit, Views } from "./types";
 
 /** Split exactly like Python's str.splitlines(), which the backend uses to number evidence_line. */
 export function resumeLines(text: string): string[] {
@@ -27,6 +27,10 @@ export function bulletStatus(bullet: BulletResult): AiStatus {
   if (bullet.score <= 0) return "missing";
   return bullet.terms.every((t) => t.status === "implicit") ? "equivalent" : "partial";
 }
+
+const IMPORTANCE_LABEL: Record<Importance, string> = { must: "Must-have", duty: "Responsibility", nice: "Nice to have" };
+
+export const importanceLabel = (importance: Importance): string => IMPORTANCE_LABEL[importance];
 
 /** Older versions have no views: rebuild them from the scores they do have. */
 export function viewsOf(m: Metrics): Views {

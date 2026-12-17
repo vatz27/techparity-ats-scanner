@@ -1,0 +1,2 @@
+# Real settings and secrets: never commit them. Copy .env.example instead.
+.env

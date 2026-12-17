@@ -61,14 +61,32 @@ SECURITY_RESUME = {
         },
     ],
     "education": [
-        {"degree": "BSc Computer Science", "school": "National University of Singapore", "start": "2014",
-         "end": "2017", "score": ""},  # fmt: skip
+        {
+            "degree": "BSc Computer Science",
+            "school": "National University of Singapore",
+            "start": "2014",
+            "end": "2017",
+            "score": "",
+        },
     ],
-    "skills": ["Security", "SIEM", "Threat Modeling", "IAM", "AWS", "Python", "Incident Response", "Kubernetes",
-               "Terraform", "Vulnerability Management", "Compliance", "Networking"],  # fmt: skip
+    "skills": [
+        "Security",
+        "SIEM",
+        "Threat Modeling",
+        "IAM",
+        "AWS",
+        "Python",
+        "Incident Response",
+        "Kubernetes",
+        "Terraform",
+        "Vulnerability Management",
+        "Compliance",
+        "Networking",
+    ],
     "projects": [],
-    "certifications": [{"name": "Certified Information Systems Security Professional (CISSP)", "issuer": "ISC2",
-                        "year": "2022"}],  # fmt: skip
+    "certifications": [
+        {"name": "Certified Information Systems Security Professional (CISSP)", "issuer": "ISC2", "year": "2022"}
+    ],
     "languages": ["English", "Mandarin"],
     "achievements": [],
 }
@@ -176,14 +194,34 @@ def seed_studio(db: Session, seeker: User, employer: User) -> None:
     now = utcnow()
     for title, template, accent, data, open_ in DEMO_RESUMES:
         data = {**data, "personal": {k: data["personal"].get(k, "") for k in PERSONAL_KEYS}}
-        db.add(Resume(owner_id=seeker.id, title=title, template_id=template, accent=accent, font="Inter",
-                      source="sample", data=data, ats_score=ats(data)["score"], completeness=completeness(data),
-                      open_to_employers=open_, created_at=now, updated_at=now))  # fmt: skip
+        db.add(
+            Resume(
+                owner_id=seeker.id,
+                title=title,
+                template_id=template,
+                accent=accent,
+                font="Inter",
+                source="sample",
+                data=data,
+                ats_score=ats(data)["score"],
+                completeness=completeness(data),
+                open_to_employers=open_,
+                created_at=now,
+                updated_at=now,
+            )
+        )
     for spec in DEMO_JOBS:
         fields = {k: v for k, v in spec.items() if k != "jd"}
         jd_html = html_of(spec["jd"])
-        db.add(HiringJob(owner_id=employer.id, **{**fields, "city": fields["city"] or None,
-                                                  "skills": fields["skills"] or None},
-                         jd_html=jd_html, jd_text=jd_text_of(jd_html), enhanced=False, created_at=now,
-                         updated_at=now))  # fmt: skip
+        db.add(
+            HiringJob(
+                owner_id=employer.id,
+                **{**fields, "city": fields["city"] or None, "skills": fields["skills"] or None},
+                jd_html=jd_html,
+                jd_text=jd_text_of(jd_html),
+                enhanced=False,
+                created_at=now,
+                updated_at=now,
+            )
+        )
     db.commit()

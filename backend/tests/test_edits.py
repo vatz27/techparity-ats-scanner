@@ -2,9 +2,7 @@
 lets an existing database take AuditVersion.changes."""
 
 import pytest
-from sqlalchemy import create_engine, inspect, text
 
-from app.db import Base, add_new_columns
 from app.engine.edits import MAX_INSERT_CHARS, StaleEdit, apply_edits
 from app.engine.semantic.engine import semantic_scan
 
@@ -101,17 +99,3 @@ class TestEditValidation:
             {"edits": [{**ok, "text": "two\nlines"}], "source": "checkin"},
         ):
             assert client.post(url, json=body, headers=user_headers).status_code == 422
-
-
-class TestAddNewColumns:
-    def test_adds_a_missing_nullable_column_to_an_existing_table(self, tmp_path):
-        engine = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
-        with engine.begin() as conn:
-            conn.execute(text("CREATE TABLE audit_versions (id INTEGER PRIMARY KEY, note VARCHAR(255))"))
-            conn.execute(text("INSERT INTO audit_versions (id, note) VALUES (1, 'Initial scan')"))
-        add_new_columns(engine)
-        Base.metadata.create_all(engine)
-        assert "changes" in {c["name"] for c in inspect(engine).get_columns("audit_versions")}
-        with engine.connect() as conn:
-            assert conn.execute(text("SELECT note, changes FROM audit_versions")).one() == ("Initial scan", None)
-        add_new_columns(engine)  # a second start changes nothing

@@ -1,11 +1,16 @@
-import { useMemo, useState } from "react";
+import { Check, Target } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
 
+import { buttonVariants, focusRing } from "@/components/ui/button";
+import { Badge, Card, Switch } from "@/components/ui/primitives";
 import { DOMAINS, LEVELS } from "@/lib/resumeData";
 import type { ResumeData } from "@/lib/resumeTypes";
 import { filterTemplates, fitsDomain, fitsLevel, TEMPLATES, type Template, type TemplateFilter, type TemplateRecommendation } from "@/lib/templates";
+import { cn } from "@/lib/utils";
 
+import { ChipCount } from "./Chip";
 import { Thumb } from "./ResumeView";
-import { Chip, CloseX, Modal, tplTone } from "./ui";
+import { Chip, Modal, tplTone } from "./ui";
 
 /** galleryModal: all 28 designs previewed with the person's resume, filtered by level, domain and ATS. */
 export function TemplateGallery({
@@ -29,61 +34,58 @@ export function TemplateGallery({
   const list = useMemo(() => filterTemplates(recs, f), [recs, f]);
   const cnt = (fn: (t: Template) => boolean) => TEMPLATES.filter(fn).length;
   return (
-    <Modal open={open} onClose={onClose} wide label="Choose a template">
-      <div className="row between">
-        <div>
-          <h3>Choose a template</h3>
-          <p className="cd" style={{ margin: 0 }}>
-            28 designs, previewed with your resume. ATS picks come from your resume's ATS readiness ({readiness}/100).
-          </p>
-        </div>
-        <CloseX onClose={onClose} />
-      </div>
-      <div className="stack" style={{ gap: 8, margin: "14px 0" }}>
-        <div className="row" style={{ gap: 6 }}>
-          <span className="lbl" style={{ margin: 0, width: 105 }}>
-            Career level
-          </span>
+    <Modal
+      open={open}
+      onClose={onClose}
+      size="xl"
+      title="Choose a template"
+      description={`28 designs, previewed with your resume. ATS picks come from your resume's ATS readiness (${readiness}/100).`}
+    >
+      <div className="mb-4 space-y-3">
+        <FilterRow label="Career level">
           {["All", ...LEVELS].map((l) => (
             <Chip key={l} on={f.level === l} onClick={() => setF({ ...f, level: l })}>
               {l}
-              <span className="n">{l === "All" ? 28 : cnt((t) => fitsLevel(t, l))}</span>
+              <ChipCount n={l === "All" ? 28 : cnt((t) => fitsLevel(t, l))} />
             </Chip>
           ))}
-        </div>
-        <div className="row" style={{ gap: 6 }}>
-          <span className="lbl" style={{ margin: 0, width: 105 }}>
-            Domain / dept.
-          </span>
+        </FilterRow>
+        <FilterRow label="Domain / dept.">
           {["All", ...DOMAINS].map((d) => (
             <Chip key={d} on={f.domain === d} onClick={() => setF({ ...f, domain: d })}>
               {d}
-              <span className="n">{d === "All" ? 28 : cnt((t) => fitsDomain(t, d))}</span>
+              <ChipCount n={d === "All" ? 28 : cnt((t) => fitsDomain(t, d))} />
             </Chip>
           ))}
-        </div>
-        <label className="sw">
-          <input type="checkbox" checked={f.atsOnly} onChange={(e) => setF({ ...f, atsOnly: e.target.checked })} />
-          ATS recommended only
-        </label>
+        </FilterRow>
+        <Switch label="ATS recommended only" checked={f.atsOnly} onChange={(e) => setF({ ...f, atsOnly: e.target.checked })} />
       </div>
-      <div className="small muted" style={{ marginBottom: 8 }}>
+      <p className="mb-2 text-sm text-muted" aria-live="polite">
         {list.length} templates
-      </div>
+      </p>
       {list.length ? (
-        <div className="tgrid">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(170px,1fr))] gap-3.5">
           {list.map((r) => (
             <TemplateTile key={r.id} rec={r} data={data} applied={current === r.id} onApply={() => onPick(r.id)} />
           ))}
         </div>
       ) : (
-        <p className="muted">No templates match these filters.</p>
+        <p className="text-sm text-muted">No templates match these filters.</p>
       )}
     </Modal>
   );
 }
 
-/** `.card.tcard`: preview, ATS pick / Applied badges, ATS score and Apply. */
+function FilterRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div role="group" aria-label={label} className="flex flex-col gap-2 sm:flex-row sm:items-start">
+      <span className="shrink-0 pt-1.5 text-xs font-semibold text-muted sm:w-28">{label}</span>
+      <div className="flex flex-wrap gap-1.5">{children}</div>
+    </div>
+  );
+}
+
+/** A template card: preview, ATS pick / Applied badges, ATS score and Apply. */
 export function TemplateTile({
   rec,
   data,
@@ -99,27 +101,41 @@ export function TemplateTile({
 }) {
   const t = rec.template;
   return (
-    <div
-      className="card tcard"
+    <Card
+      className={cn(
+        "relative flex cursor-pointer flex-col gap-2 p-3 transition-colors hover:border-primary",
+        focusRing,
+        applied && "border-primary ring-1 ring-primary",
+      )}
       role="button"
       tabIndex={0}
       aria-label={`Apply ${t.name}`}
       onClick={onApply}
       onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onApply())}
     >
-      <div className="corner">
-        {rec.atsPick && <span className="badge b-good">🎯 ATS pick</span>}
-        {applied && <span className="badge">✓ Applied</span>}
+      <div className="absolute left-5 top-5 z-[2] flex flex-wrap gap-1">
+        {rec.atsPick && (
+          <Badge tone="success" className="shadow-card">
+            <Target className="size-3" aria-hidden />
+            ATS pick
+          </Badge>
+        )}
+        {applied && (
+          <Badge tone="primary" className="shadow-card">
+            <Check className="size-3" aria-hidden />
+            Applied
+          </Badge>
+        )}
       </div>
       <Thumb data={data} templateId={t.id} />
-      <h4>
-        {t.name}
-        <span className={`badge ${tplTone(t.ats)}`}>ATS {t.ats}</span>
-      </h4>
-      <div className="xs muted">{showReasons ? rec.reasons.join(" · ") : t.tag}</div>
-      <button type="button" className={`btn sm ${applied ? "sec" : showReasons ? "sec" : ""}`} tabIndex={-1}>
+      <h3 className="flex items-center justify-between gap-1.5 text-sm font-semibold text-fg">
+        <span className="min-w-0 truncate">{t.name}</span>
+        <Badge tone={tplTone(t.ats)}>ATS {t.ats}</Badge>
+      </h3>
+      <p className="text-xs text-muted">{showReasons ? rec.reasons.join(" · ") : t.tag}</p>
+      <span aria-hidden className={cn(buttonVariants({ size: "sm", variant: applied || showReasons ? "secondary" : "default" }), "mt-auto w-full")}>
         {applied ? "Applied" : "Apply"}
-      </button>
-    </div>
+      </span>
+    </Card>
   );
 }

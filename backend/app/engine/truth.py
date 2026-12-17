@@ -12,6 +12,7 @@ import numpy as np
 from app.engine.assess import keyword_pattern
 from app.engine.merge import MERGE_HEADING
 from app.engine.semantic.glossary import meaning
+from app.engine.semantic.languages import unread_language
 from app.engine.semantic.parse import WORK_SECTIONS, ParsedResume
 
 TRUTH_MAX_REPEATS = 5
@@ -38,9 +39,14 @@ def _lines_with(cv: ParsedResume, spellings: list[str]) -> list[tuple[int, str]]
 
 def _no_role_evidence(cv: ParsedResume) -> list[dict]:
     # A dated role, or a line under a real Experience or Projects heading (the heading alone is not enough).
-    if cv.roles or any(
-        section in WORK_SECTIONS and line not in cv.heading_lines
-        for line, section in zip(cv.unit_lines, cv.unit_sections, strict=True)
+    # In a language whose headings the parser doesn't know, not finding any says nothing about the person.
+    if (
+        cv.roles
+        or any(
+            section in WORK_SECTIONS and line not in cv.heading_lines
+            for line, section in zip(cv.unit_lines, cv.unit_sections, strict=True)
+        )
+        or unread_language(cv.text)
     ):
         return []
     return [
@@ -156,4 +162,8 @@ def evidence_cap(result: dict) -> int | None:
 
 
 def resume_map(cv: ParsedResume) -> dict:
-    return {"roles": [asdict(role) for role in cv.roles], "skills_lines": cv.skills_lines}
+    return {
+        "roles": [asdict(role) for role in cv.roles],
+        "undated": [asdict(role) for role in cv.undated],
+        "skills_lines": cv.skills_lines,
+    }

@@ -1,6 +1,7 @@
 """Demo accounts and the enterprise audit history from SRS section 5.2.
 
-Seeded only when SEED_DEMO_DATA=true (dev.sh sets it) and the database is empty. The password is public.
+Seeded only when SEED_DEMO_DATA=true (dev.sh sets it) and the database is empty. The accounts have no password:
+use them through the dev sign-in, or sign in with a Google account of the same email.
 """
 
 import logging
@@ -9,12 +10,10 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import Role, User
-from app.security import hash_password
 from app.services import add_resume_version, create_audit
 
 log = logging.getLogger(__name__)
 
-DEMO_PASSWORD = "password123"
 DEMO_ADMIN_EMAIL = "alex.engineer@example.com"
 # The demo job seeker (Application Hub, Resume builder).
 DEMO_SEEKER_EMAIL = "sarah@cyber.io"
@@ -236,7 +235,7 @@ def seed_if_empty(db: Session) -> None:
         return
     users = {}
     for spec in DEMO_USERS:
-        user = User(password_hash=hash_password(DEMO_PASSWORD), **spec)
+        user = User(**spec)
         db.add(user)
         users[user.email] = user
     db.commit()

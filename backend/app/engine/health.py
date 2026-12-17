@@ -1,4 +1,5 @@
-"""Resume health: rule-based layout, title and bullet advice. It never changes a score.
+"""Resume health: rule-based layout, title and bullet advice. Its job-title and parse checks are the title and
+format parts of the ATS view (engine/ats.py); the bullet advice never changes a score.
 
 Three groups of checks, each {id, group, label, status, detail, fix}:
 - parse: what an ATS may lose. Layout checks need the uploaded file (`inspect_file`, run at upload); contact
@@ -11,12 +12,18 @@ import io
 import re
 import zipfile
 from collections import Counter
-from pathlib import Path
 
-from app.engine.semantic.parse import WORK_SECTIONS, parse_resume, resume_sections
+from app.engine.semantic.languages import unread_language
+from app.engine.semantic.parse import LINK_WORD, WORK_SECTIONS, _heading, parse_resume, resume_sections
+from app.parsing import TEXT_BOXES, WORD_BULLETS, column_gutter, file_kind
 
 # Similarity by local embeddings above which two titles are "close" (warn) rather than different (fail).
 TITLE_SIMILAR = 0.82
+# Part marks for a title in other words, by similarity: none at TITLE_UNLIKE (a nurse for an engineer's job), the most
+# at TITLE_ALIKE. Only the job's own words score 100, since a keyword ATS looks for them.
+TITLE_UNLIKE, TITLE_ALIKE, TITLE_MOST = 0.55, 0.85, 80
+# Below this a title is called different, not related.
+TITLE_RELATED = 20
 MIN_BULLET_WORDS, MAX_BULLET_WORDS = 5, 35
 NUMBERS_PASS = 0.4
 REPEATED_VERB = 3
@@ -31,8 +38,12 @@ GUTTER_MIN_GAP = 0.06
 GUTTER_LINE_SHARE = 0.35
 GUTTER_MIN_LINES = 8
 EDGE_LINES = 2
+# A "table" this share of the page wide and tall is a coloured background (a sidebar or band printed edge to edge).
+BACKGROUND_TABLE_SHARE = 0.9
+# Looking for tables compares every line on a page with every other: a page with more than this is artwork.
+MAX_TABLE_EDGES = 2000
 
-_EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+_EMAIL = re.compile(r"[\w.+-]{1,64}@[\w-]{1,253}\.[\w.-]+")
 _PHONE = re.compile(r"(?<![\d-])\+?\(?\d[\d ().-]{7,}\d(?![\d-])")
 MIN_PHONE_DIGITS, MAX_PHONE_DIGITS = 10, 15
 _PROFILE = re.compile(r"linkedin\.com|github\.com|gitlab\.com", re.I)
@@ -42,7 +53,10 @@ _CONTACT_SEPARATORS = re.compile(r"\s*[|•·;]\s*|\s{3,}")
 # "Page 1", "Page 1 of 2", "- 1 -" once digits are "#": page numbers are harmless in a footer.
 _PAGE_NUMBER = re.compile(r"[\W_]*(?:page\s*)?#(?:\s*(?:of|/)\s*#)?[\W_]*")
 _YEAR = re.compile(r"\b(?:19[5-9]\d|20\d\d)\b")
-_BULLET = re.compile(r"^\s*(?:[-*•▪◦·‣●○■□►➢✓]|\d{1,2}[.)])\s+")
+# Bullet markers, including the check marks and arrows Word offers as bullets; as markers they are fine for an ATS.
+_BULLET_GLYPHS = "✓✔➢➤►❖◆◇" + WORD_BULLETS
+_BULLET = re.compile(rf"^\s*(?:[-*•▪◦·‣●○■□{_BULLET_GLYPHS}]|\d{{1,2}}[.)])\s+")
+_GLYPH_MARKER = re.compile(rf"^\s*[{_BULLET_GLYPHS}]\s", re.M)
 _WEAK = re.compile(r"^(responsible for|worked on|helped|assisted|involved in|tasked with|duties included)\b", re.I)
 _BUZZWORDS = re.compile(
     r"\b(team player|hard[- ]working|results[- ]driven|synergy|synergies|go[- ]getter|detail[- ]oriented|"
@@ -107,7 +121,7 @@ def small_font_share(sizes: list[tuple[float, int]]) -> float:
 
 
 def _icon_check(text: str) -> dict:
-    icons = _ICONS.findall(text)
+    icons = _ICONS.findall(_GLYPH_MARKER.sub(" ", text.replace("\uf020", " ")))
     if icons:
         return check(
             "icons",
@@ -212,6 +226,21 @@ def _pages_check(pages: int | None) -> list[dict]:
     return [check("pages", "parse", "Page count", "pass", f"{_plural(pages, 'page')}.")]
 
 
+def _tables_on(page) -> int:
+    """Tables of at least 2x2 cells, not counting page-sized backgrounds."""
+    if len(page.edges) > MAX_TABLE_EDGES:
+        return 0
+    return sum(
+        len(t.rows) >= 2
+        and len(t.rows[0].cells) >= 2
+        and not (
+            t.bbox[2] - t.bbox[0] >= BACKGROUND_TABLE_SHARE * page.width
+            and t.bbox[3] - t.bbox[1] >= BACKGROUND_TABLE_SHARE * page.height
+        )
+        for t in page.find_tables()
+    )
+
+
 def _inspect_pdf(data: bytes) -> dict:
     import pdfplumber
 
@@ -225,8 +254,9 @@ def _inspect_pdf(data: bytes) -> dict:
             words = page.extract_words(extra_attrs=["size"])
             words_total += len(words)
             sizes.extend((w["size"], len(w["text"])) for w in words)
-            multi = multi or gutter_columns(words, page.width)
-            tables += sum(len(t.rows) >= 2 and len(t.rows[0].cells) >= 2 for t in page.find_tables())
+            # Lines split by one wide gap, or a sidebar whose lines don't line up with the main column's.
+            multi = multi or gutter_columns(words, page.width) or column_gutter(words, page.width) is not None
+            tables += _tables_on(page)
             images += len(page.images)
             page_text = page.extract_text() or ""
             page_lines.append(page_text.splitlines())
@@ -294,7 +324,7 @@ def _inspect_docx(data: bytes) -> dict:
         images = sum(name.startswith("word/media/") for name in archive.namelist())
     doc = Document(io.BytesIO(data))
     text = "\n".join(p.text for p in doc.paragraphs)
-    text_boxes = body.count(b"<w:txbxContent")
+    text_boxes = len(TEXT_BOXES(doc.element))  # Word saves each box twice (shape and VML fallback): count it once
     multi = bool(re.search(rb'<w:cols [^>]*w:num="([2-9])"', body))
     checks = [
         _tables_check(len(doc.tables)),
@@ -311,10 +341,10 @@ def _inspect_docx(data: bytes) -> dict:
 
 def inspect_file(filename: str, data: bytes) -> dict | None:
     """Layout checks for an uploaded resume; None when the file can't be inspected. Text files have no layout."""
-    suffix = Path(filename).suffix.lower()
-    if suffix in (".txt", ".md"):
-        return {"kind": "txt", "pages": None, "checks": [_icon_check(data.decode("utf-8-sig", "replace"))]}
     try:
+        suffix = file_kind(filename, data)  # a renamed file is inspected as what it really is
+        if suffix in (".txt", ".md"):
+            return {"kind": "txt", "pages": None, "checks": [_icon_check(data.decode("utf-8-sig", "replace"))]}
         if suffix == ".pdf":
             return _inspect_pdf(data)
         if suffix == ".docx":
@@ -362,9 +392,32 @@ def _contact_check(lines: list[str], sections: list[str]) -> dict:
     return check("contact", "parse", "Contact details", status, detail, fix)
 
 
-def _headings_check(sections: list[str]) -> dict:
-    present = set(sections)
+def _table_sections(lines: list[str]) -> set[str]:
+    """Sections whose heading sits in a table cell: a DOCX table is read row by row as "EDUCATION | B.E. ..."."""
+    return {resume_sections([cell.strip()])[0] for line in lines if "|" in line for cell in line.split("|")}
+
+
+def _hidden_layout(file_check: dict | None) -> bool:
+    """Whether the uploaded file has tables or text boxes, where an ATS (and this parser) may lose a section."""
+    return any(
+        c["id"] in ("tables", "text_boxes") and c["status"] != "pass" for c in (file_check or {}).get("checks", [])
+    )
+
+
+def _headings_check(sections: list[str], lines: list[str], file_check: dict | None = None) -> dict:
+    present = set(sections) | _table_sections(lines)
     missing = [label for key, label in _REQUIRED_SECTIONS.items() if key not in present]
+    if missing and _hidden_layout(file_check):
+        # The section may well be there, in a part of the file the text extraction could not read in order.
+        return check(
+            "headings",
+            "parse",
+            "Section headings",
+            "warn",
+            f"Could not read a heading for: {', '.join(missing)}. Your file has tables or text boxes, and an ATS may "
+            "skip what is inside them.",
+            f"If your {missing[0]} section is in a table or text box, move it to plain lines under its own heading.",
+        )
     if len(missing) == len(_REQUIRED_SECTIONS):
         return check(
             "headings",
@@ -392,11 +445,21 @@ def _dates_check(lines: list[str], sections: list[str], role_lines: set[int]) ->
         for index, (line, section) in enumerate(zip(lines, sections, strict=True))
         if section in WORK_SECTIONS
         and index not in role_lines
+        and index + 1 not in role_lines  # a company's own dates, right above the roles held there
         and _YEAR.search(line)
         and not _BULLET.match(line)
         and len(line.split()) <= 12
     ]
     has_work = any(section in WORK_SECTIONS for section in sections)
+    if unread_language("\n".join(lines)):
+        return check(
+            "dates",
+            "parse",
+            "Dates",
+            "warn",
+            "This resume's language isn't supported yet, so its dates and years of experience can't be checked.",
+            "Upload an English version to have your years counted.",
+        )
     if has_work and not role_lines:
         return check(
             "dates",
@@ -416,6 +479,15 @@ def _dates_check(lines: list[str], sections: list[str], role_lines: set[int]) ->
             f"'{lines[unread[0]].strip()[:60]}'.",
             "Write dates as 'Mon YYYY - Mon YYYY' or 'YYYY - Present' on the role's line.",
         )
+    if not role_lines:
+        return check(
+            "dates",
+            "parse",
+            "Dates",
+            "warn",
+            "No dated roles were read, so years of experience can't be counted.",
+            "Put your roles under an 'Experience' heading, each with a date range, e.g. 'Jan 2020 - Present'.",
+        )
     return check("dates", "parse", "Dates", "pass", f"{_plural(len(role_lines), 'dated role')} read.")
 
 
@@ -426,7 +498,7 @@ def _length_check(words: int) -> dict:
             "parse",
             "Length",
             "warn",
-            f"{words} words: short for a resume.",
+            f"{_plural(words, 'word')}: short for a resume.",
             "Add what you did and achieved in each role.",
         )
     if words > MAX_WORDS:
@@ -473,38 +545,51 @@ def _headline(units: list[str]) -> str:
     """The resume's role line: the first short line after the name, without contact details after a separator."""
     for unit in units[1:4]:
         first = _CONTACT_SEPARATORS.split(unit)[0].strip()
+        if LINK_WORD.fullmatch(first) or _heading(unit):
+            continue
         if first and len(first.split()) <= 8 and not any(ch.isdigit() for ch in first) and not _EMAIL.search(first):
             return first
     return ""
+
+
+# "Developer (Intern) - Acme Labs": an undated role's line still has its company.
+_COMPANY_AFTER = re.compile(r"\s+[-–—|]\s+")
 
 
 def title_match(jd_title: str, headline: str, role_titles: list[str]) -> dict:
     candidates = list(dict.fromkeys(t for t in [headline, *role_titles] if t))
     near = next((c for c in candidates if _near(jd_title, c)), None)
     if near:
-        return {"jd_title": jd_title, "resume_title": near, "status": "pass"}
-    scores = _similarity(jd_title, candidates) if candidates else []
-    best = max(range(len(scores)), key=scores.__getitem__, default=None)
-    if best is not None and scores[best] >= TITLE_SIMILAR:
-        return {"jd_title": jd_title, "resume_title": candidates[best], "status": "warn"}
-    return {"jd_title": jd_title, "resume_title": headline or (role_titles[0] if role_titles else ""), "status": "fail"}
+        return {"jd_title": jd_title, "resume_title": near, "status": "pass", "score": 100}
+    if not candidates:
+        return {"jd_title": jd_title, "resume_title": "", "status": "fail", "score": 0}
+    likeness, best = max(zip(_similarity(jd_title, candidates), candidates, strict=True), key=lambda pair: pair[0])
+    score = round(TITLE_MOST * min(1.0, max(0.0, (likeness - TITLE_UNLIKE) / (TITLE_ALIKE - TITLE_UNLIKE))))
+    if likeness >= TITLE_SIMILAR:
+        return {"jd_title": jd_title, "resume_title": best, "status": "warn", "score": score}
+    closest = best if likeness else headline or role_titles[0]
+    return {"jd_title": jd_title, "resume_title": closest, "status": "fail", "score": score}
 
 
 def _title_check(match: dict) -> dict:
     jd, cv = match["jd_title"], match["resume_title"]
     if match["status"] == "pass":
-        return check("title_match", "title", "Job title match", "pass", f"'{cv}' matches the job's title '{jd}'.")
+        detail = f"'{cv}' matches the job's title '{jd}'."
+        return {**check("title_match", "title", "Job title match", "pass", detail), "score": match["score"]}
     fix = (
         f"If it describes your role, use the job's exact title '{jd}' in your headline. "
         "Never claim a title you haven't held: keep role titles as they were."
     )
     if match["status"] == "warn":
         detail = f"'{cv}' is close to the job's title '{jd}' but not the same words, which a keyword ATS may miss."
+    elif match["score"] >= TITLE_RELATED:
+        detail = f"'{cv}' is related to the job's title '{jd}', so it gets part marks."
     else:
         detail = f"The job's title '{jd}' isn't in your headline or role titles" + (
             f" (closest: '{cv}')." if cv else "."
         )
-    return check("title_match", "title", "Job title match", match["status"], detail, fix)
+    found = check("title_match", "title", "Job title match", match["status"], detail, fix)
+    return {**found, "score": match["score"]}
 
 
 # ---- Bullets ----
@@ -534,7 +619,8 @@ def _bullet_issues(bullets: list[tuple[int, str]]) -> tuple[list[dict], dict]:
             buzz.append(_example(index, text, f"Buzzword '{found[1]}': show it with an example instead"))
         words = len(text.split())
         if words > MAX_BULLET_WORDS or words < MIN_BULLET_WORDS:
-            issue = f"{words} words: {'split it' if words > MAX_BULLET_WORDS else 'say what you did and the result'}"
+            advice = "split it" if words > MAX_BULLET_WORDS else "say what you did and the result"
+            issue = f"{_plural(words, 'word')}: {advice}"
             long_short.append(_example(index, text, issue))
     return [*weak, *buzz, *long_short], {"weak": weak, "buzz": buzz, "length": long_short}
 
@@ -641,17 +727,18 @@ def jd_title(title: str, jd_text: str) -> str:
 
 
 def resume_health(resume_text: str, jd_text: str, title: str = "", file_check: dict | None = None) -> dict:
-    """metrics.health for one scan. Advice only: nothing here feeds a score."""
+    """metrics.health for one scan. The title and parse checks feed the ATS view (ats._health_parts)."""
     lines = resume_text.splitlines()
     sections = resume_sections(lines)
     cv = parse_resume(resume_text)
     role_lines = {role.line for role in cv.roles}
-    match = title_match(jd_title(title, jd_text), _headline(cv.units), [role.title for role in cv.roles])
+    titles = [role.title for role in cv.roles] + [_COMPANY_AFTER.split(role.title)[0] for role in cv.undated]
+    match = title_match(jd_title(title, jd_text), _headline(cv.units), titles)
     bullet_checks, bullets = _bullet_checks(_bullet_lines(lines, sections, role_lines | set(cv.heading_lines)))
     checks = [
         *(file_check or {}).get("checks", []),
         _contact_check(lines, sections),
-        _headings_check(sections),
+        _headings_check(sections, lines, file_check),
         _dates_check(lines, sections, role_lines),
         _length_check(len(resume_text.split())),
         _title_check(match),

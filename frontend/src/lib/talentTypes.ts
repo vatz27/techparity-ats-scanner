@@ -2,7 +2,7 @@
 import type { ExperienceMatch, YearsSummary } from "./experience";
 import type { Metrics } from "./types";
 
-export type CandidateStatus = "new" | "shortlisted" | "contacted" | "interviewing" | "rejected" | "hired";
+export type CandidateStatus = "new" | "applied" | "shortlisted" | "contacted" | "interviewing" | "rejected" | "hired";
 
 export interface PoolResume {
   id: number;
@@ -34,6 +34,8 @@ export interface UploadResult {
   error?: string;
   id?: number;
   updated?: boolean;
+  /** Added although this person in the pool has the same email: a possible duplicate. */
+  same_email_as?: string | null;
 }
 
 export interface UploadOut {

@@ -7,6 +7,7 @@ import { buttonVariants } from "@/components/ui/button";
 export default function NotFound() {
   return (
     <EmptyState
+      heading="h1"
       icon={<Compass />}
       title="Page not found"
       body="The page you're looking for doesn't exist or has moved."

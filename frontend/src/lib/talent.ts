@@ -1,5 +1,14 @@
 /** Talent Match helpers (employer side). Pure functions only, so they are easy to test. */
-import type { CandidateStatus, JdSuggestion, MatchCandidate } from "./talentTypes";
+import type { CandidateStatus, JdSuggestion, MatchCandidate, UploadResult } from "./talentTypes";
+
+/** What happened to one uploaded file. People can share an email (an agency's), so a possible duplicate
+ * is only pointed out, by name unless blind mode hides names. */
+export function uploadNote(r: UploadResult, blind = false): string {
+  if (!r.ok) return r.error ?? "not added";
+  if (r.updated) return "updated (same name and email)";
+  if (!r.same_email_as) return "added";
+  return `added, but ${blind ? "another candidate" : r.same_email_as} has the same email: check it isn't a duplicate`;
+}
 
 // ---------- Employer labels (fairness: never "Skip" or "Reject") ----------
 
@@ -30,22 +39,21 @@ export const LABEL_TONE: Record<EmployerLabel, "good" | "indigo" | "fair" | "neu
 
 export interface FitBand {
   label: EmployerLabel;
-  /** stroke / text colour */
-  hex: string;
-  text: string;
 }
 
+/** The band's colours live with the components (FitRing, CandidateDrawer), on design tokens. */
 export function fitBand(score: number): FitBand {
-  if (score >= 80) return { label: "Strong", hex: "#34d399", text: "text-emerald-400" };
-  if (score >= 65) return { label: "Good", hex: "#818cf8", text: "text-indigo-300" };
-  if (score >= 50) return { label: "Stretch", hex: "#fbbf24", text: "text-amber-400" };
-  return { label: "Low", hex: "#94a3b8", text: "text-slate-400" };
+  if (score >= 80) return { label: "Strong" };
+  if (score >= 65) return { label: "Good" };
+  if (score >= 50) return { label: "Stretch" };
+  return { label: "Low" };
 }
 
 // ---------- Blind mode ----------
 
 export const STATUS_LABEL: Record<CandidateStatus, string> = {
   new: "New",
+  applied: "Applied",
   shortlisted: "Shortlisted",
   contacted: "Contacted",
   interviewing: "Interviewing",
@@ -74,6 +82,12 @@ export function displayName(c: { id: number; name: string; status: CandidateStat
 
 export const candidateName = (c: MatchCandidate, blind: boolean) =>
   displayName({ id: c.resume_id, name: c.name, status: c.status }, blind);
+
+/** The years requirement as the JD states it: "6+ years C#" when it is per skill, else "6+ years", "–" when none. */
+export function yearsAsked(y: { required: number | null; label?: string }): string {
+  if (y.required === null) return "–";
+  return y.label || `${y.required}+ years`;
+}
 
 // ---------- Threshold filter (never hides who is closest) ----------
 

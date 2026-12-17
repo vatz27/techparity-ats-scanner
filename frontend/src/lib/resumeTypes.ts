@@ -32,6 +32,8 @@ export interface Education {
 
 export interface Project {
   name: string;
+  /** The organisation or client the project was for. */
+  org: string;
   link: string;
   desc: string;
   role: string;
@@ -56,6 +58,8 @@ export interface ResumeData {
   experience: Experience[];
   education: Education[];
   skills: string[];
+  /** Skills left out of the list by its limit, kept so they can be put back. Never printed on the resume. */
+  moreSkills?: string[];
   projects: Project[];
   certifications: Certification[];
   languages: string[];
@@ -156,7 +160,8 @@ export interface Analysis {
   level: string;
   years: number;
   completeness: number;
-  domain: string;
+  /** null when the resume names no domain. */
+  domain: string | null;
 }
 
 export type ImproveKind = "summary" | "bullets" | "skills" | "fix_all";
@@ -166,6 +171,12 @@ export interface ImproveOut {
   before: unknown;
   after: unknown;
   mode: string;
+  /** Skills: why each one is suggested, and others often asked for in `role`. */
+  reasons?: Record<string, string>;
+  related?: string[];
+  role?: string;
+  /** What would make a summary stronger when there is nothing left to reword. */
+  tip?: string;
 }
 
 export interface JdMatch {
@@ -177,7 +188,10 @@ export interface JdMatch {
 
 export interface CoverLetter {
   text: string;
-  mode: string;
+  /** "evidence": the audit report's letter, from the saved scan audit_id / version_label. */
+  mode: "claude" | "rules" | "evidence";
+  audit_id?: number | null;
+  version_label?: string | null;
 }
 
 export interface ScanOut {
@@ -187,6 +201,10 @@ export interface ScanOut {
   ats: number;
   recruiter: number;
   new_audit: boolean;
+  /** The audit used: a scan against another job gets its own audit, titled with that job. */
+  audit_title?: string;
+  /** Nothing changed since that audit's latest version, so it was returned and no scan ran. */
+  unchanged?: boolean;
 }
 
 export interface JobFit {
@@ -222,6 +240,8 @@ export interface JobResults {
   total: number;
   sources: { name: string; ok: boolean; count: number }[];
   links: { name: string; url: string }[];
+  /** The roles that were searched: the one typed, or the person's own when nothing was. */
+  searched: string[];
 }
 
 export interface JobSearch {
@@ -236,6 +256,14 @@ export interface JobSearch {
 /** Router state New Audit accepts, so other pages can open it pre-filled. */
 export interface AuditPrefill {
   resumeText?: string;
+  /** The saved resume resumeText came from, so the audit links to it. */
+  resumeId?: number;
   jdTitle?: string;
   jdText?: string;
+}
+
+/** Router state Triage accepts: a saved resume to pick and the role the jobs are for. */
+export interface TriagePrefill {
+  resumeId?: number;
+  role?: string;
 }

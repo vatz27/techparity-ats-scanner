@@ -1,0 +1,40 @@
+{
+  "source": "python-docx",
+  "layout": "Word, one column, tab-aligned dates",
+  "name": "Sofia Haddad",
+  "email": "sofia.haddad@example.com",
+  "phone": "+1 (617) 555-0134",
+  "roles": [
+    {
+      "title": "DevOps Engineer",
+      "company": "Blue Yonder Analytics",
+      "start": "Feb 2021",
+      "end": "Present"
+    },
+    {
+      "title": "Systems Administrator",
+      "company": "Coho Winery",
+      "start": "Jul 2018",
+      "end": "Jan 2021"
+    }
+  ],
+  "bullets": [
+    "Ran 45 services on Kubernetes in AWS, managed with Terraform and Ansible",
+    "Built Jenkins pipelines that cut deployment time from 2 hours to 15 minutes",
+    "Set up Prometheus and Grafana alerting for every production service",
+    "Automated Linux server patching for 200 hosts with Bash and Go tools"
+  ],
+  "skills": [
+    "AWS",
+    "Kubernetes",
+    "Terraform",
+    "Ansible",
+    "Jenkins",
+    "Prometheus",
+    "Grafana",
+    "Linux",
+    "Bash",
+    "Go"
+  ],
+  "jd": "DevOps Engineer\nRequirements\n- 4+ years in DevOps\n- Must have: AWS, Kubernetes, Terraform and Ansible\n- Jenkins CI/CD\n- Prometheus and Grafana monitoring\n- Linux, Bash and Go scripting"
+}

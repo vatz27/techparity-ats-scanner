@@ -33,7 +33,7 @@ class TestTotals:
             JAVA_JD,
             "EXPERIENCE\nJava Developer, Acme (Jan 2018 - Dec 2021)\n- Java\nJava Lead, Beta (Jan 2020 - Dec 2022)\n",
         )
-        assert block["total_years"] == pytest.approx(4.9)  # Jan 2018 - Dec 2022, not 3.9 + 2.9
+        assert block["total_years"] == pytest.approx(5.0)  # Jan 2018 - Dec 2022, not 4 + 3
 
     @pytest.mark.parametrize(
         ("line", "start", "end"),
@@ -53,16 +53,16 @@ class TestTotals:
 
     def test_gap_is_listed_not_subtracted(self):
         block = match(JAVA_JD, "EXPERIENCE\nDev, A (Jan 2016 - Dec 2017)\nDev, B (Jan 2019 - Dec 2020)\n")
-        assert block["gaps"] == [{"from": "2017-12", "to": "2019-01", "months": 13}]
-        assert block["total_years"] == pytest.approx(3.8)
+        assert block["gaps"] == [{"from": "2017-12", "to": "2019-01", "months": 12}]
+        assert block["total_years"] == pytest.approx(4.0)
 
     def test_internship_is_counted_separately(self):
         block = match(
             JAVA_JD,
             "EXPERIENCE\nSoftware Intern, Gamma (Jun 2018 - Dec 2018)\nDeveloper, Acme (Jan 2019 - Jan 2021)\n",
         )
-        assert block["total_years"] == pytest.approx(2.0)
-        assert block["internship_years"] == pytest.approx(0.5)
+        assert block["total_years"] == pytest.approx(2.1)
+        assert block["internship_years"] == pytest.approx(0.6)
         assert [r["kind"] for r in block["roles"]] == ["intern", "job"]
 
     def test_internship_heading_marks_its_roles(self):
@@ -81,7 +81,7 @@ class TestTotals:
         block = match(
             JAVA_JD, "Engineer with 12+ years of experience\nEXPERIENCE\nDeveloper, Acme (Jan 2022 - Jan 2026)"
         )
-        assert (block["source"], block["total_years"], block["stated_years"]) == ("dated", 4.0, 12)
+        assert (block["source"], block["total_years"], block["stated_years"]) == ("dated", 4.1, 12)
 
     def test_stated_years_close_to_dated_are_not_flagged(self):
         block = match(JAVA_JD, "Engineer with 5 years of experience\nEXPERIENCE\nDeveloper, Acme (Jan 2022 - Jan 2026)")
@@ -102,7 +102,7 @@ class TestRequirements:
         )
         java = line_for(block, "5+ years Java")
         assert java["basis"] == "skill" and java["term"] == "Java"
-        assert (java["have"], java["last_used"], java["verdict"], java["short_by"]) == (2.9, "2021-12", "short", 2.5)
+        assert (java["have"], java["last_used"], java["verdict"], java["short_by"]) == (3.0, "2021-12", "short", 2.0)
         assert java["listed_only"] is False
 
     def test_range_takes_the_lower_bound(self):
@@ -122,8 +122,8 @@ class TestRequirements:
             "EXPERIENCE\nJava Developer, Acme (Jan 2021 - Jan 2025)\n- Spring Boot services\n"
             "Barista, Bean Cafe (Jan 2015 - Jan 2020)\n- Served coffee to 300 customers a day\n",
         )
-        assert block["total_years"] == pytest.approx(9.0)
-        assert block["relevant_years"] == pytest.approx(4.0)
+        assert block["total_years"] == pytest.approx(9.2)
+        assert block["relevant_years"] == pytest.approx(4.1)
         assert [r["relevant"] for r in block["roles"]] == [True, False]
         assert (block["verdict"], block["short_by"]) == ("short", 1.0)
 
@@ -148,7 +148,7 @@ class TestRequirements:
             "EXPERIENCE\nPlatform Engineer, Acme (2019 - 2024)\n- Ran OpenShift clusters",
         )
         k8s = line_for(block, "3+ years Kubernetes")
-        assert k8s["have"] == 0 and k8s["equivalent_years"] == pytest.approx(5.9)
+        assert k8s["have"] == 0 and k8s["equivalent_years"] == pytest.approx(6.0)
         assert status_for(k8s) == "partial"
 
     @pytest.mark.parametrize(
@@ -183,14 +183,14 @@ class TestScans:
     def test_semantic_scan_carries_the_block_and_judges_the_years_row(self):
         metrics = semantic_scan(self.JD, self.RESUME, today=TODAY)
         block = metrics["experience"]
-        assert (block["total_years"], block["required_years"], block["short_by"]) == (6.5, 7, 0.5)
+        assert (block["total_years"], block["required_years"], block["short_by"]) == (6.6, 7, 0.5)
         row = next(b for b in metrics["bullets"] if b["kind"] == "experience")
         assert row["ai_status"] == "partial"
-        assert "0.5y short" in row["reason"] and "6.5y relevant" in row["reason"]
+        assert "0.5y short" in row["reason"] and "6.6y relevant" in row["reason"]
         assert row["evidence_line"] == 4
         assert experience_summary(metrics) == {
-            "total": 6.5,
-            "relevant": 6.5,
+            "total": 6.6,
+            "relevant": 6.6,
             "required": 7,
             "verdict": "short",
             "short_by": 0.5,
@@ -207,7 +207,7 @@ class TestScans:
 
     def test_rules_engine_gets_the_block_too(self):
         metrics = run_scan(None, JAVA_JD, "EXPERIENCE\nJava Developer, Acme (2019 - 2021)\n- Java", engine="rules")
-        assert line_for(metrics["experience"], "5+ years Java")["have"] == 2.9
+        assert line_for(metrics["experience"], "5+ years Java")["have"] == 3.0
 
     def test_summary_is_none_without_a_block(self):
         assert experience_summary({}) is None
@@ -218,16 +218,98 @@ class TestScans:
         )
         assert response.status_code == 200, response.text
         result = response.json()
-        expected = {"total": 6.5, "relevant": 6.5, "required": 7, "verdict": "short", "short_by": 0.5, "label": None}
-        assert result["years"] == expected
+        assert result["years"] == {
+            "total": 6.6,
+            "relevant": 6.6,
+            "required": 7,
+            "verdict": "short",
+            "short_by": 0.5,
+            "label": None,
+            "have": None,
+            "term": None,
+        }
         assert result["verdict"] != "Skip"
 
 
 def test_summary_falls_back_to_the_per_skill_line_when_no_overall_years():
     from app.engine.experience import experience_summary
 
-    block = {"total_years": 6.0, "relevant_years": 4.0, "required_years": None, "verdict": None, "short_by": 0,
-             "lines": [{"label": "3+ years SQL", "required": 3, "verdict": "meets", "short_by": 0},
-                       {"label": "5+ years Java", "required": 5, "verdict": "short", "short_by": 1.5}]}
+    block = {
+        "total_years": 6.0,
+        "relevant_years": 4.0,
+        "required_years": None,
+        "verdict": None,
+        "short_by": 0,
+        "lines": [
+            {"label": "3+ years SQL", "term": "SQL", "have": 3.5, "required": 3, "verdict": "meets", "short_by": 0},
+            {"label": "5+ years Java", "term": "Java", "have": 3.5, "required": 5, "verdict": "short", "short_by": 1.5},
+        ],
+    }
     s = experience_summary({"experience": block})
     assert (s["required"], s["verdict"], s["short_by"], s["label"]) == (5, "short", 1.5, "5+ years Java")
+    # The summarised skill's own years and name, so the Triage chip never pairs them with the overall 4.0.
+    assert (s["have"], s["term"], s["relevant"]) == (3.5, "Java", 4.0)
+
+
+class TestRelevanceAndNeeds:
+    def test_a_years_line_naming_the_field_counts_roles_titled_for_it(self):
+        block = match(
+            "Paralegal - Corporate\nRequirements\n- 2+ years as a paralegal or legal associate in a law firm",
+            "EXPERIENCE\nLegal Associate, Kapoor & Lal (Jul 2023 - Present)\n- Drafted NDAs\n"
+            "Barista, Bean Cafe (Jan 2020 - Jun 2023)\n- Coffee\n",
+        )
+        assert block["relevant_years"] == pytest.approx(3.3)
+        assert [r["relevant"] for r in block["roles"]] == [True, False]
+        assert block["verdict"] == "meets"
+
+    def test_a_software_years_line_counts_roles_that_name_code(self):
+        block = match(
+            "Solutions Architect\nRequirements\n- 8+ years in software engineering or architecture\n- TOGAF",
+            "EXPERIENCE\nSolutions Architect, A (Apr 2019 - Present)\n- Pre-sales\n"
+            "Senior Developer, B (Jun 2014 - Mar 2019)\n- Java services and REST APIs\n",
+        )
+        assert block["relevant_years"] == pytest.approx(12.4)
+
+    def test_short_field_names_and_title_initials_count(self):
+        block = match(
+            "HR Business Partner\nRequirements\n- 10+ years of HR experience",
+            "EXPERIENCE\nHRBP, Acme (Jan 2018 - Present)\n- Partnered with leaders\n"
+            "Career Break (Jan 2016 - Dec 2017)\n- Family care\nHR Manager, Beta (Jan 2010 - Dec 2015)\n- Policies\n",
+        )
+        assert [r["kind"] for r in block["roles"]] == ["job", "break", "job"]
+        assert block["total_years"] == block["relevant_years"] == pytest.approx(14.8)
+        assert block["gaps"] == [{"from": "2015-12", "to": "2018-01", "months": 24}]
+
+    def test_zero_lower_bound_is_a_need_any_resume_meets(self):
+        block = match(
+            "Support Associate\nRequirements\n- 0-2 years of experience",
+            "EXPERIENCE\nSupport Associate, A (Feb 2025 - Present)\n- Calls",
+        )
+        (line,) = block["lines"]
+        assert (block["required_years"], line["required"], line["verdict"]) == (0, 0, "meets")
+        assert status_for(line) == "met"
+
+    def test_bare_stated_years_without_dated_roles(self):
+        block = match(
+            "Social Media Manager\nRequirements\n- 3+ years managing brand accounts on Instagram",
+            "Riya Patel\nSocial media executive, 3 years. Instagram, Canva, content calendars.",
+        )
+        assert (block["source"], block["relevant_years"], block["verdict"]) == ("stated", 3.0, "meets")
+
+    def test_skill_years_ignore_a_term_that_starts_a_longer_product(self):
+        block = match(
+            "Mobile Developer\nRequirements\n- 3+ years of React Native",
+            "EXPERIENCE\nWeb Developer, A (2018 - 2023)\n- React single-page apps\n",
+        )
+        assert all(line["term"] != "React" for line in block["lines"])
+
+
+class TestImpliedSkillYears:
+    def test_a_framework_role_counts_toward_its_language_years(self):
+        block = match(
+            "Backend Developer\nRequirements\n- 3+ years of C# development",
+            "EXPERIENCE\nSoftware Engineer, A (Jan 2021 - Dec 2024)\n- Built ASP.NET Core APIs for billing\n",
+        )
+        (line,) = block["lines"]
+        assert line["verdict"] == "meets"
+        assert (line["basis"], line["have"]) == ("skill", pytest.approx(4.0))
