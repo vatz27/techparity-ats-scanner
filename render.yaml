@@ -47,6 +47,12 @@ services:
       # domain Resend only delivers to the Resend account's own address: sign up to Resend with the ADMIN_EMAILS one.
       - key: RESEND_API_KEY
         sync: false
+      # Optional. With a Claude API key (console.anthropic.com), Claude helps write resume text and takes a second look at
+      # the scan lines the local engine is unsure about. Without one, both stay local.
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: AI_SECOND_LOOK
+        value: "true"
 
   - type: web
     name: skora-app
