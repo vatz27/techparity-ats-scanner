@@ -167,3 +167,20 @@ class TestResendMailer:
         monkeypatch.setattr(mailer.urllib.request, "urlopen", refuse)
         with pytest.raises(mailer.MailError):
             mailer.send_mail("someone@example.com", "Hi", "Body")
+
+    def test_without_a_verified_domain_the_error_says_so(self, monkeypatch):
+        import io
+        import urllib.error
+
+        said = (
+            b'{"statusCode":403,"name":"validation_error","message":"You can only send testing emails to your own '
+            b'email address. To send emails to other recipients, please verify a domain at resend.com/domains"}'
+        )
+
+        def refuse(request, timeout):
+            raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", {}, io.BytesIO(said))
+
+        monkeypatch.setattr(mailer, "settings", replace(settings, resend_api_key="re_test"))
+        monkeypatch.setattr(mailer.urllib.request, "urlopen", refuse)
+        with pytest.raises(mailer.MailError, match="until a domain is verified"):
+            mailer.send_mail("candidate@example.com", "Hi", "Body")

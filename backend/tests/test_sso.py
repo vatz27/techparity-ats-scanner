@@ -476,6 +476,9 @@ class TestIdTokenChecks:
         assert idp.jwks_fetches == 3
 
 
+GOOGLE = {"google_client_id": CLIENT_ID, "google_client_secret": "s", "google_discovery_url": DISCOVERY_URL}
+
+
 class TestAdminEmails:
     def test_new_account_with_an_admin_email_becomes_admin(self, client, idp, monkeypatch):
         configure(
@@ -489,7 +492,29 @@ class TestAdminEmails:
         with SessionLocal() as db:
             assert find_user_by_email(db, "new.person@gmail.com").is_admin
 
-    def test_promotes_only_on_the_first_link_so_a_demotion_sticks(self, client, idp, monkeypatch):
+    def test_an_address_added_after_the_account_was_made_counts_at_the_next_sign_in(self, client, idp, monkeypatch):
+        configure(
+            monkeypatch,
+            google_client_id=CLIENT_ID,
+            google_client_secret="s",
+            google_discovery_url=DISCOVERY_URL,
+            admin_emails=[],
+        )
+        sign_in(client, idp, email="sarah@cyber.io")
+        with SessionLocal() as db:
+            assert not find_user_by_email(db, "sarah@cyber.io").is_admin
+        configure(
+            monkeypatch,
+            google_client_id=CLIENT_ID,
+            google_client_secret="s",
+            google_discovery_url=DISCOVERY_URL,
+            admin_emails=["sarah@cyber.io"],
+        )
+        sign_in(client, idp, email="sarah@cyber.io")
+        with SessionLocal() as db:
+            assert find_user_by_email(db, "sarah@cyber.io").is_admin
+
+    def test_a_demotion_sticks_once_the_address_is_out_of_admin_emails(self, client, idp, monkeypatch):
         configure(
             monkeypatch,
             google_client_id=CLIENT_ID,
@@ -501,8 +526,15 @@ class TestAdminEmails:
         with SessionLocal() as db:
             sarah = find_user_by_email(db, "sarah@cyber.io")
             assert sarah.is_admin  # existing account, first link
-            sarah.role = Role.USER  # an admin demotes her
+            sarah.role = Role.USER  # an admin demotes her, and her address comes out of ADMIN_EMAILS
             db.commit()
+        configure(
+            monkeypatch,
+            google_client_id=CLIENT_ID,
+            google_client_secret="s",
+            google_discovery_url=DISCOVERY_URL,
+            admin_emails=[],
+        )
         sign_in(client, idp, email="sarah@cyber.io")
         with SessionLocal() as db:
             assert not find_user_by_email(db, "sarah@cyber.io").is_admin

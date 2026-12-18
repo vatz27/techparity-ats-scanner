@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app import app_settings
 from app.config import settings
-from app.models import Role, User, UserIdentity, find_identity, find_user_by_email, has_identity, utcnow
+from app.models import Role, User, UserIdentity, find_identity, find_user_by_email, utcnow
 
 log = logging.getLogger(__name__)
 
@@ -53,12 +53,15 @@ def _new_user(db: Session, profile: SignInProfile) -> User:
     return user
 
 
-def _link(db: Session, user: User, profile: SignInProfile) -> UserIdentity:
-    # ADMIN_EMAILS applies once, when the account is first linked to any provider, so a later demotion sticks.
-    first_link = user.id is None or not has_identity(db, user.id)
-    if first_link and profile.email in settings.admin_emails and user.role != Role.ADMIN:
+def _promote(user: User, profile: SignInProfile) -> None:
+    """ADMIN_EMAILS is checked at every verified sign-in, so an address added after the account was made still counts.
+    To take admin away from one of these addresses, take it out of ADMIN_EMAILS first."""
+    if profile.email in settings.admin_emails and user.role != Role.ADMIN:
         user.role = Role.ADMIN
-        log.info("Made %s an administrator on first %s sign-in (ADMIN_EMAILS)", profile.email, profile.provider)
+        log.info("Made %s an administrator at %s sign-in (ADMIN_EMAILS)", profile.email, profile.provider)
+
+
+def _link(db: Session, user: User, profile: SignInProfile) -> UserIdentity:
     identity = UserIdentity(user=user, provider=profile.provider, subject=profile.subject, email=profile.email)
     db.add(identity)
     return identity
@@ -87,6 +90,7 @@ def sign_in(db: Session, profile: SignInProfile) -> tuple[User, bool]:
         if user is None:
             user = _new_user(db, profile)
         identity = _link(db, user, profile)
+    _promote(user, profile)
     identity.email = profile.email
     identity.last_login_at = utcnow()
     if not user.name:

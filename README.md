@@ -228,9 +228,9 @@ To cover a new technology, add one `_t(...)` line to `techkb.py`. Scans and Tech
 - Any `ENV` other than `dev`, `development`, `local` or `test` (unset included) is treated as production: the API
   refuses to start without a 32+ character `SECRET_KEY`, with `SEED_DEMO_DATA`, `DEV_LOGIN` or `GOOGLE_DISCOVERY_URL`
   set, or without an `https://` `PUBLIC_BASE_URL`, and serves no `/docs`.
-- `ADMIN_EMAILS` makes an account an admin once: the first time it is linked to a Google sign-in whose email Google
-  has verified. Startup doesn't promote anyone, so an unverified holder of the address gets nothing and a later
-  demotion by an admin sticks.
+- `ADMIN_EMAILS` makes an account an admin at each Google sign-in whose email Google has verified, so an address added
+  later still counts. Startup doesn't promote anyone, so an unverified holder of the address gets nothing. To take admin
+  away from one of these addresses, remove it from `ADMIN_EMAILS` first.
 - Google sign-in is rate limited per IP; scans, uploads and triage have per-user daily quotas (see Configuration).
 - Uploads are capped at 5 MB, and resume / JD text at 60,000 characters.
 
@@ -320,7 +320,7 @@ cd frontend && npm run typecheck && npm test && npm run build
 | `SSO_ATTEMPTS_PER_MINUTE` | `20` | Google sign-in start and callback requests, per client IP |
 | `PUBLIC_BASE_URL` | `http://localhost:5173` | Where people open the app (scheme + host). The Google redirect URI is this + `/api/auth/google/callback`. Must be `https://` in production |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | none | Google sign-in appears only when both are set. Put them in `backend/.env` |
-| `ADMIN_EMAILS` | none | comma-separated; made admins at their first verified Google sign-in (see Security) |
+| `ADMIN_EMAILS` | none | comma-separated; made admins at every verified Google sign-in (see Security) |
 | `DEV_LOGIN` | `false` | `true` turns on `POST /api/auth/dev/login` in a dev `ENV`. Refused in production |
 | `GOOGLE_DISCOVERY_URL` | Google's | Tests only: another OpenID provider's discovery document. Refused in production |
 | `DAILY_SCAN_QUOTA` | `30` | per user per UTC day: new audits, rescans, Auto-Merge and edits |

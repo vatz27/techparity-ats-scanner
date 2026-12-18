@@ -15,6 +15,10 @@ from app.config import settings
 log = logging.getLogger(__name__)
 
 RESEND_URL = "https://api.resend.com/emails"
+NO_DOMAIN = (
+    "Email can't reach this address yet: until a domain is verified in Resend, Skora can only email the Resend "
+    "account's own address"
+)
 TIMEOUT_SECONDS = 15
 
 
@@ -51,6 +55,8 @@ def _resend(to: str, subject: str, body: str, reply_to: str, from_name: str) -> 
     except urllib.error.HTTPError as exc:
         detail = exc.read()[:300].decode(errors="replace")
         log.error("Resend refused the email to %s: %s %s", to, exc.code, detail)
+        if "verify a domain" in detail:  # Resend's test sender reaches only the Resend account's own address
+            raise MailError(NO_DOMAIN) from exc
         raise MailError("The email service didn't accept the message. Try again later") from exc
     except OSError as exc:
         log.exception("Could not reach Resend to email %s", to)
