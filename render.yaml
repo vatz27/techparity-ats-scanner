@@ -47,6 +47,12 @@ services:
       # domain Resend only delivers to the Resend account's own address: sign up to Resend with the ADMIN_EMAILS one.
       - key: RESEND_API_KEY
         sync: false
+      # Brevo (brevo.com), used before Resend when set: sends from one verified sender address (a Gmail address works)
+      # to anyone, no domain needed. Turn off Brevo's "authorised IPs" check, since Render's addresses change.
+      - key: BREVO_API_KEY
+        sync: false
+      - key: BREVO_SENDER
+        sync: false
       # Optional. With a Claude API key (console.anthropic.com), Claude helps write resume text and takes a second look at
       # the scan lines the local engine is unsure about. Without one, both stay local.
       - key: ANTHROPIC_API_KEY

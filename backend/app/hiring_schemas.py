@@ -169,7 +169,7 @@ class Profile(BaseModel):
 class ProfilesOut(BaseModel):
     profiles: list[Profile]
     # "log": SMTP isn't set up, so outreach email is only written to the server log.
-    email_mode: Literal["resend", "smtp", "log"]
+    email_mode: Literal["brevo", "resend", "smtp", "log"]
 
 
 class EmailIn(BaseModel):
@@ -185,5 +185,5 @@ class EmailIn(BaseModel):
 
 class EmailOut(BaseModel):
     sent: bool
-    mode: Literal["resend", "smtp", "log"]
+    mode: Literal["brevo", "resend", "smtp", "log"]
     pool_id: int

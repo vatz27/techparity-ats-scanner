@@ -184,3 +184,49 @@ class TestResendMailer:
         monkeypatch.setattr(mailer.urllib.request, "urlopen", refuse)
         with pytest.raises(mailer.MailError, match="until a domain is verified"):
             mailer.send_mail("candidate@example.com", "Hi", "Body")
+
+
+class TestBrevoMailer:
+    def test_is_used_before_resend_and_sends_from_the_verified_sender(self, monkeypatch):
+        import json
+
+        seen = {}
+
+        class Ok:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+        def fake_urlopen(request, timeout):
+            seen["url"], seen["key"] = request.full_url, request.get_header("Api-key")
+            seen["body"] = json.loads(request.data)
+            return Ok()
+
+        brevo = replace(
+            settings, brevo_api_key="xkeysib-test", brevo_sender="owner@example.com", resend_api_key="re_test"
+        )
+        monkeypatch.setattr(mailer, "settings", brevo)
+        monkeypatch.setattr(mailer.urllib.request, "urlopen", fake_urlopen)
+        sent = mailer.send_mail("candidate@example.com", "Hi", "Body", reply_to="hr@example.com", from_name="Hari")
+        assert sent == "brevo" and seen["url"] == mailer.BREVO_URL and seen["key"] == "xkeysib-test"
+        assert seen["body"] == {
+            "sender": {"name": "Hari", "email": "owner@example.com"},
+            "to": [{"email": "candidate@example.com"}],
+            "subject": "Hi",
+            "textContent": "Body",
+            "replyTo": {"email": "hr@example.com"},
+        }
+
+    def test_a_refusal_is_a_mail_error(self, monkeypatch):
+        import io
+        import urllib.error
+
+        def refuse(request, timeout):
+            raise urllib.error.HTTPError(request.full_url, 400, "Bad Request", {}, io.BytesIO(b"sender not valid"))
+
+        monkeypatch.setattr(mailer, "settings", replace(settings, brevo_api_key="xkeysib-test", brevo_sender="a@b.co"))
+        monkeypatch.setattr(mailer.urllib.request, "urlopen", refuse)
+        with pytest.raises(mailer.MailError):
+            mailer.send_mail("someone@example.com", "Hi", "Body")

@@ -102,6 +102,10 @@ class Settings:
     # the admin notices; RESEND_FROM then has to stay on onboarding@resend.dev.
     resend_api_key: str = os.getenv("RESEND_API_KEY", "").strip()
     resend_from: str = os.getenv("RESEND_FROM", "Skora <onboarding@resend.dev>").strip()
+    # Email over Brevo's HTTPS API (brevo.com), used before Resend when set. BREVO_SENDER is an address verified in the
+    # Brevo account (Senders); it can be a Gmail address, so no domain is needed and any recipient can be reached.
+    brevo_api_key: str = os.getenv("BREVO_API_KEY", "").strip()
+    brevo_sender: str = os.getenv("BREVO_SENDER", "").strip()
 
     # Optional: Adzuna's free job search API (developer.adzuna.com), which adds jobs of every kind in most countries to
     # Job openings. Without both, the key-less sources are used alone.
